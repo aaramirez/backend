@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Persistencia · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="persistencia">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 09 DE 25</span><h1>Persistencia: SQL, ORM y migraciones</h1><p class="lede">En el capítulo anterior quedó claro que, en un servicio real, el tiempo casi nunca se va en el framework sino en la base de datos. Este capítulo baja a esa capa desde el código: la misma consulta de los pedidos de Renata Ortiz escrita con SQL a mano, con un query builder y con un ORM; Active Record frente a Data Mapper; migraciones versionadas que llevan el esquema de una versión a otra sin perder datos; transacciones desde el código, con la venta perdida que aparece cuando dos peticiones compran el último parlante a la vez; el problema N+1, que convierte una lista de 50 pedidos en 51 consultas; el pool de conexiones y por qué más conexiones no siempre es mejor; y cuándo un almacén NoSQL encaja en un servicio. Todo con SQLite, que viene con Python.</p></header>
+<section><h2>SQL a mano, <i>query builders</i> y ORM</h2><div class="prose"><p>El servicio de pedidos de Diego Paz guarda todo en una base relacional: las tablas <code>clientes</code>, <code>productos</code>, <code>pedidos</code>, <code>detalle_pedido</code> y <code>pagos</code> de Tienda Ejemplo, más el <code>inventario</code> que agregó el <a href="07-patrones-del-backend.html">capítulo 7</a>. En el proyecto, la base es <b>SQLite</b>, un motor que vive en un solo archivo y viene incluido en Python; en producción sería PostgreSQL, MySQL o SQL Server, en otra máquina. El SQL a fondo (consultas, reuniones, índices, cómo se ejecuta una consulta por dentro) es de <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>. Este capítulo trata de lo que pasa del lado del código: cómo se escribe la consulta, quién la arma y cuántas veces se ejecuta.</p></div><div class="analogia"><b>Imagínalo así</b><p>Pedir un libro en una biblioteca se puede hacer de tres maneras. Llenas tú mismo la ficha de préstamo, campo por campo, con el código exacto del estante. Usas un formulario con casillas que te obliga a no olvidar ningún dato. O le pides al bibliotecario «el libro de cocina que leí el mes pasado» y él se encarga del resto. Cuanto más delegas, más cómodo es, y menos sabes qué ficha se llenó en tu nombre.</p></div><div class="prose"><p>Las tres formas existen en todos los lenguajes. Toma una consulta concreta, la de la pantalla «mis compras» de Renata Ortiz: sus pedidos entregados o pagados, del más nuevo al más viejo.</p><p><b>SQL a mano.</b> El programa escribe la consulta como texto y le pasa los valores aparte, como <b>parámetros</b> (<i>parameters</i>), marcados con <code>?</code> (o <code>%s</code>, o <code>:nombre</code>, según la biblioteca):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">sql = ("SELECT pedido_id, creado_en, estado FROM pedidos"</span>
+<span class="ln">       " WHERE cliente_id = ? AND estado IN (?, ?) ORDER BY creado_en DESC")</span>
+<span class="ln">con.execute(sql, (1042, "entregado", "pagado"))</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Es la forma con más control: se ve exactamente lo que va a la base. Su costo es que el SQL queda en cadenas de texto que el editor no revisa, y que armar consultas variables (un filtro opcional, un orden que elige el usuario) obliga a concatenar pedazos. Ahí aparece el error más caro de todos: pegar un valor del usuario dentro del texto (<code>f"... WHERE estado = '{estado}'"</code>) en lugar de pasarlo como parámetro. Eso abre la puerta a la <b>inyección SQL</b> (<i>SQL injection</i>), el ataque que <a href="https://aaramirez.github.io/seguridad-informatica/temario.html" target="_blank" rel="noopener">Seguridad informática</a> explica desde el lado del atacante. La regla es simple: los valores van siempre como parámetros; el motor los trata como datos, nunca como SQL.</p><p><b>Un <i>query builder</b></i> (constructor de consultas) arma el SQL con llamadas a funciones. El proyecto trae uno mínimo, de unas cuarenta líneas, para verlo por dentro:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">sql, params = (Consulta("pedidos").select("pedido_id", "creado_en", "estado")</span>
+<span class="ln">               .where("cliente_id", 1042).where("estado", ["entregado", "pagado"])</span>
+<span class="ln">               .order_by("creado_en DESC").sql())</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Genera exactamente el mismo texto y los mismos parámetros que la versión a mano. La ventaja es que un filtro opcional es un <code>if</code> que agrega un <code>.where(...)</code>, y que los parámetros se manejan solos. En el mercado están Knex y Kysely en JavaScript y TypeScript, jOOQ en Java, el <i>Query Builder</i> de Laravel y SQLAlchemy Core en Python.</p><p><b>Un ORM</b> (<i>Object-Relational Mapper</i>, mapeador objeto-relacional) va un paso más allá: el programa declara clases que corresponden a las tablas, y el ORM traduce entre objetos y filas. En el proyecto, con <b>SQLAlchemy 2</b>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class Pedido(Base):</span>
+<span class="ln">    __tablename__ = "pedidos"</span>
+<span class="ln">    pedido_id: Mapped[int] = mapped_column(primary_key=True)</span>
+<span class="ln">    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.cliente_id"))</span>
+<span class="ln">    estado: Mapped[str]</span>
+<span class="ln">    lineas: Mapped[list[LineaPedido]] = relationship(back_populates="pedido")</span>
+<span class="ln"></span>
+<span class="ln">consulta = (select(Pedido.pedido_id, Pedido.creado_en, Pedido.estado)</span>
+<span class="ln">            .where(Pedido.cliente_id == 1042, Pedido.estado.in_(["entregado", "pagado"]))</span>
+<span class="ln">            .order_by(Pedido.creado_en.desc()))</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El ORM agrega lo que ninguna de las otras dos formas tiene: relaciones navegables (<code>pedido.lineas</code>), objetos que se guardan solos al confirmar (la Unit of Work del capítulo 7 viene incluida en la <code>Session</code>) y migraciones generadas a partir de las clases. Los más conocidos son Hibernate y JPA en Java, Entity Framework Core en C#, el ORM de Django y SQLAlchemy en Python, Active Record en Rails, Eloquent en Laravel, y Prisma, TypeORM y Drizzle en TypeScript.</p></div><figure class="fig fig-comparacion" id="09-diagrama-1"><div class="lienzo"><svg viewBox="0 0 940 400" style="min-width:740px" role="img" aria-label="Tres maneras de escribir la misma consulta. Tres columnas: SQL a mano, query builder y ORM. Arriba de cada una, cómo se escribe la consulta de los pedidos de Renata. Abajo, el SQL que llega a la base, idéntico en las tres: SELECT de pedidos WHERE cliente_id igual a parámetro AND estado IN dos parámetros ORDER BY creado_en DESC, con los parámetros aparte. Debajo, una flecha de doble punta: hacia la izquierda, más control y más SQL a la vista; hacia la derecha, más comodidad y más SQL escondido. Nota: el ORM trae relaciones, Unit of Work y migraciones, y también puede generar consultas que nadie pidió.">
+<defs>
+<marker id="f09d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="16" width="290" height="150" rx="8" class="c-red"/>
+<text x="36" y="40" class="t t-b k-red">SQL a mano</text>
+<text x="36" y="66" class="t t-s t-mono">sql = "SELECT pedido_id, …</text>
+<text x="36" y="84" class="t t-s t-mono">  WHERE cliente_id = ?</text>
+<text x="36" y="102" class="t t-s t-mono">  AND estado IN (?, ?) …"</text>
+<text x="36" y="120" class="t t-s t-mono">con.execute(sql, (1042,</text>
+<text x="36" y="138" class="t t-s t-mono">  "entregado", "pagado"))</text>
+<rect x="325" y="16" width="290" height="150" rx="8" class="c-tra"/>
+<text x="341" y="40" class="t t-b k-tra">Query builder</text>
+<text x="341" y="66" class="t t-s t-mono">Consulta("pedidos")</text>
+<text x="341" y="84" class="t t-s t-mono">  .select("pedido_id", …)</text>
+<text x="341" y="102" class="t t-s t-mono">  .where("cliente_id", 1042)</text>
+<text x="341" y="120" class="t t-s t-mono">  .where("estado", [...])</text>
+<text x="341" y="138" class="t t-s t-mono">  .order_by("creado_en DESC")</text>
+<rect x="630" y="16" width="290" height="150" rx="8" class="d-oper"/>
+<text x="646" y="40" class="t t-b k-oper">ORM (SQLAlchemy)</text>
+<text x="646" y="66" class="t t-s t-mono">select(Pedido.pedido_id, …)</text>
+<text x="646" y="84" class="t t-s t-mono">  .where(Pedido.cliente_id</text>
+<text x="646" y="102" class="t t-s t-mono">         == 1042, …in_(…))</text>
+<text x="646" y="120" class="t t-s t-mono">  .order_by(Pedido.creado_en</text>
+<text x="646" y="138" class="t t-s t-mono">            .desc())</text>
+<path d="M165 166V196" class="ln" marker-end="url(#f09d1-a)"/>
+<path d="M470 166V196" class="ln" marker-end="url(#f09d1-a)"/>
+<path d="M775 166V196" class="ln" marker-end="url(#f09d1-a)"/>
+<rect x="20" y="200" width="900" height="64" rx="8" class="d-sis"/>
+<text x="36" y="222" class="t t-xs k-sis">LO QUE LLEGA A LA BASE, IGUAL EN LAS TRES</text>
+<text x="36" y="246" class="t t-s t-mono">SELECT pedido_id, creado_en, estado FROM pedidos WHERE cliente_id = ? AND estado IN (?, ?) ORDER BY creado_en DESC</text>
+<text x="36" y="282" class="t t-s t-m">parámetros aparte: [1042, 'entregado', 'pagado']</text>
+<path d="M30 316H910" class="ln" marker-start="url(#f09d1-a)" marker-end="url(#f09d1-a)"/>
+<text x="30" y="338" class="t t-s">más control, más SQL a la vista</text>
+<text x="910" y="338" class="t t-s" text-anchor="end">más comodidad, más SQL escondido</text>
+<text x="20" y="378" class="t t-s t-m">El ORM agrega relaciones (pedido.lineas), Unit of Work y migraciones; también puede generar consultas que nadie pidió.</text>
+</svg></div><figcaption><b>Tres maneras de escribir la misma consulta.</b> Tres columnas, de izquierda a derecha: SQL a mano, <i>query builder</i> y ORM. Arriba de cada una, cómo se escribe la consulta de los pedidos de Renata. Abajo, el SQL que llega a la base: idéntico en las tres, <code>SELECT … FROM pedidos WHERE cliente_id = ? AND estado IN (?, ?) ORDER BY creado_en DESC</code>, con los parámetros aparte. Debajo de las columnas, una flecha de doble punta: hacia la izquierda, «más control y más SQL a la vista»; hacia la derecha, «más comodidad y más SQL escondido». A la derecha, una nota: el ORM trae relaciones, Unit of Work y migraciones; también puede generar consultas que nadie pidió.</figcaption></figure><div class="prose"><p>El precio del ORM es que esconde el SQL, y lo que no se ve no se revisa. Ted Neward llamó en 2006 a la distancia entre los objetos y las tablas «el Vietnam de la informática», y la expresión técnica que se usa es <b>desajuste de impedancia objeto-relacional</b> (<i>object-relational impedance mismatch</i>): los objetos se navegan de referencia en referencia, las tablas se consultan por conjuntos, y traducir uno al otro sin cuidado produce consultas de más. La sección sobre N+1 lo muestra con cifras. Por eso, el patrón de este capítulo no es «usa ORM» ni «no lo uses», sino <b>mirar siempre el SQL que se ejecuta</b>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La misma consulta de tres maneras</h3></div><p>Vas a correr la consulta de los pedidos de Renata con SQL a mano y con el <i>query builder</i>, y después instalar SQLAlchemy para verla con el ORM. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado (la instalación está en el <a href="07-patrones-del-backend.html">capítulo 7</a>). Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap09_persistencia.tres_formas</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r cap09_persistencia/requisitos.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap09_persistencia.tres_formas</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera corrida, compara el SQL de «SQL a mano» y de «Query builder», y sus parámetros.</span></li><li><span>La sección «ORM» dice que SQLAlchemy no está instalado. Instálalo con la segunda línea y corre otra vez.</span></li><li><span>Abre <code>cap09_persistencia/tres_formas.py</code> y mira la clase <code>Consulta</code>: cada método devuelve una consulta nueva.</span></li></ol><p><b>Qué observar:</b> las tres formas encuentran <code>25 pedidos</code> y empiezan por los mismos tres (<code>70026</code>, <code>70024</code>, <code>70022</code>). El SQL a mano y el del <i>query builder</i> son idénticos, con los parámetros <code>[1042, 'entregado', 'pagado']</code> aparte. El del ORM es el mismo con el nombre de la tabla delante de cada columna (<code>pedidos.pedido_id</code>) y los mismos <code>?</code>. Ninguno lleva los valores pegados en el texto. La base del capítulo es una muestra con 50 pedidos: el 59521 de siempre y 49 inventados con una regla fija, del 70001 al 70049.</p></div></section>
+<section><h2><i>Active Record</i> frente a <i>Data Mapper</i></h2><div class="prose"><p>Los ORM siguen uno de dos patrones que Martin Fowler describió en <i>Patterns of Enterprise Application Architecture</i> (2002), y la diferencia define cómo se ve el código de todo el servicio.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en dos formas de llevar la ropa a la lavandería. En una, cada prenda sabe ir sola a la lavandería y volver: tiene una etiqueta con instrucciones y se las arregla. En la otra, las prendas no saben nada; hay una persona encargada que las recoge, sabe cómo lavar cada una y las devuelve dobladas. La primera es más simple mientras tengas pocas prendas; la segunda permite cambiar de lavandería sin tocar la ropa.</p></div><div class="prose"><p>En <b>Active Record</b> (<i>registro activo</i>), el objeto sabe guardarse y buscarse a sí mismo: la clase <code>Pedido</code> tiene los datos de una fila y, además, métodos como <code>guardar()</code> y <code>buscar(id)</code>. Es el patrón de Rails (que le da nombre a su ORM), de Eloquent en Laravel y, en buena medida, del ORM de Django (<code>Pedido.objects.get(pk=59521)</code>, <code>pedido.save()</code>). El proyecto trae uno en miniatura:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">PedidoAR.conexion = con</span>
+<span class="ln">pedido = PedidoAR.buscar(59521)        # la clase sabe consultar</span>
+<span class="ln">pedido.estado = "devuelto"</span>
+<span class="ln">pedido.guardar()                        # el objeto sabe escribirse</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En <b>Data Mapper</b> (<i>mapeador de datos</i>), el objeto del dominio no sabe nada de la base, y un objeto aparte, el mapeador, lo traduce a filas y de vuelta. Es el patrón de Hibernate, de Entity Framework Core y de la <code>Session</code> de SQLAlchemy, y es lo que hizo a mano el repositorio <code>PedidosSQLite</code> del <a href="07-patrones-del-backend.html">capítulo 7</a>: el <code>Pedido</code> de <code>dominio.py</code> es una <i>dataclass</i> sin una sola línea de SQL.</p></div><figure class="fig fig-esquema" id="09-diagrama-2"><div class="lienzo"><svg viewBox="0 0 940 360" style="min-width:740px" role="img" aria-label="Active Record y Data Mapper. A la izquierda, Active Record: una sola caja PedidoAR con dos mitades, arriba los datos pedido_id, estado y canal, abajo los métodos de la base buscar y guardar; una flecha directa de la caja a la tabla pedidos. A la derecha, Data Mapper: la caja Pedido solo con datos y reglas, sin flecha a la base; en el medio, la caja PedidosSQLite, el mapeador, con flechas hacia el objeto y hacia las tablas pedidos y detalle_pedido. Debajo, dónde se usa cada uno: Rails, Laravel y Django a la izquierda; Hibernate, Entity Framework Core y SQLAlchemy a la derecha.">
+<defs>
+<marker id="f09d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="28" class="t t-b">Active Record</text>
+<rect x="20" y="44" width="230" height="74" rx="8" class="c-tra"/>
+<text x="36" y="66" class="t t-s t-b t-mono k-tra">PedidoAR</text>
+<text x="36" y="86" class="t t-s t-mono">pedido_id · estado</text>
+<text x="36" y="104" class="t t-s t-mono">canal · creado_en</text>
+<rect x="20" y="118" width="230" height="60" rx="8" class="d-sis"/>
+<text x="36" y="142" class="t t-s t-mono">PedidoAR.buscar(id)</text>
+<text x="36" y="162" class="t t-s t-mono">pedido.guardar()</text>
+<path d="M250 148H316" class="ln" marker-end="url(#f09d2-a)"/>
+<rect x="320" y="126" width="120" height="44" rx="8" class="caja"/>
+<text x="380" y="153" class="t t-s t-mono" text-anchor="middle">pedidos</text>
+<text x="20" y="214" class="t t-s">El objeto tiene los datos de una fila</text>
+<text x="20" y="232" class="t t-s">y sabe guardarse y buscarse.</text>
+<text x="20" y="262" class="t t-xs t-m">RAILS · LARAVEL (ELOQUENT) · DJANGO</text>
+<line x1="470" y1="20" x2="470" y2="300" class="ln ln-d"/>
+<text x="500" y="28" class="t t-b">Data Mapper</text>
+<rect x="500" y="44" width="200" height="74" rx="8" class="c-enl"/>
+<text x="516" y="66" class="t t-s t-b t-mono k-enl">Pedido</text>
+<text x="516" y="86" class="t t-s t-mono">datos y reglas: total</text>
+<text x="516" y="104" class="t t-s t-m">no sabe nada de SQL</text>
+<rect x="500" y="150" width="200" height="56" rx="8" class="d-sis"/>
+<text x="516" y="174" class="t t-s t-b t-mono k-sis">PedidosSQLite</text>
+<text x="516" y="194" class="t t-s t-m">el mapeador (repositorio)</text>
+<path d="M600 150V122" class="ln" marker-end="url(#f09d2-a)"/>
+<text x="608" y="140" class="t t-xs t-m">ARMA</text>
+<path d="M700 172H776" class="ln" marker-end="url(#f09d2-a)"/>
+<rect x="780" y="128" width="140" height="40" rx="8" class="caja"/>
+<text x="850" y="153" class="t t-s t-mono" text-anchor="middle">pedidos</text>
+<rect x="780" y="176" width="140" height="40" rx="8" class="caja"/>
+<text x="850" y="201" class="t t-s t-mono" text-anchor="middle">detalle_pedido</text>
+<text x="500" y="240" class="t t-s">El objeto del dominio queda limpio;</text>
+<text x="500" y="258" class="t t-s">otro objeto lo traduce a filas.</text>
+<text x="500" y="286" class="t t-xs t-m">HIBERNATE · ENTITY FRAMEWORK CORE · SQLALCHEMY</text>
+<text x="20" y="340" class="t t-s t-m">El repositorio del capítulo 7 es un Data Mapper hecho a mano; el PedidoAR de cap09_persistencia/active_record.py, un Active Record.</text>
+</svg></div><figcaption><b>Active Record y Data Mapper.</b> A la izquierda, Active Record: una sola caja <code>PedidoAR</code> con dos mitades, arriba los datos (<code>pedido_id</code>, <code>estado</code>, <code>canal</code>) y abajo los métodos de la base (<code>buscar()</code>, <code>guardar()</code>); una flecha directa de la caja a la tabla <code>pedidos</code>. A la derecha, Data Mapper: la caja <code>Pedido</code> solo con datos y reglas (<code>total</code>), sin flecha a la base; en el medio, la caja <code>PedidosSQLite</code> (el mapeador) con flechas hacia el objeto y hacia las tablas <code>pedidos</code> y <code>detalle_pedido</code>. Debajo de cada lado, dónde se usa: Rails, Laravel y Django a la izquierda; Hibernate, Entity Framework Core y SQLAlchemy a la derecha.</figcaption></figure><div class="prose"><p>¿Cuál conviene? Active Record es más corto y encaja bien cuando cada tabla es una entidad con pocas reglas. Su costo aparece cuando el dominio crece: las reglas quedan mezcladas con la persistencia, y probar una regla exige una base de datos. Data Mapper pide más código, pero deja el dominio limpio, que es lo que buscan las arquitecturas del <a href="05-centradas-en-el-dominio.html">capítulo 5</a>. Una regla práctica: si tu servicio es casi un CRUD, Active Record es productivo; si tiene un núcleo de reglas como la del inventario, Data Mapper (o un repositorio delante del Active Record) evita que el negocio quede enterrado en el ORM.</p></div></section>
+<section><h2>Migraciones versionadas</h2><div class="prose"><p>El esquema de la base cambia con el servicio: una columna nueva, un índice, una tabla. En la computadora de Diego basta con borrar la base y crearla de nuevo; en producción hay sesenta mil pedidos que no se pueden perder. Una <b>migración</b> (<i>migration</i>) es un cambio del esquema escrito como un archivo con número de versión, que se aplica una sola vez, en orden, en cada ambiente.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es como el control de cambios de un plano de una casa que ya está habitada. Nadie demuele la casa para agregar una ventana: se anota «cambio 3: abrir una ventana en la cocina», se ejecuta, y en la carpeta del plano queda registrado qué cambios ya se hicieron. Si mañana llega un albañil nuevo, mira la carpeta y sabe exactamente desde dónde seguir.</p></div><div class="prose"><p>El proyecto trae cuatro migraciones y un migrador mínimo, <code>migrar.py</code>, que hace lo mismo que Alembic, Flyway, Liquibase o las migraciones de Django y Rails, en pequeño:</p><ul><li><code>0001_crear_tablas.sql</code> crea las cinco tablas de la tienda;</li><li><code>0002_crear_inventario.sql</code> agrega <code>inventario</code>;</li><li><code>0003_indice_pedidos_por_cliente.sql</code> crea un índice para la consulta de «mis compras»;</li><li><code>0004_agregar_actualizado_en.sql</code> agrega la columna <code>actualizado_en</code> a <code>pedidos</code> y la rellena.</li></ul><p>El migrador guarda en una tabla, <code>version_esquema</code>, qué versiones se aplicaron, cuándo y con qué <b>suma de verificación</b> (<i>checksum</i>) SHA-256 del archivo. Cada vez que corre, aplica en orden las que falten. Tres reglas de oro, que todas las herramientas comparten:</p><ol class="steps"><li><span><b>Una migración aplicada no se edita.</b> Si el archivo <code>0002</code> cambia después de haberse aplicado en producción, los ambientes quedan distintos sin que nadie lo note. El migrador compara la suma y se niega a seguir; Flyway hace lo mismo. Para corregir algo, se escribe la <code>0005</code>.</span></li><li><span><b>Cada migración es todo o nada.</b> El migrador aplica cada archivo dentro de una transacción. SQLite y PostgreSQL permiten deshacer también los <code>CREATE</code> y los <code>ALTER</code>; MySQL no, y por eso allí una migración a medias exige limpieza manual.</span></li><li><span><b>El código y el esquema conviven un rato.</b> Durante un despliegue hay instancias viejas y nuevas corriendo a la vez. Por eso la <code>0004</code> <i>agrega</i> una columna que admite vacíos y la rellena, sin borrar ni renombrar nada: el código viejo la ignora y el nuevo la usa. Volverla obligatoria o borrar lo viejo es otra migración, en otro despliegue. A esta forma de cambiar en pasos se la llama <b>expandir y contraer</b> (<i>expand and contract</i>, o <i>parallel change</i>).</span></li></ol></div><figure class="fig fig-flujo" id="09-diagrama-3"><div class="lienzo"><svg viewBox="0 0 940 400" style="min-width:740px" role="img" aria-label="Las migraciones y sus versiones. Arriba, una línea de tiempo con cuatro hitos: 0001 crear tablas, 0002 inventario, 0003 índice y 0004 agregar actualizado_en, cada uno con su suma SHA-256. Debajo, tres ambientes como carriles: la computadora de Diego en la 0004, pruebas en la 0003 y producción en la 0002, cada uno con su tabla version_esquema. Flechas punteadas indican que migrar lleva cada carril hasta la última versión, una migración a la vez y cada una en su transacción. A la derecha, un recuadro naranja: si alguien edita la 0002 después de aplicada, la suma no coincide y el migrador se detiene.">
+<defs>
+<marker id="f09d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<path d="M40 60H700" class="ln" marker-end="url(#f09d3-a)"/>
+<g>
+<circle cx="110" cy="60" r="8" class="c-tra"/><text x="110" y="36" class="t t-s t-b t-mono" text-anchor="middle">0001</text><text x="110" y="86" class="t t-xs t-m" text-anchor="middle">CREAR TABLAS</text>
+<circle cx="270" cy="60" r="8" class="c-tra"/><text x="270" y="36" class="t t-s t-b t-mono" text-anchor="middle">0002</text><text x="270" y="86" class="t t-xs t-m" text-anchor="middle">INVENTARIO</text>
+<circle cx="430" cy="60" r="8" class="c-tra"/><text x="430" y="36" class="t t-s t-b t-mono" text-anchor="middle">0003</text><text x="430" y="86" class="t t-xs t-m" text-anchor="middle">ÍNDICE</text>
+<circle cx="590" cy="60" r="8" class="c-tra"/><text x="590" y="36" class="t t-s t-b t-mono" text-anchor="middle">0004</text><text x="590" y="86" class="t t-xs t-m" text-anchor="middle">ACTUALIZADO_EN</text>
+</g>
+<text x="20" y="128" class="t t-s t-b">computadora de Diego</text>
+<rect x="40" y="138" width="550" height="26" rx="6" class="c-enl"/>
+<text x="56" y="156" class="t t-s t-mono">version_esquema: 1, 2, 3, 4</text>
+<text x="600" y="156" class="t t-s" style="fill:var(--good)">al día</text>
+<text x="20" y="200" class="t t-s t-b">pruebas</text>
+<rect x="40" y="210" width="390" height="26" rx="6" class="c-enl"/>
+<text x="56" y="228" class="t t-s t-mono">version_esquema: 1, 2, 3</text>
+<path d="M434 223H586" class="ln ln-d" marker-end="url(#f09d3-a)"/>
+<text x="446" y="216" class="t t-xs t-m">MIGRAR: APLICA 0004</text>
+<text x="20" y="272" class="t t-s t-b">producción</text>
+<rect x="40" y="282" width="230" height="26" rx="6" class="c-enl"/>
+<text x="56" y="300" class="t t-s t-mono">version_esquema: 1, 2</text>
+<path d="M274 295H586" class="ln ln-d" marker-end="url(#f09d3-a)"/>
+<text x="286" y="288" class="t t-xs t-m">MIGRAR: 0003 Y DESPUÉS 0004, CADA UNA EN SU TRANSACCIÓN</text>
+<rect x="680" y="120" width="240" height="140" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="696" y="144" class="t t-s t-b" style="fill:var(--warm)">Si alguien edita la 0002</text>
+<text x="696" y="166" class="t t-s">después de aplicada, su suma</text>
+<text x="696" y="184" class="t t-s">SHA-256 ya no coincide con la</text>
+<text x="696" y="202" class="t t-s">de version_esquema y el</text>
+<text x="696" y="220" class="t t-s">migrador se detiene.</text>
+<text x="696" y="244" class="t t-s t-m">Para corregir: una 0005.</text>
+<text x="20" y="350" class="t t-s t-m">Cada ambiente guarda qué versiones aplicó. Correr el migrador otra vez no hace nada: solo aplica las que faltan, en orden.</text>
+<text x="20" y="372" class="t t-s t-m">La 0004 expande (columna nueva que admite vacíos, rellenada); contraer sería otra migración, en otro despliegue.</text>
+</svg></div><figcaption><b>Las migraciones y sus versiones.</b> Arriba, una línea de tiempo con cuatro hitos: <code>0001</code> crear tablas, <code>0002</code> inventario, <code>0003</code> índice, <code>0004</code> agregar <code>actualizado_en</code>, cada uno con su suma SHA-256 abreviada. Debajo, tres ambientes como carriles: la computadora de Diego, ya en la <code>0004</code>; pruebas, en la <code>0003</code>; producción, en la <code>0002</code>. Cada carril muestra su tabla <code>version_esquema</code> con las filas aplicadas. Flechas punteadas indican que <code>migrar</code> lleva cada carril hasta la última versión, una migración a la vez y cada una en su transacción. A la derecha, un recuadro naranja: si alguien edita <code>0002</code> después de aplicada, la suma no coincide y el migrador se detiene.</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Lleva una base nueva a la última versión, en dos pasos</h3></div><p>Vas a crear un archivo SQLite vacío, aplicar solo las dos primeras migraciones, mirar el estado y luego aplicar el resto. Necesitas el proyecto con su entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap09_persistencia.migrar tienda-cap09.db --hasta 2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap09_persistencia.migrar tienda-cap09.db --estado</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap09_persistencia.migrar tienda-cap09.db</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap09_persistencia.migrar tienda-cap09.db</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee qué dice cada corrida en la línea «Aplicadas ahora».</span></li><li><span>Abre <code>cap09_persistencia/migraciones/0004_agregar_actualizado_en.sql</code> y agrega un espacio al final de la última línea. Guarda y corre otra vez la tercera línea.</span></li><li><span>Deshaz el cambio y borra el archivo <code>tienda-cap09.db</code>.</span></li></ol><p><b>Qué observar:</b> la primera corrida dice <code>Aplicadas ahora: 0001, 0002</code> y deja la <code>0003</code> y la <code>0004</code> como <code>pendiente</code>. La tercera aplica <code>0003, 0004</code>, y la cuarta dice <code>ninguna</code>: correr el migrador dos veces no hace daño, porque la tabla <code>version_esquema</code> recuerda lo hecho. En el paso 2, el migrador se detiene con <code>MigracionModificada: la migración 0004_agregar_actualizado_en cambió después de aplicarse</code>: un espacio basta para cambiar la suma SHA-256.</p></div></section>
+<section><h2>Transacciones desde el código y niveles de aislamiento (la teoría está en Bases de datos)</h2><div class="prose"><p>La Unit of Work del capítulo 7 ya usa una <b>transacción</b> (<i>transaction</i>): un grupo de operaciones que se confirma o se deshace entero. Lo que falta ver es qué pasa cuando <b>dos</b> transacciones tocan los mismos datos al mismo tiempo, que en un servidor con muchas peticiones simultáneas pasa todos los días. Las propiedades ACID, los niveles de aislamiento en teoría y cómo los implementa un motor por dentro son de <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>; aquí, sus consecuencias en el código.</p><p>Quedan 3 Parlantes modelo D. Dos peticiones compran uno cada una, casi al mismo tiempo, con dos conexiones distintas. La forma ingenua lee el inventario, resta en Python y escribe el número. <code>transacciones.py</code> escribe el intercalado paso a paso para que siempre ocurra igual:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">== Leer, restar en Python y escribir ==</span>
+<span class="ln">  A lee 3</span>
+<span class="ln">  B lee 3</span>
+<span class="ln">  A escribe 2</span>
+<span class="ln">  B escribe 2</span>
+<span class="ln">  quedan 2 (deberían quedar 1)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Es una <b>actualización perdida</b> (<i>lost update</i>): la escritura de B pisó la de A, y la tienda vendió dos parlantes descontando uno. Hay tres formas de evitarla, de la más simple a la más general.</p><ul><li><b>Que la base haga la cuenta.</b> <code>UPDATE inventario SET disponible = disponible - 1 WHERE producto_id = 88 AND disponible &gt;= 1</code> lee y escribe en una sola sentencia atómica, y la condición impide bajar de cero. Es lo que hace el <code>descontar()</code> del capítulo 7, y en el proyecto deja <code>quedan 1</code>.</li><li><b>Bloquear antes de leer.</b> En SQLite, <code>BEGIN IMMEDIATE</code> toma el permiso de escritura al empezar la transacción: B ni siquiera puede abrir la suya (<code>database is locked</code>) hasta que A confirma, y al reintentar lee 2 y deja 1. En PostgreSQL y MySQL se bloquea por fila con <code>SELECT … FOR UPDATE</code>. Es el <b>bloqueo pesimista</b> (<i>pessimistic locking</i>).</li><li><b>Detectar el choque al escribir.</b> Cada fila lleva una columna de versión; la escritura dice <code>… WHERE producto_id = 88 AND version = 7</code>, y si otra transacción ya la cambió, no actualiza ninguna fila y el código reintenta. Es el <b>bloqueo optimista</b> (<i>optimistic locking</i>), el que usan JPA con <code>@Version</code> y Entity Framework Core con sus <i>concurrency tokens</i>.</li></ul></div><figure class="fig fig-flujo" id="09-diagrama-4"><div class="lienzo"><svg viewBox="0 0 940 400" style="min-width:740px" role="img" aria-label="La venta que se pierde. Tres carriles: la petición A, la base y la petición B; el tiempo corre hacia abajo. Uno, A lee disponible igual a 3. Dos, B lee disponible igual a 3. Tres, A escribe 2. Cuatro, B escribe 2, pisando la escritura de A. Al pie, quedan 2 y se vendieron 2. A la derecha, dos versiones corregidas: con una sentencia atómica quedan 1; con BEGIN IMMEDIATE, B espera hasta que A confirma, relee 2 y deja 1.">
+<defs>
+<marker id="f09d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f09d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="14" width="120" height="40" rx="8" class="c-apl"/><text x="80" y="39" class="t t-s t-b k-apl" text-anchor="middle">petición A</text>
+<rect x="220" y="14" width="140" height="40" rx="8" class="d-sis"/><text x="290" y="39" class="t t-s t-b k-sis" text-anchor="middle">inventario (88)</text>
+<rect x="440" y="14" width="120" height="40" rx="8" class="c-tra"/><text x="500" y="39" class="t t-s t-b k-tra" text-anchor="middle">petición B</text>
+<path d="M80 54V330" class="vida"/><path d="M290 54V330" class="vida"/><path d="M500 54V330" class="vida"/>
+<path d="M286 90H84" class="ln" marker-end="url(#f09d4-a)"/><text x="96" y="84" class="t t-s">① A lee disponible = 3</text>
+<path d="M294 140H496" class="ln" marker-end="url(#f09d4-a)"/><text x="304" y="134" class="t t-s">② B lee disponible = 3</text>
+<path d="M84 190H286" class="ln" marker-end="url(#f09d4-a)"/><text x="96" y="184" class="t t-s">③ A escribe 2</text>
+<path d="M496 240H294" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#f09d4-w)"/><text x="304" y="234" class="t t-s t-b" style="fill:var(--warm)">④ B escribe 2</text>
+<text x="304" y="258" class="t t-xs" style="fill:var(--warm)">PISA LA ESCRITURA DE A</text>
+<rect x="210" y="290" width="160" height="40" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="290" y="308" class="t t-s t-b" text-anchor="middle">quedan 2</text>
+<text x="290" y="323" class="t t-xs t-m" text-anchor="middle">SE VENDIERON 2</text>
+<rect x="610" y="40" width="310" height="120" rx="8" class="c-enl"/>
+<text x="626" y="64" class="t t-s t-b k-enl">Sentencia atómica</text>
+<text x="626" y="88" class="t t-s t-mono">UPDATE inventario SET</text>
+<text x="626" y="106" class="t t-s t-mono">  disponible = disponible - 1</text>
+<text x="626" y="124" class="t t-s t-mono">WHERE … AND disponible &gt;= 1</text>
+<text x="626" y="148" class="t t-s">A: 3 → 2 · B: 2 → 1 · quedan 1</text>
+<rect x="610" y="180" width="310" height="150" rx="8" class="c-enl"/>
+<text x="626" y="204" class="t t-s t-b k-enl">BEGIN IMMEDIATE (bloqueo)</text>
+<text x="626" y="228" class="t t-s">A abre la transacción y lee 3</text>
+<text x="626" y="248" class="t t-s">B intenta abrir: database is locked</text>
+<text x="626" y="268" class="t t-s">A escribe 2 y confirma</text>
+<text x="626" y="288" class="t t-s">B reintenta, lee 2, escribe 1</text>
+<text x="626" y="314" class="t t-s t-b">quedan 1</text>
+<text x="20" y="372" class="t t-s t-m">Cada petición usa su propia conexión. Con read committed, el nivel por defecto de PostgreSQL, la venta se pierde igual.</text>
+</svg></div><figcaption><b>La venta que se pierde.</b> Tres carriles verticales: la petición A, la base y la petición B; el tiempo corre hacia abajo. ① A lee <code>disponible = 3</code>. ② B lee <code>disponible = 3</code>. ③ A escribe <code>2</code>. ④ B escribe <code>2</code>, en naranja, pisando la escritura de A. Al pie del carril de la base, «quedan 2; se vendieron 2». A la derecha, dos versiones corregidas en miniatura: con una sentencia atómica (<code>disponible = disponible - 1</code>) quedan 1; con <code>BEGIN IMMEDIATE</code>, B espera hasta que A confirma, relee 2 y deja 1.</figcaption></figure><div class="prose"><p>¿Y los <b>niveles de aislamiento</b> (<i>isolation levels</i>)? Son la respuesta de cada motor a la pregunta «¿qué ve una transacción de lo que hacen las demás mientras corre?». El estándar SQL define cuatro: <i>read uncommitted</i>, <i>read committed</i>, <i>repeatable read</i> y <i>serializable</i>, de menos a más estrictos. Desde el código, lo práctico es saber tres cosas. Primero, <b>el valor por defecto cambia de motor a motor</b>: PostgreSQL, SQL Server y Oracle usan <i>read committed</i>; MySQL con InnoDB, <i>repeatable read</i>; SQLite serializa las escrituras. Con <i>read committed</i>, la actualización perdida de arriba ocurre igual, porque cada sentencia ve lo último confirmado. Segundo, se elige por conexión o por transacción: <code>SET TRANSACTION ISOLATION LEVEL SERIALIZABLE</code> en SQL, <code>isolation_level="SERIALIZABLE"</code> al crear el motor en SQLAlchemy, <code>@Transactional(isolation = Isolation.SERIALIZABLE)</code> en Spring. Tercero, los niveles más estrictos no bloquean más: hacen fallar más. En <i>serializable</i>, PostgreSQL aborta una de las dos transacciones que chocan con un error de serialización, y <b>el código tiene que estar listo para reintentar</b>. Por eso la sentencia atómica, cuando alcanza, sigue siendo la mejor opción.</p><p>Un detalle de Python: <code>sqlite3</code> abre transacciones por su cuenta antes de cada <code>INSERT</code> o <code>UPDATE</code>, salvo con <code>isolation_level=None</code>, que es lo que usa el proyecto para que cada <code>BEGIN</code> y cada <code>COMMIT</code> estén a la vista.</p></div></section>
+<section><h2>El problema N+1 y la carga anticipada</h2><div class="prose"><p>La pantalla de administración de la tienda lista los últimos 50 pedidos con sus líneas. Diego la escribe con el ORM en cinco líneas y la prueba con tres pedidos. En producción, tarda varios segundos.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es como hacer las compras de la semana yendo al supermercado una vez por producto: sales, compras el pan, vuelves; sales, compras la leche, vuelves. Cada viaje es corto, pero cincuenta viajes cortos suman una tarde. Lo sensato es llevar la lista completa y hacer un solo viaje, o dos si una tienda no tiene algo.</p></div><div class="prose"><p>El <b>problema N+1</b> (<i>N+1 query problem</i>) es eso: una consulta trae N filas (los pedidos) y, después, el código hace una consulta más por cada una (las líneas de ese pedido). Con 50 pedidos son 51 consultas. Con un ORM ocurre sin escribir ningún bucle sospechoso, porque la relación <code>pedido.lineas</code> se carga de forma <b>perezosa</b> (<i>lazy loading</i>): recién cuando el código la toca, el ORM sale a buscarla.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">pedidos = sesion.scalars(select(Pedido)).all()     # 1 consulta</span>
+<span class="ln">for p in pedidos:</span>
+<span class="ln">    print(p.pedido_id, len(p.lineas))               # 1 consulta por pedido: 50 más</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La corrección se llama <b>carga anticipada</b> (<i>eager loading</i>): decirle al ORM, antes de consultar, que también traiga las líneas. Hay dos maneras, y casi todos los ORM ofrecen las dos:</p><ul><li><b>Con un JOIN</b>: una sola consulta que trae cada pedido repetido en cada una de sus líneas. En SQLAlchemy, <code>joinedload</code>; en Django, <code>select_related</code> (para claves foráneas); en Entity Framework Core, <code>Include</code>; en JPA, <code>JOIN FETCH</code>.</li><li><b>Con un IN</b>: dos consultas, los pedidos y luego todas sus líneas de una vez con <code>WHERE pedido_id IN (…)</code>. En SQLAlchemy, <code>selectinload</code>; en Django, <code>prefetch_related</code>; en Rails, <code>includes</code> elige entre las dos.</li></ul></div><figure class="fig fig-flujo" id="09-diagrama-5"><div class="lienzo"><svg viewBox="0 0 940 420" style="min-width:740px" role="img" aria-label="Cincuenta y una consultas o una sola. Tres columnas, cada una con el servicio y la base y el tiempo hacia abajo. Perezosa: un SELECT de pedidos y después una escalera de 50 flechas cortas, cada una con su ida y vuelta; 51 consultas, 101 líneas, 50 pedidos. Con JOIN: una sola flecha con SELECT LEFT JOIN detalle_pedido que trae 101 filas con los datos del pedido repetidos; 1 consulta. Con IN: dos flechas, los pedidos y las líneas WHERE pedido_id IN; 2 consultas. Al pie: con 2 ms de ida y vuelta por consulta, la perezosa pasa 102 ms solo esperando la red y la de JOIN 2 ms.">
+<defs>
+<marker id="f09d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f09d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<text x="40" y="26" class="t t-b">Perezosa (N+1)</text>
+<text x="350" y="26" class="t t-b">Con JOIN</text>
+<text x="650" y="26" class="t t-b">Con IN</text>
+<g>
+<rect x="30" y="40" width="80" height="30" rx="6" class="c-apl"/><text x="70" y="60" class="t t-s k-apl" text-anchor="middle">servicio</text>
+<rect x="190" y="40" width="80" height="30" rx="6" class="d-sis"/><text x="230" y="60" class="t t-s k-sis" text-anchor="middle">base</text>
+<path d="M70 70V330" class="vida"/><path d="M230 70V330" class="vida"/>
+<path d="M70 86H226" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f09d5-g)"/>
+<text x="76" y="82" class="t t-xs" style="fill:var(--good)">PEDIDOS</text>
+<path id="f09d5-esc" d="M70 104H226M70 114H226M70 124H226M70 134H226M70 144H226M70 154H226M70 164H226M70 174H226M70 184H226M70 194H226M70 204H226M70 214H226M70 224H226M70 234H226M70 244H226M70 254H226M70 264H226M70 274H226M70 284H226M70 294H226" class="ln"/>
+<text x="240" y="160" class="t t-s">50 consultas</text>
+<text x="240" y="176" class="t t-s">de líneas,</text>
+<text x="240" y="192" class="t t-s">una por pedido</text>
+<text x="150" y="314" class="t t-s t-m" text-anchor="middle">… (sigue hasta 50)</text>
+<rect x="30" y="344" width="250" height="34" rx="6" class="caja" style="stroke:var(--warm)"/>
+<text x="155" y="366" class="t t-s t-b" text-anchor="middle">51 consultas · 151 filas</text>
+</g>
+<g>
+<rect x="340" y="40" width="80" height="30" rx="6" class="c-apl"/><text x="380" y="60" class="t t-s k-apl" text-anchor="middle">servicio</text>
+<rect x="500" y="40" width="80" height="30" rx="6" class="d-sis"/><text x="540" y="60" class="t t-s k-sis" text-anchor="middle">base</text>
+<path d="M380 70V330" class="vida"/><path d="M540 70V330" class="vida"/>
+<path d="M380 100H536" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f09d5-g)"/>
+<text x="386" y="94" class="t t-xs" style="fill:var(--good)">PEDIDOS JOIN LÍNEAS</text>
+<path d="M536 130H384" class="ln ln-d" marker-end="url(#f09d5-a)"/>
+<text x="392" y="150" class="t t-s">101 filas, con el</text>
+<text x="392" y="166" class="t t-s">pedido repetido</text>
+<rect x="340" y="344" width="250" height="34" rx="6" class="caja" style="stroke:var(--good)"/>
+<text x="465" y="366" class="t t-s t-b" text-anchor="middle">1 consulta · 101 filas</text>
+</g>
+<g>
+<rect x="640" y="40" width="80" height="30" rx="6" class="c-apl"/><text x="680" y="60" class="t t-s k-apl" text-anchor="middle">servicio</text>
+<rect x="800" y="40" width="80" height="30" rx="6" class="d-sis"/><text x="840" y="60" class="t t-s k-sis" text-anchor="middle">base</text>
+<path d="M680 70V330" class="vida"/><path d="M840 70V330" class="vida"/>
+<path d="M680 100H836" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f09d5-g)"/>
+<text x="686" y="94" class="t t-xs" style="fill:var(--good)">PEDIDOS</text>
+<path d="M680 150H836" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f09d5-g)"/>
+<text x="686" y="144" class="t t-xs" style="fill:var(--good)">LÍNEAS CON IN (…)</text>
+<text x="690" y="182" class="t t-s">50 + 101 filas,</text>
+<text x="690" y="198" class="t t-s">sin repetir</text>
+<rect x="640" y="344" width="250" height="34" rx="6" class="caja" style="stroke:var(--good)"/>
+<text x="765" y="366" class="t t-s t-b" text-anchor="middle">2 consultas · 151 filas</text>
+</g>
+<text x="20" y="406" class="t t-s t-m">Con 2 ms de ida y vuelta por consulta: la perezosa espera 102 ms solo por la red; la de JOIN, 2 ms; la de IN, 4 ms.</text>
+</svg></div><figcaption><b>Cincuenta y una consultas o una sola.</b> Dos participantes, el servicio y la base, con el tiempo hacia abajo, en tres columnas. Perezosa: ① un <code>SELECT</code> de pedidos y después una escalera de 50 flechas cortas, cada una con su ida y vuelta por la red; al pie, «51 consultas, 101 líneas, 50 pedidos». Con JOIN: una sola flecha con <code>SELECT … LEFT JOIN detalle_pedido</code> que trae 101 filas, con los datos del pedido repetidos; al pie, «1 consulta». Con IN: dos flechas, los pedidos y <code>… WHERE pedido_id IN (59521, 70001, …)</code>; al pie, «2 consultas». A la derecha, una barra: con 2 ms de ida y vuelta por consulta, la perezosa pasa 102 ms solo esperando la red; la de JOIN, 2 ms.</figcaption></figure><div class="prose"><p>En SQLite en memoria la diferencia casi no se nota, y por eso el problema pasa las pruebas en la computadora de Diego. En producción, cada consulta cruza la red, y se paga la <b>latencia de ida y vuelta</b> (<i>round-trip time</i>) de cada una. El laboratorio deja cambiar las tres cosas que importan: la estrategia, cuántos pedidos y cuánto tarda cada viaje.</p></div><div class="lab" id="09-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El problema N+1 en vivo: lista 50 pedidos con sus líneas y cuenta las consultas</h3></div><p class="hint">Elige la estrategia (perezosa, con JOIN o con IN), cuántos pedidos se listan y dónde está la base (en el mismo proceso, en la misma red o en otra zona). El laboratorio dibuja un cuadradito por cada consulta, muestra las primeras del registro, y calcula cuántas filas viajan y cuánto tiempo se va solo en idas y vueltas. Empieza con 50 pedidos, la base en otra zona y la estrategia perezosa.</p><style>
+[id="09-lab-1"] .c9l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="09-lab-1"] .c9l1-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:8px}
+[id="09-lab-1"] .c9l1-caja{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="09-lab-1"] .c9l1-cuadros{display:flex;flex-wrap:wrap;gap:3px;min-height:20px}
+[id="09-lab-1"] .c9l1-cuadros i{width:11px;height:11px;border-radius:2px;background:var(--accent);display:block}
+[id="09-lab-1"] .c9l1-cuadros i.p{background:var(--good)}
+[id="09-lab-1"] .c9l1-cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:8px}
+[id="09-lab-1"] .c9l1-cifras div{border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+[id="09-lab-1"] .c9l1-cifras b{display:block;font:700 1.25rem var(--f-display)}
+[id="09-lab-1"] .c9l1-cifras span{font:600 .7rem var(--f-display);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+[id="09-lab-1"] pre.c9l1-log{margin:0;font:500 .74rem/1.5 var(--f-mono);background:var(--paper);border-radius:8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;font-variant-ligatures:none;max-height:220px;overflow-y:auto}
+[id="09-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Simulación con la muestra de <code>cap09_persistencia/muestra.py</code>: el pedido 59521 y pedidos inventados del 70001 en adelante, con 2, 3 o 1 líneas en ciclo (con 50 pedidos, 101 líneas). Las consultas son las de <code>n_mas_1.py</code>.</p>
+<div class="c9l1-grid">
+  <div>
+    <span class="c9l1-rot">Estrategia</span>
+    <div class="btns" id="c9l1-est" role="group" aria-label="Estrategia de carga">
+      <button type="button" data-e="perezosa" aria-pressed="true">perezosa</button>
+      <button type="button" data-e="join" aria-pressed="false">con JOIN</button>
+      <button type="button" data-e="in" aria-pressed="false">con IN</button>
+    </div>
+    <span class="c9l1-rot">Dónde está la base</span>
+    <select id="c9l1-lat" aria-label="Latencia de ida y vuelta por consulta">
+      <option value="0.02">en el mismo proceso (SQLite, unos 0,02 ms)</option>
+      <option value="0.5">en la misma red (unos 0,5 ms)</option>
+      <option value="2" selected>en otra zona (unos 2 ms)</option>
+    </select>
+  </div>
+  <div class="ctls">
+    <div class="ctl"><label for="c9l1-n">Pedidos en la lista</label><input type="range" id="c9l1-n" min="10" max="200" step="10" value="50"><output id="c9l1-n-o">50</output></div>
+  </div>
+</div>
+<div class="c9l1-grid">
+  <div class="c9l1-caja">
+    <span class="c9l1-rot">Una casilla por consulta (verde: la de pedidos)</span>
+    <div class="c9l1-cuadros" id="c9l1-cuadros" aria-hidden="true"></div>
+    <span class="c9l1-rot">Cifras</span>
+    <div class="c9l1-cifras">
+      <div><b id="c9l1-c">51</b><span>consultas</span></div>
+      <div><b id="c9l1-f">151</b><span>filas que viajan</span></div>
+      <div><b id="c9l1-t">102 ms</b><span>solo en idas y vueltas</span></div>
+    </div>
+  </div>
+  <div class="c9l1-caja">
+    <span class="c9l1-rot">Registro de consultas</span>
+    <pre class="c9l1-log" id="c9l1-log"></pre>
+  </div>
+</div>
+<div class="readout texto" id="c9l1-out" aria-live="polite"></div></div><div class="prose"><p>¿Siempre JOIN, entonces? No. El JOIN trae los datos del pedido repetidos en cada línea: con muchas líneas por pedido, o con dos relaciones a la vez (líneas y pagos), las filas se multiplican y el JOIN se vuelve más lento que dos consultas. Por eso muchos equipos usan IN por defecto para las colecciones y JOIN para las relaciones de una sola fila (el cliente de cada pedido). Lo que nunca conviene es no saber cuántas consultas hace una pantalla. Hay herramientas que las cuentan: Bullet en Rails, la barra de depuración de Django, el registro de consultas de cualquier ORM (<code>echo=True</code> en SQLAlchemy) y, en el proyecto, <code>ContadorDeConsultas</code>, que usa <code>set_trace_callback</code> de <code>sqlite3</code> para anotar cada sentencia. El mismo problema aparece en GraphQL, donde lo resuelve DataLoader, como cuenta el <a href="19-otras-formas-de-api.html">capítulo 19</a>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Cuenta las consultas de las tres estrategias</h3></div><p>Vas a listar los 50 pedidos de la muestra con sus líneas de tres maneras con SQL a mano, y después con las estrategias de carga de SQLAlchemy. Necesitas el proyecto con su entorno virtual activado y SQLAlchemy instalado (la práctica de la primera sección). Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap09_persistencia.n_mas_1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap09_persistencia.n_mas_1 --orm</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap09_persistencia.n_mas_1 --pedidos 200</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota las consultas de cada estrategia en la primera corrida.</span></li><li><span>En la segunda, compara las del ORM con las de SQL a mano.</span></li><li><span>En la tercera, mira cómo crecen las consultas y los milisegundos con 200 pedidos.</span></li></ol><p><b>Qué observar:</b> con 50 pedidos, la estrategia perezosa hace <code>51 consultas</code>, la de JOIN <code>1 consulta</code> y la de IN <code>2 consultas</code>, y las tres traen los mismos <code>50 pedidos · 101 líneas</code>. SQLAlchemy da lo mismo: <code>perezosa 51</code>, <code>selectin 2</code>, <code>joined 1</code>; la carga perezosa del ORM es el N+1 sin un solo bucle escrito por ti. Con 200 pedidos, la perezosa sube a <code>201 consultas</code> y las otras dos no cambian. Los milisegundos son pequeños porque SQLite está en el mismo proceso; multiplica las consultas por 2 ms para imaginar una base en otra máquina.</p></div></section>
+<section><h2><i>Connection pooling</i>: cuántas conexiones y por qué</h2><div class="prose"><p>Abrir una conexión a PostgreSQL o MySQL no es gratis: socket, TLS, autenticación y un proceso o hilo nuevo en el servidor. Puede tardar más que la consulta misma. Por eso ningún servicio serio abre una conexión por petición.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una empresa de taxis no compra un auto cada vez que alguien pide un viaje ni lo vende al terminar. Tiene una flota fija: cuando llega un pedido, sale el primer auto libre; si están todos ocupados, el pedido espera un poco. Tener pocos autos deja clientes esperando; tener demasiados no sirve si las calles ya están atascadas.</p></div><div class="prose"><p>Un <b>pool de conexiones</b> (<i>connection pool</i>) es esa flota: abre un número fijo de conexiones al arrancar y las presta. Cada petición pide una, la usa y la devuelve; si no hay ninguna libre, espera en fila hasta un tiempo máximo y, si no consigue, falla (en la API sería un 503). El proyecto trae uno de verdad, <code>PoolDeConexiones</code>, de unas treinta líneas, con una cola de Python, un tiempo de espera y un detalle importante: al devolver una conexión, deshace cualquier transacción que haya quedado abierta, para que nadie reciba una conexión a medias. En el mercado, HikariCP es el pool por defecto de Spring Boot (con 10 conexiones si no se configura otra cosa), SQLAlchemy trae <code>QueuePool</code> (5 conexiones más 10 de desborde), y PgBouncer es un pool externo que se pone delante de PostgreSQL para que muchas instancias compartan pocas conexiones.</p><p>¿Cuántas conexiones? La intuición dice «muchas, para que nadie espere», y la intuición se equivoca. La base de datos tiene un número limitado de núcleos y de discos; si se le mandan más consultas a la vez de las que puede procesar, no las termina antes, sino que las reparte y cada una tarda más, con más cambios de contexto y más bloqueos. La página «About Pool Sizing» de HikariCP lo resume con una fórmula que viene de la comunidad de PostgreSQL: un buen punto de partida es <b>conexiones = núcleos × 2 + discos efectivos</b>, y casi siempre el número correcto es más chico de lo que la gente cree. Además, PostgreSQL acepta 100 conexiones por defecto, y diez instancias del servicio con un pool de 20 cada una ya se pasan.</p></div><figure class="fig fig-arquitectura" id="09-diagrama-6"><div class="lienzo"><svg viewBox="0 0 940 400" style="min-width:740px" role="img" aria-label="El pool entre el servicio y la base. A la izquierda, las peticiones entran a una fila de espera con un máximo de 1.000 ms. En el centro, el pool con 5 conexiones: tres ocupadas y dos libres. A la derecha, la base de datos con 8 núcleos. Debajo, dos situaciones: con 5 conexiones y 200 peticiones por segundo, la fila crece y la espera media es de 234 ms; con 30 conexiones y 400 por segundo, nadie se rinde pero la espera sigue alta porque los 8 núcleos están saturados, y cada consulta tarda más del triple. Al pie, la fórmula de partida: núcleos por dos más discos.">
+<defs>
+<marker id="f09d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="28" class="t t-xs t-m">PETICIONES</text>
+<path d="M20 70H74" class="ln" marker-end="url(#f09d6-a)"/><path d="M20 100H74" class="ln" marker-end="url(#f09d6-a)"/><path d="M20 130H74" class="ln" marker-end="url(#f09d6-a)"/><path d="M20 160H74" class="ln" marker-end="url(#f09d6-a)"/>
+<rect x="80" y="54" width="200" height="124" rx="8" class="caja"/>
+<text x="96" y="78" class="t t-s t-b">fila de espera</text>
+<rect x="96" y="92" width="26" height="26" rx="4" class="c-apl"/><rect x="128" y="92" width="26" height="26" rx="4" class="c-apl"/><rect x="160" y="92" width="26" height="26" rx="4" class="c-apl"/><rect x="192" y="92" width="26" height="26" rx="4" class="c-apl"/>
+<text x="96" y="146" class="t t-s">máximo 1.000 ms;</text>
+<text x="96" y="164" class="t t-s">después, 503</text>
+<path d="M280 116H330" class="ln" marker-end="url(#f09d6-a)"/>
+<rect x="334" y="40" width="240" height="160" rx="8" class="d-oper"/>
+<text x="350" y="64" class="t t-s t-b k-oper">pool: 5 conexiones</text>
+<rect x="350" y="78" width="208" height="20" rx="4" class="d-sis"/><text x="358" y="93" class="t t-xs">1 · OCUPADA (CONSULTA)</text>
+<rect x="350" y="102" width="208" height="20" rx="4" class="d-sis"/><text x="358" y="117" class="t t-xs">2 · OCUPADA (CONSULTA)</text>
+<rect x="350" y="126" width="208" height="20" rx="4" class="d-sis"/><text x="358" y="141" class="t t-xs">3 · OCUPADA (CONSULTA)</text>
+<rect x="350" y="150" width="208" height="20" rx="4" class="c-enl"/><text x="358" y="165" class="t t-xs">4 · LIBRE</text>
+<rect x="350" y="174" width="208" height="20" rx="4" class="c-enl"/><text x="358" y="189" class="t t-xs">5 · LIBRE</text>
+<path d="M574 116H624" class="ln" marker-end="url(#f09d6-a)"/>
+<rect x="628" y="40" width="292" height="160" rx="8" class="d-sis"/>
+<text x="644" y="64" class="t t-s t-b k-sis">base de datos: 8 núcleos</text>
+<g class="caja">
+<rect x="644" y="80" width="50" height="40" rx="4" class="caja"/><rect x="712" y="80" width="50" height="40" rx="4" class="caja"/><rect x="780" y="80" width="50" height="40" rx="4" class="caja"/><rect x="848" y="80" width="50" height="40" rx="4" class="caja"/>
+<rect x="644" y="132" width="50" height="40" rx="4" class="caja"/><rect x="712" y="132" width="50" height="40" rx="4" class="caja"/><rect x="780" y="132" width="50" height="40" rx="4" class="caja"/><rect x="848" y="132" width="50" height="40" rx="4" class="caja"/>
+</g>
+<text x="644" y="190" class="t t-xs t-m">MÁS CONSULTAS QUE NÚCLEOS: TODAS MÁS LENTAS</text>
+<rect x="20" y="228" width="440" height="96" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="36" y="252" class="t t-s t-b">5 conexiones, 200 peticiones por segundo</text>
+<text x="36" y="274" class="t t-s">hacen falta unas 6,2 a la vez: la fila crece</text>
+<text x="36" y="294" class="t t-s">espera media 234 ms · p95 449 ms</text>
+<text x="36" y="312" class="t t-s t-m">con 8 conexiones: espera 0</text>
+<rect x="480" y="228" width="440" height="96" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="496" y="252" class="t t-s t-b">30 conexiones, 400 peticiones por segundo</text>
+<text x="496" y="274" class="t t-s">harían falta 12,4 núcleos y hay 8: nadie se rinde,</text>
+<text x="496" y="294" class="t t-s">pero la espera media sigue en 446 ms</text>
+<text x="496" y="312" class="t t-s t-m">y cada consulta tarda 112 ms en vez de 31</text>
+<text x="20" y="356" class="t t-s t-b">Punto de partida (HikariCP, «About Pool Sizing»): conexiones = núcleos × 2 + discos efectivos</text>
+<text x="20" y="380" class="t t-s t-m">Simulado con cap09_persistencia/pool.py: consultas de 15 a 60 ms (31 en promedio) durante 2 s.</text>
+</svg></div><figcaption><b>El pool entre el servicio y la base.</b> A la izquierda, las peticiones que llegan al servicio, como flechas que entran a una fila de espera con un reloj que marca el máximo de 1.000 ms. En el centro, el pool con 5 conexiones: tres ocupadas (en naranja, cada una con su consulta) y dos libres (en verde). A la derecha, la base de datos con 8 núcleos dibujados como casillas. Debajo, dos situaciones: con 5 conexiones y 200 peticiones por segundo, la fila crece (espera media 234 ms); con 30 conexiones y 400 por segundo, nadie se rinde, pero la espera sigue alta (446 ms de media) porque los 8 núcleos están saturados, y cada consulta tarda más del triple (112 ms). Al pie, la fórmula de partida: núcleos × 2 + discos.</figcaption></figure><div class="prose"><p>El segundo laboratorio simula esa tensión. Las reglas son las mismas de <code>pool.py</code>, así que el laboratorio y la práctica dan las mismas cifras: llegan peticiones parejas durante 2 segundos, cada consulta dura entre 15 y 60 ms (31 en promedio), y la base tiene 8 núcleos: si hay más consultas activas que núcleos, cada una va más lenta en esa proporción.</p></div><div class="lab" id="09-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un pool de conexiones bajo carga: cambia su tamaño y mira las esperas</h3></div><p class="hint">Mueve el tamaño del pool (de 1 a 30 conexiones) y las peticiones por segundo (de 50 a 400). El gráfico muestra cuánto esperó cada petición por una conexión, y las lecturas dan la espera media, el percentil 95, cuántas se rindieron después de 1.000 ms y cuánto tardó en promedio cada consulta. Con 200 peticiones por segundo, sube el pool de 4 a 8 y después a 30. Repite con 400.</p><style>
+[id="09-lab-2"] .c9l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="09-lab-2"] .c9l2-caja{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0;margin-top:10px}
+[id="09-lab-2"] svg.c9l2-g{display:block;width:100%;height:auto}
+[id="09-lab-2"] .c9l2-eje{stroke:var(--line);stroke-width:1}
+[id="09-lab-2"] .c9l2-txt{fill:var(--muted);font:500 11px var(--f-display)}
+[id="09-lab-2"] .c9l2-area{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1.5}
+[id="09-lab-2"] .c9l2-lim{stroke:var(--warm);stroke-dasharray:4 4}
+[id="09-lab-2"] .c9l2-cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:8px;margin-top:8px}
+[id="09-lab-2"] .c9l2-cifras div{border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+[id="09-lab-2"] .c9l2-cifras b{display:block;font:700 1.15rem var(--f-display)}
+[id="09-lab-2"] .c9l2-cifras span{font:600 .68rem var(--f-display);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+[id="09-lab-2"] .c9l2-nuc{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+[id="09-lab-2"] .c9l2-nuc i{width:14px;height:14px;border-radius:3px;border:1.5px solid var(--accent);display:block}
+[id="09-lab-2"] .c9l2-nuc i.n{background:var(--accent-soft)}
+[id="09-lab-2"] .c9l2-nuc i.x{border-color:var(--warm);background:var(--warm-soft)}
+[id="09-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Simulación determinista, la misma de <code>python -m cap09_persistencia.pool --tamano N --tasa T</code>: peticiones parejas durante 2 s, consultas de 15 a 60 ms (31 en promedio), espera máxima de 1.000 ms y una base de 8 núcleos.</p>
+<div class="ctls">
+  <div class="ctl"><label for="c9l2-t">Conexiones en el pool</label><input type="range" id="c9l2-t" min="1" max="30" step="1" value="5"><output id="c9l2-t-o">5</output></div>
+  <div class="ctl"><label for="c9l2-r">Peticiones por segundo</label><input type="range" id="c9l2-r" min="50" max="400" step="50" value="200"><output id="c9l2-r-o">200</output></div>
+</div>
+<div class="c9l2-caja">
+  <span class="c9l2-rot">Espera por una conexión de cada petición, en orden de llegada</span>
+  <svg class="c9l2-g" id="c9l2-g" viewBox="0 0 600 200" role="img" aria-label="Espera de cada petición por una conexión"></svg>
+  <span class="c9l2-rot">Conexiones del pool frente a los 8 núcleos de la base</span>
+  <div class="c9l2-nuc" id="c9l2-nuc" aria-hidden="true"></div>
+  <div class="c9l2-cifras">
+    <div><b id="c9l2-m">–</b><span>espera media</span></div>
+    <div><b id="c9l2-p">–</b><span>espera p95</span></div>
+    <div><b id="c9l2-x">–</b><span>espera máxima</span></div>
+    <div><b id="c9l2-z">–</b><span>se rindieron (503)</span></div>
+    <div><b id="c9l2-c">–</b><span>consulta media</span></div>
+  </div>
+</div>
+<div class="readout texto" id="c9l2-out" aria-live="polite"></div></div><div class="prose"><p>Con 200 peticiones por segundo, el servicio necesita en promedio 200 × 0,031 ≈ 6,2 conexiones trabajando a la vez. Con 5, la fila crece sin parar (espera media de 234 ms); con 8, desaparece; con 30, no mejora nada, porque las conexiones de más se quedan quietas. Con 400 por segundo, harían falta unas 12,4, pero la base solo tiene 8 núcleos: ningún tamaño de pool resuelve el problema, porque ya no está en el pool sino en la base. Agrandar el pool solo mueve la fila de la aplicación a la base y alarga cada consulta (de 31 ms a más de 100 con 30 conexiones). La salida está en otra parte: consultas más baratas (el N+1 de la sección anterior), una caché (<a href="10-caches-y-segundo-plano.html">capítulo 10</a>) o una base más grande.</p></div></section>
+<section><h2>Cuándo un almacén NoSQL encaja en un servicio (el modelado NoSQL está en Bases de datos)</h2><div class="prose"><p>Todo el capítulo usó una base relacional, y para el corazón de una tienda (pedidos, pagos, inventario, con reglas que cruzan tablas y transacciones que no pueden quedar a medias) es casi siempre la elección correcta. Pero un servicio no tiene por qué guardar todo en el mismo lugar. Las bases <b>NoSQL</b> (<i>not only SQL</i>) cambian el modelo relacional por otro pensado para un tipo de acceso: clave-valor, documentos, columnas anchas, grafos. Cómo se modela cada una a fondo está en <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>; aquí, cuándo aparecen en un servicio como el de Diego.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una casa no guarda todo en el mismo mueble. Los documentos importantes van en un archivador con carpetas y orden estricto; las llaves, en un gancho junto a la puerta, donde se encuentran en un segundo; las fotos, en cajas por año. Ninguno es mejor que los otros: cada uno sirve para la forma en que se busca lo que tiene adentro.</p></div><div class="prose"><ul><li><b>Clave-valor en memoria</b> (Redis, Valkey, Memcached): la sesión de un usuario, el carrito de compras antes de pagar, una caché del catálogo, un contador de peticiones para limitar la tasa. Se busca siempre por una clave y se tolera perder algo. El <a href="10-caches-y-segundo-plano.html">capítulo 10</a> lo usa como caché.</li><li><b>Documentos</b> (MongoDB, Couchbase, Firestore): un catálogo donde cada categoría tiene atributos distintos (un parlante tiene potencia; una mochila, litros), que en una tabla relacional serían decenas de columnas vacías. Se lee el documento entero de una vez.</li><li><b>Búsqueda</b> (Elasticsearch, OpenSearch): el buscador del catálogo, con tolerancia a errores de escritura y relevancia, que un <code>LIKE</code> no da.</li></ul><p>La pregunta que decide no es «¿SQL o NoSQL?», sino <b>«¿cómo se va a leer este dato?»</b>. Si se lee siempre por la misma clave, entero, y no hace falta una transacción que lo cruce con otros datos, un almacén NoSQL puede ser más simple y escalar mejor. Si hay que cruzarlo, filtrarlo de muchas formas y garantizar que dos cambios ocurren juntos, la base relacional sigue ganando. Usar varios almacenes en un mismo sistema, cada uno para lo suyo, se llama <b>persistencia políglota</b> (<i>polyglot persistence</i>), y tiene un costo que conviene decir: cada almacén nuevo es algo más que operar, respaldar y vigilar, y mantener dos almacenes de acuerdo entre sí es un problema de integración que la Parte 5 del curso, con el <i>outbox</i> del <a href="21-patrones-de-integracion.html">capítulo 21</a>, resuelve con cuidado.</p></div><div class="ml"><b>En la práctica</b><p>En un equipo, la persistencia se revisa con tres hábitos. Primero, <b>activar el registro de consultas en desarrollo</b> y mirar cuántas hace cada pantalla nueva: un número que crece con los datos es un N+1. Segundo, <b>las migraciones pasan por revisión de código</b> como cualquier otro cambio, y en una tabla grande se piensa en el bloqueo: agregar un índice o una columna obligatoria puede dejar la tabla bloqueada minutos, y muchos motores ofrecen formas que no bloquean (<code>CREATE INDEX CONCURRENTLY</code> en PostgreSQL). Tercero, <b>el pool se dimensiona con números</b> (núcleos de la base, instancias, límite de conexiones) y la espera por conexión se vigila como una métrica más (<a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>).</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Controlar las consultas que genera el ORM en lugar de confiar a ciegas.</b> SQL a mano, un <i>query builder</i> y un ORM pueden producir exactamente la misma consulta; cambian el control, la comodidad y cuánto SQL queda a la vista, y en las tres los valores van siempre como parámetros. Active Record pone la persistencia dentro del objeto y es productivo en servicios casi CRUD; Data Mapper la saca afuera y deja el dominio limpio. Las migraciones versionadas llevan el esquema de un ambiente a otro en orden, cada una en su transacción, sin editar las ya aplicadas y expandiendo antes de contraer. Las transacciones desde el código tienen que pensar en las demás transacciones: la venta perdida se evita con una sentencia atómica, con un bloqueo o con una columna de versión, y en los niveles más estrictos el código tiene que saber reintentar. El problema N+1 convierte una lista en cientos de consultas sin escribir un bucle, y se corrige con carga anticipada por JOIN o por IN. El pool de conexiones evita abrir una conexión por petición, y su tamaño correcto es menor de lo que parece: más conexiones que núcleos solo mueve la fila a la base. Y un almacén NoSQL entra cuando el dato se lee siempre de la misma forma, no por moda. En el capítulo siguiente, la caché que alivia todo esto.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué <code>f"... WHERE estado = '{estado}'"</code> es peligroso y <code>con.execute("... WHERE estado = ?", (estado,))</code> no?</summary><p>Porque en el primero el valor queda pegado dentro del texto SQL y un usuario puede meter SQL propio (inyección SQL). En el segundo el valor viaja aparte, como parámetro, y el motor lo trata siempre como dato.</p></details><details><summary>¿Cuál es la diferencia esencial entre Active Record y Data Mapper?</summary><p>En Active Record el objeto sabe guardarse y buscarse a sí mismo; en Data Mapper el objeto del dominio no sabe nada de la base y un objeto aparte (el mapeador o repositorio) lo traduce a filas.</p></details><details><summary>¿Por qué no se edita una migración que ya se aplicó en producción?</summary><p>Porque los ambientes quedarían con esquemas distintos sin que nadie lo note: los que ya la aplicaron no la vuelven a correr. Para corregir algo se escribe una migración nueva; el migrador del proyecto lo detecta con la suma SHA-256.</p></details><details><summary>Dos peticiones leen <code>disponible = 3</code>, restan 1 en Python y escriben <code>2</code>. ¿Qué pasó y cómo se evita sin cambiar el nivel de aislamiento?</summary><p>Una actualización perdida: la segunda escritura pisó la primera. Se evita haciendo la resta en la base con una sola sentencia (<code>SET disponible = disponible - 1 WHERE … AND disponible &gt;= 1</code>), bloqueando antes de leer o con una columna de versión.</p></details><details><summary>Una pantalla lista 200 pedidos con sus líneas usando la carga perezosa del ORM. ¿Cuántas consultas hace y cuántas con <code>selectinload</code>?</summary><p>201 con la carga perezosa (una para los pedidos y una por cada pedido) y 2 con <code>selectinload</code> (los pedidos y todas sus líneas con un <code>IN</code>).</p></details><details><summary>Con 400 peticiones por segundo y una base de 8 núcleos, ¿por qué subir el pool de 8 a 30 conexiones no arregla las esperas?</summary><p>Porque el cuello de botella ya es la base: hacen falta unas 12,4 conexiones trabajando a la vez y solo hay 8 núcleos. Más conexiones solo mueven la fila a la base y hacen que cada consulta tarde más.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el <i>snapshot isolation</i> y por qué PostgreSQL llama <i>repeatable read</i> a algo que no es exactamente el <i>repeatable read</i> del estándar?<small>Pista: busca «PostgreSQL repeatable read snapshot isolation».</small></li><li>¿Qué hace el modo WAL de SQLite y por qué permite leer mientras otra conexión escribe?<small>Pista: busca «SQLite write-ahead logging».</small></li><li>¿Qué es el problema del producto cartesiano (<i>cartesian explosion</i>) cuando un ORM carga dos colecciones con JOIN a la vez?<small>Pista: busca «EF Core split queries cartesian explosion».</small></li><li>¿Cómo agrega PostgreSQL un índice sin bloquear las escrituras, y qué riesgo tiene si falla a la mitad?<small>Pista: busca «CREATE INDEX CONCURRENTLY invalid index».</small></li><li>¿Qué diferencia hay entre el modo <i>session</i> y el modo <i>transaction</i> de PgBouncer, y qué funciones de PostgreSQL deja de soportar el segundo?<small>Pista: busca «PgBouncer pool_mode transaction prepared statements».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html" target="_blank" rel="noopener">Relationship Loading Techniques <small>la documentación de SQLAlchemy sobre la carga perezosa, <code>joinedload</code> y <code>selectinload</code>, en inglés</small></a><a class="vid" href="https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing" target="_blank" rel="noopener">About Pool Sizing <small>la página de HikariCP sobre por qué un pool chico suele rendir más, con la fórmula de partida, en inglés</small></a><a class="vid" href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener">Transaction Isolation <small>los niveles de aislamiento de PostgreSQL y los errores de serialización que hay que reintentar, en inglés</small></a><a class="vid" href="https://alembic.sqlalchemy.org/" target="_blank" rel="noopener">Alembic <small>la herramienta de migraciones de SQLAlchemy, con su tutorial, en inglés</small></a><a class="vid" href="https://martinfowler.com/eaaCatalog/dataMapper.html" target="_blank" rel="noopener">Data Mapper <small>la ficha del patrón en el catálogo de Martin Fowler, con el enlace a Active Record, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="09-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  let est='perezosa';
+  const lineasDe=i=>1+((i+1)*7)%3;
+  const idDe=i=>i===0?59521:70000+i;
+  const fmtMs=v=>(v<10?v.toFixed(2):v<100?v.toFixed(1):Math.round(v).toString()).replace('.',',')+' ms';
+  function pintar(){
+    const n=+$('#c9l1-n').value, lat=+$('#c9l1-lat').value;
+    $('#c9l1-n-o').textContent=n;
+    let L=0;for(let i=0;i<n;i++)L+=lineasDe(i);
+    let consultas,filas,log=[];
+    const sel1='SELECT pedido_id FROM pedidos ORDER BY pedido_id   -- '+n+' filas';
+    if(est==='perezosa'){
+      consultas=n+1;filas=n+L;log.push(sel1);
+      for(let i=0;i<Math.min(n,7);i++)log.push('SELECT linea, producto_id, cantidad FROM detalle_pedido WHERE pedido_id = '+idDe(i)+'   -- '+lineasDe(i)+' filas');
+      if(n>7)log.push('… y '+(n-7)+' consultas iguales más, una por pedido');
+    }else if(est==='join'){
+      consultas=1;filas=L;
+      log.push('SELECT p.pedido_id, d.linea, d.producto_id, d.cantidad FROM pedidos p LEFT JOIN detalle_pedido d ON d.pedido_id = p.pedido_id ORDER BY p.pedido_id, d.linea   -- '+L+' filas, con el pedido repetido en cada una');
+    }else{
+      consultas=2;filas=n+L;log.push(sel1);
+      const ids=[];for(let i=0;i<Math.min(n,4);i++)ids.push(idDe(i));
+      log.push('SELECT pedido_id, linea, producto_id, cantidad FROM detalle_pedido WHERE pedido_id IN ('+ids.join(', ')+(n>4?', …':'')+')   -- '+L+' filas');
+    }
+    $('#c9l1-cuadros').innerHTML=Array.from({length:consultas},(_,k)=>'<i class="'+(k===0&&est!=='join'?'p':'')+'"></i>').join('');
+    $('#c9l1-c').textContent=consultas;$('#c9l1-f').textContent=filas;
+    const t=consultas*lat;$('#c9l1-t').textContent=fmtMs(t);
+    $('#c9l1-log').textContent=log.join('\n');
+    let txt='<b>'+n+' pedidos con '+L+' líneas.</b> ';
+    if(est==='perezosa')txt+='La carga perezosa hace 1 consulta para los pedidos y 1 más por cada uno: <b>'+consultas+'</b>. Con la base '+(lat>=2?'en otra zona':lat>=0.5?'en la misma red':'en el mismo proceso')+', solo esperar la red cuesta '+fmtMs(t)+(lat<0.1?'; por eso el problema no se nota en la computadora de quien programa.':'. Sube los pedidos: el costo crece en línea recta con la lista.');
+    else if(est==='join')txt+='Un solo viaje: '+fmtMs(t)+' de red. A cambio, viajan '+L+' filas con los datos del pedido repetidos en cada línea; con muchas líneas por pedido, o con dos colecciones a la vez, ese JOIN se vuelve pesado.';
+    else txt+='Dos viajes, sin importar cuántos pedidos haya: '+fmtMs(t)+' de red y '+filas+' filas sin repetir datos. Es lo que hacen <code>selectinload</code> en SQLAlchemy y <code>prefetch_related</code> en Django.';
+    $('#c9l1-out').innerHTML=txt;
+  }
+  $('#c9l1-est').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;est=b.dataset.e;$('#c9l1-est').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));pintar();});
+  $('#c9l1-n').addEventListener('input',pintar);
+  $('#c9l1-lat').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="09-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const DUR=[20,35,15,60,25,30,18,45], NUC=8, MAXE=1000, SEG=2;
+  function simular(tam,tasa){
+    const n=tasa*SEG, inter=1000/tasa, libre=new Array(tam).fill(0);
+    const esperas=[], serie=[], dur=[]; let rend=0;
+    for(let i=0;i<n;i++){
+      const lleg=i*inter;
+      let k=0;for(let j=1;j<tam;j++)if(libre[j]<libre[k])k=j;
+      const ini=Math.max(lleg,libre[k]);
+      if(ini-lleg>MAXE){rend++;serie.push(null);continue;}
+      let act=1;for(let j=0;j<tam;j++)if(j!==k&&libre[j]>ini)act++;
+      const d=DUR[i%DUR.length]*Math.max(1,act/NUC);
+      libre[k]=ini+d;esperas.push(ini-lleg);serie.push(ini-lleg);dur.push(d);
+    }
+    const ord=esperas.slice().sort((a,b)=>a-b);
+    return {n,rend,serie,media:esperas.reduce((a,b)=>a+b,0)/esperas.length,p95:ord[Math.floor(0.95*(ord.length-1))],max:ord[ord.length-1],cons:dur.reduce((a,b)=>a+b,0)/dur.length};
+  }
+  const f1=v=>v.toFixed(1).replace('.',',')+' ms';
+  function pintar(){
+    const tam=+$('#c9l2-t').value, tasa=+$('#c9l2-r').value;
+    $('#c9l2-t-o').textContent=tam;$('#c9l2-r-o').textContent=tasa;
+    const r=simular(tam,tasa);
+    // gráfico
+    const W=600,H=200,x0=40,y0=170,ancho=W-x0-10,alto=150;
+    const ys=v=>y0-alto*Math.min(v,MAXE)/MAXE;
+    let pts=x0+','+y0+' ';
+    r.serie.forEach((v,i)=>{const x=x0+ancho*i/(r.n-1);pts+=x.toFixed(1)+','+(v===null?ys(MAXE):ys(v)).toFixed(1)+' ';});
+    pts+=(x0+ancho)+','+y0;
+    let g='<line class="c9l2-eje" x1="'+x0+'" y1="'+y0+'" x2="'+(x0+ancho)+'" y2="'+y0+'"/><line class="c9l2-eje" x1="'+x0+'" y1="'+(y0-alto)+'" x2="'+x0+'" y2="'+y0+'"/>';
+    g+='<line class="c9l2-lim" x1="'+x0+'" y1="'+ys(MAXE)+'" x2="'+(x0+ancho)+'" y2="'+ys(MAXE)+'"/>';
+    g+='<text class="c9l2-txt" x="'+(x0-4)+'" y="'+(ys(MAXE)+4)+'" text-anchor="end">1 s</text><text class="c9l2-txt" x="'+(x0-4)+'" y="'+(y0+4)+'" text-anchor="end">0</text>';
+    g+='<text class="c9l2-txt" x="'+x0+'" y="'+(y0+20)+'">primera petición</text><text class="c9l2-txt" x="'+(x0+ancho)+'" y="'+(y0+20)+'" text-anchor="end">petición '+r.n+'</text>';
+    g+='<polygon class="c9l2-area" points="'+pts+'"/>';
+    $('#c9l2-g').innerHTML=g;
+    $('#c9l2-g').setAttribute('aria-label','Espera de cada una de las '+r.n+' peticiones: media '+f1(r.media)+', máxima '+f1(r.max)+'.');
+    // núcleos
+    let nuc='';for(let j=0;j<Math.max(tam,NUC);j++)nuc+='<i class="'+(j<NUC?(j<tam?'n':''):'x')+'"></i>';
+    $('#c9l2-nuc').innerHTML=nuc;
+    $('#c9l2-m').textContent=f1(r.media);$('#c9l2-p').textContent=f1(r.p95);$('#c9l2-x').textContent=f1(r.max);
+    $('#c9l2-z').textContent=r.rend+' de '+r.n;$('#c9l2-c').textContent=f1(r.cons);
+    const necesarias=tasa*0.031;
+    let t='Hacen falta unas <b>'+necesarias.toFixed(1).replace('.',',')+'</b> conexiones trabajando a la vez ('+tasa+' × 0,031 s). ';
+    if(necesarias>NUC)t+='Eso supera los 8 núcleos de la base: <b>ningún tamaño de pool lo arregla</b>. '+(tam>NUC?'Con '+tam+' conexiones, cada consulta tarda en promedio '+f1(r.cons)+' en lugar de 31: la fila se mudó a la base.':'Con '+tam+' conexiones la fila se queda en la aplicación.')+' La salida es consultar menos o más barato, o una base más grande.';
+    else if(r.media>50)t+='Con '+tam+' no alcanzan: las peticiones hacen fila (espera media '+f1(r.media)+(r.rend?', y '+r.rend+' se rindieron':'')+'). Sube el pool.';
+    else if(tam>Math.ceil(necesarias)+3)t+='Con '+tam+' sobran: la espera ya era cero con menos, y las conexiones de más solo ocupan memoria en la base, que acepta un número limitado.';
+    else t+='Con '+tam+' conexiones la espera casi desaparece y cada consulta tarda lo normal, 31 ms en promedio: un tamaño razonable.';
+    t+=' Las barras de arriba comparan las conexiones del pool (azul) con los núcleos (borde); en naranja, las conexiones que superan los núcleos.';
+    $('#c9l2-out').innerHTML=t;
+  }
+  $('#c9l2-t').addEventListener('input',pintar);
+  $('#c9l2-r').addEventListener('input',pintar);
+  pintar();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Patrones del backend · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="patrones-del-backend">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 07 DE 25</span><h1>Patrones del backend</h1><p class="lede">Crear un pedido parece una sola acción, pero por dentro son cinco escrituras en la base, una regla de inventario, un error que hay que traducir a HTTP y una petición que pasa por varias capas antes de llegar al código. Este capítulo pone nombre a las piezas que se repiten en casi todo servidor: el repositorio que esconde la base de datos, la Unit of Work que confirma todo o nada, los servicios de dominio y de aplicación, CQRS dentro de un servicio, la inyección de dependencias con sus ciclos de vida, el Result que se vuelve un código HTTP y la cadena de middlewares. Todo con el servicio de pedidos de Tienda Ejemplo, que aquí deja de ser un script y pasa a tener forma.</p></header>
+<section><h2>Repositorio: la colección que esconde la base de datos</h2><div class="prose"><p>En los capítulos anteriores, Diego Paz armó el servicio de pedidos de Tienda Ejemplo como un servidor pequeño y lo organizó en capas y alrededor del dominio. Ahora le toca la tarea que más se repite en cualquier tienda: <b>crear un pedido</b>. Renata Ortiz, la clienta de Quito, quiere comprar una Cafetera modelo A y una Olla modelo E. El servicio tiene que comprobar que ella existe, que los productos existen y que hay unidades, guardar el pedido con sus dos líneas y descontar el inventario. Si Diego escribe todo eso en la función que atiende <code>POST /api/v1/pedidos</code>, con el SQL mezclado entre las reglas, funciona, y a la vez queda imposible de probar sin una base de datos y difícil de cambiar sin romper algo.</p><p>Los patrones de este capítulo resuelven eso, y casi todos tienen nombre desde <i>Patterns of Enterprise Application Architecture</i> (Martin Fowler, 2002) y <i>Domain-Driven Design</i> (Eric Evans, 2003). Los patrones generales que están debajo (SOLID, los de la banda de los cuatro, la inyección de dependencias como idea) se explican en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/temario.html" target="_blank" rel="noopener">Ingeniería de software</a>; aquí se ven del lado del servidor.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en el depósito de la tienda. Quien arma un pedido no entra a buscar entre los estantes: le pide al encargado «dame el pedido 59521» o «guarda este pedido», y el encargado sabe en qué pasillo está cada cosa, si se guarda en cajas o en estantes, y si ayer cambió el orden de los pasillos. Para quien arma el pedido, el depósito es una colección de cosas que se piden y se entregan. El encargado es el repositorio.</p></div><div class="prose"><p>Un <b>repositorio</b> (<i>repository</i>) es un objeto que se comporta como una colección de objetos del dominio y esconde cómo se guardan. El resto del código le pide <code>buscar(59521)</code> o <code>agregar(pedido)</code> y recibe o entrega objetos <code>Pedido</code>, no filas, cursores ni SQL. Fowler lo define en su catálogo como el mediador entre el dominio y la capa que traduce los datos, y Evans lo pone como la puerta de entrada a cada <b>agregado</b> (<i>aggregate</i>), el grupo de objetos que se guarda y se carga junto: aquí, el pedido con sus líneas. El <a href="05-centradas-en-el-dominio.html">capítulo 5</a> lo presentó como pieza del DDD táctico; este capítulo lo implementa.</p><p>En el proyecto, el repositorio se escribe dos veces. Primero el <b>contrato</b>, lo único que conoce el resto del código, como un <code>Protocol</code> de Python (una interfaz que se cumple por forma, sin heredar):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class RepositorioPedidos(Protocol):</span>
+<span class="ln">    def buscar(self, pedido_id: int) -&gt; Pedido | None: ...</span>
+<span class="ln">    def agregar(self, pedido: Pedido) -&gt; int: ...</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Después, una implementación con SQLite que sabe en qué tablas vive cada cosa. <code>buscar</code> lee la cabecera en <code>pedidos</code> y las líneas en <code>detalle_pedido</code>, y arma un <code>Pedido</code> con su <code>total</code> en <code>Decimal</code>; <code>agregar</code> hace lo contrario:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class PedidosSQLite:</span>
+<span class="ln">    def __init__(self, con) -&gt; None:</span>
+<span class="ln">        self.con = con</span>
+<span class="ln"></span>
+<span class="ln">    def agregar(self, pedido: Pedido) -&gt; int:</span>
+<span class="ln">        cur = self.con.execute(</span>
+<span class="ln">            "INSERT INTO pedidos (cliente_id, creado_en, estado, canal)"</span>
+<span class="ln">            " VALUES (?, ?, ?, ?)",</span>
+<span class="ln">            (pedido.cliente_id, pedido.creado_en.isoformat(),</span>
+<span class="ln">             pedido.estado, pedido.canal))</span>
+<span class="ln">        pedido.pedido_id = cur.lastrowid</span>
+<span class="ln">        for ln in pedido.lineas:</span>
+<span class="ln">            self.con.execute(</span>
+<span class="ln">                "INSERT INTO detalle_pedido VALUES (?, ?, ?, ?, ?)", (...))</span>
+<span class="ln">        return pedido.pedido_id</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Hay una tercera versión, en memoria, con un diccionario, que las pruebas usan para correr el caso de uso en milisegundos. Ese es el primer beneficio del patrón: <b>el código que usa el repositorio no cambia</b> cuando cambia dónde se guardan los datos, sea SQLite, PostgreSQL, un diccionario o una API ajena.</p></div><figure class="fig fig-esquema" id="07-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 400" style="min-width:760px" role="img" aria-label="El repositorio entre el caso de uso y la base. Arriba, el caso de uso crear pedido depende solo del contrato RepositorioPedidos, que ofrece buscar por id y agregar un pedido y trabaja con objetos Pedido. Debajo, dos implementaciones intercambiables que cumplen el contrato: PedidosSQLite, que traduce a INSERT y SELECT sobre las tablas pedidos y detalle_pedido, y PedidosEnMemoria, un diccionario que usan las pruebas. A la derecha, lo que el repositorio esconde: el SQL y los nombres de las tablas, el dinero guardado como texto y la conversión de filas a objetos.">
+<defs>
+<marker id="f07d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="250" y="16" width="300" height="52" rx="8" class="c-apl"/>
+<text x="400" y="38" class="t t-b k-apl" text-anchor="middle">Caso de uso «crear pedido»</text>
+<text x="400" y="56" class="t t-s t-m" text-anchor="middle">pide y entrega objetos Pedido</text>
+<path d="M400 68V106" class="ln" marker-end="url(#f07d1-a)"/>
+<text x="410" y="92" class="t t-s t-m">depende de</text>
+<rect x="190" y="110" width="420" height="84" rx="8" class="d-oper"/>
+<text x="400" y="134" class="t t-b k-oper" text-anchor="middle">RepositorioPedidos (el contrato)</text>
+<text x="400" y="156" class="t t-s t-mono" text-anchor="middle">buscar(pedido_id) -&gt; Pedido | None</text>
+<text x="400" y="176" class="t t-s t-mono" text-anchor="middle">agregar(pedido) -&gt; int</text>
+<path d="M205 250V222H340V198" class="ln ln-d" marker-end="url(#f07d1-a)"/>
+<path d="M595 250V222H460V198" class="ln ln-d" marker-end="url(#f07d1-a)"/>
+<text x="215" y="240" class="t t-s t-m">lo cumple</text>
+<text x="605" y="240" class="t t-s t-m">lo cumple</text>
+<rect x="40" y="252" width="330" height="104" rx="8" class="d-sis"/>
+<text x="205" y="276" class="t t-b k-sis" text-anchor="middle">PedidosSQLite</text>
+<text x="56" y="300" class="t t-s t-mono">INSERT INTO pedidos (…)</text>
+<text x="56" y="318" class="t t-s t-mono">INSERT INTO detalle_pedido (…)</text>
+<text x="56" y="336" class="t t-s t-mono">SELECT … WHERE pedido_id = ?</text>
+<rect x="430" y="252" width="330" height="104" rx="8" class="c-enl"/>
+<text x="595" y="276" class="t t-b k-enl" text-anchor="middle">PedidosEnMemoria</text>
+<text x="446" y="300" class="t t-s t-mono">self.datos[pedido_id] = pedido</text>
+<text x="446" y="322" class="t t-s">un diccionario: las pruebas corren</text>
+<text x="446" y="340" class="t t-s">en milisegundos y sin archivos</text>
+<rect x="650" y="96" width="290" height="132" rx="8" class="caja"/>
+<text x="666" y="120" class="t t-s t-b">Lo que el repositorio esconde</text>
+<text x="666" y="144" class="t t-s">• el SQL, las tablas y las columnas</text>
+<text x="666" y="164" class="t t-s">• el dinero guardado como texto</text>
+<text x="666" y="184" class="t t-s">• de filas a objetos Pedido, y al revés</text>
+<text x="666" y="204" class="t t-s">• cuál base hay debajo</text>
+<text x="20" y="388" class="t t-s t-m">Las flechas de dependencia apuntan al contrato: el caso de uso no sabe cuál de las dos implementaciones recibe.</text>
+</svg></div><figcaption><b>El repositorio entre el caso de uso y la base.</b> Arriba, el caso de uso «crear pedido» habla solo con el contrato <code>RepositorioPedidos</code>, que ofrece <code>buscar(id)</code> y <code>agregar(pedido)</code> y trabaja con objetos <code>Pedido</code>. Debajo del contrato, dos implementaciones intercambiables: <code>PedidosSQLite</code>, que traduce a <code>INSERT</code> y <code>SELECT</code> sobre las tablas <code>pedidos</code> y <code>detalle_pedido</code>, y <code>PedidosEnMemoria</code>, un diccionario que usan las pruebas. Las flechas de dependencia apuntan hacia el contrato: el caso de uso no sabe cuál de las dos recibe. A la derecha, una nota con lo que el repositorio esconde: el SQL, los nombres de las tablas y columnas, el dinero guardado como texto y la conversión de filas a objetos.</figcaption></figure><div class="prose"><p>Dos advertencias evitan los errores más comunes. La primera: un repositorio es <b>por agregado</b>, no por tabla. No hay un <code>RepositorioDetallePedido</code>, porque una línea no tiene sentido sin su pedido; se guarda y se carga con él. La segunda: el repositorio no debe crecer hasta tener un método por cada pantalla (<code>buscar_pedidos_de_quito_pagados_en_octubre_con_parlantes</code>). Esas consultas para mostrar datos tienen un lugar mejor, que aparece más abajo con CQRS. Muchos frameworks traen repositorios ya hechos: Spring Data genera la implementación a partir de una interfaz (<code>interface PedidoRepository extends JpaRepository&lt;Pedido, Long&gt;</code>), y en Entity Framework Core cada <code>DbSet&lt;Pedido&gt;</code> ya se comporta como uno. Cómo se habla con la base por debajo, con SQL a mano o con un ORM, es el tema del <a href="09-persistencia.html">capítulo 9</a>.</p></div></section>
+<section><h2>Unit of Work: confirmar todo o nada</h2><div class="prose"><p>Crear el pedido de Renata son cinco escrituras en la base, en este orden: la cabecera en <code>pedidos</code>, la línea 1, la línea 2, el descuento de la cafetera en <code>inventario</code> y el descuento de la olla. Diego las prueba un día en que el disco del servidor falla justo en la tercera. El caso de uso lanza un error, el cliente recibe un 500… y en la base queda el pedido 60234 con una sola línea, por 22,90 USD en lugar de 90,80. Nadie lo pidió así. Si la falla hubiera sido en la cuarta escritura, el pedido estaría completo pero el inventario seguiría diciendo que hay 15 cafeteras y 8 ollas: la tienda vendería unidades que ya no tiene.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es como una transferencia entre dos cuentas en el banco. Nadie acepta que el dinero salga de una cuenta y, por un corte de luz, nunca llegue a la otra. El banco anota los dos movimientos en una misma hoja, y la hoja se firma completa o se rompe completa. La Unit of Work es esa hoja: junta todo lo que el caso de uso cambia y lo confirma de una sola vez.</p></div><div class="prose"><p>La <b>Unit of Work</b> (<i>unidad de trabajo</i>) es el patrón que agrupa todos los cambios de una operación de negocio para confirmarlos juntos o descartarlos juntos. Fowler la describe en el mismo libro de 2002: lleva la cuenta de lo que se leyó y se cambió, y al final escribe todo dentro de una <b>transacción</b> (<i>transaction</i>) de la base de datos. En la práctica, en un servicio como este, la unidad hace tres cosas: abre la transacción al empezar el caso de uso, entrega los repositorios ya conectados a esa transacción, y al terminar confirma (<i>commit</i>) si todo salió bien o deshace (<i>rollback</i>) si algo falló.</p><p>En el proyecto, la unidad es un administrador de contexto de Python (<code>with</code>), así que el «deshacer si algo falló» no depende de que alguien se acuerde de escribirlo:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class UnidadDeTrabajoSQLite:</span>
+<span class="ln">    def __init__(self, con) -&gt; None:</span>
+<span class="ln">        self.con = con</span>
+<span class="ln">        # todos los repositorios comparten la conexión y la transacción</span>
+<span class="ln">        self.pedidos = PedidosSQLite(con)</span>
+<span class="ln">        self.inventario = InventarioSQLite(con)</span>
+<span class="ln">        ...</span>
+<span class="ln"></span>
+<span class="ln">    def __enter__(self):</span>
+<span class="ln">        self.con.execute("BEGIN")</span>
+<span class="ln">        self._confirmada = False</span>
+<span class="ln">        return self</span>
+<span class="ln"></span>
+<span class="ln">    def confirmar(self) -&gt; None:</span>
+<span class="ln">        self.con.execute("COMMIT")</span>
+<span class="ln">        self._confirmada = True</span>
+<span class="ln"></span>
+<span class="ln">    def __exit__(self, *exc) -&gt; None:</span>
+<span class="ln">        if not self._confirmada:   # una excepción, o un return sin confirmar</span>
+<span class="ln">            self.con.execute("ROLLBACK")</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y el caso de uso la usa así, sin una sola línea de SQL:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">with self.abrir_unidad() as uow:</span>
+<span class="ln">    ...                        # revisa cliente, productos e inventario</span>
+<span class="ln">    pedido_id = uow.pedidos.agregar(pedido)</span>
+<span class="ln">    for producto_id, cantidad in pedidas.items():</span>
+<span class="ln">        uow.inventario.descontar(producto_id, cantidad)</span>
+<span class="ln">    uow.confirmar()</span>
+<span class="ln">    return Ok(pedido_id)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="07-diagrama-2"><div class="lienzo"><svg viewBox="0 0 1000 540" style="min-width:760px" role="img" aria-label="Crear un pedido con Unit of Work. Cuatro participantes: el caso de uso, la Unit of Work, los repositorios y la base SQLite. Uno, el caso de uso abre la unidad y la unidad envía BEGIN. Dos, el caso de uso pide agregar el pedido y el repositorio envía tres INSERT: la cabecera y dos líneas. Tres, pide descontar dos veces y el repositorio envía dos UPDATE al inventario. Cuatro, el caso de uso llama a confirmar y la unidad envía COMMIT: las cinco escrituras se vuelven visibles juntas. Abajo, en naranja, el camino de la falla: si la tercera escritura falla, la excepción sale del with, la unidad envía ROLLBACK y la base queda como antes. A la derecha, una barra marca la transacción abierta; sin unidad, cada escritura se confirma sola.">
+<defs>
+<marker id="f07d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f07d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f07d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="30" y="14" width="140" height="44" rx="8" class="c-apl"/>
+<text x="100" y="41" class="t t-s t-b k-apl" text-anchor="middle">caso de uso</text>
+<rect x="225" y="14" width="150" height="44" rx="8" class="c-tra"/>
+<text x="300" y="41" class="t t-s t-b k-tra" text-anchor="middle">Unit of Work</text>
+<rect x="425" y="14" width="150" height="44" rx="8" class="d-oper"/>
+<text x="500" y="41" class="t t-s t-b k-oper" text-anchor="middle">repositorios</text>
+<rect x="625" y="14" width="150" height="44" rx="8" class="d-sis"/>
+<text x="700" y="41" class="t t-s t-b k-sis" text-anchor="middle">base SQLite</text>
+<path d="M100 58V500" class="vida"/>
+<path d="M300 58V500" class="vida"/>
+<path d="M500 58V500" class="vida"/>
+<path d="M700 58V500" class="vida"/>
+<path d="M100 96H296" class="ln" marker-end="url(#f07d2-a)"/>
+<text x="110" y="90" class="t t-s">① with abrir_unidad()</text>
+<path d="M300 122H696" class="ln" marker-end="url(#f07d2-a)"/>
+<text x="560" y="116" class="t t-s t-mono">BEGIN</text>
+<path d="M100 166H496" class="ln" marker-end="url(#f07d2-a)"/>
+<text x="110" y="160" class="t t-s">② agregar(pedido)</text>
+<path d="M500 192H696" class="ln" marker-end="url(#f07d2-a)"/>
+<text x="510" y="186" class="t t-s t-mono">INSERT × 3</text>
+<text x="710" y="196" class="t t-xs t-m">cabecera + 2 líneas</text>
+<path d="M100 236H496" class="ln" marker-end="url(#f07d2-a)"/>
+<text x="110" y="230" class="t t-s">③ descontar(…) × 2</text>
+<path d="M500 262H696" class="ln" marker-end="url(#f07d2-a)"/>
+<text x="510" y="256" class="t t-s t-mono">UPDATE × 2</text>
+<text x="710" y="266" class="t t-xs t-m">cafetera y olla</text>
+<path d="M100 306H296" class="ln" marker-end="url(#f07d2-a)"/>
+<text x="110" y="300" class="t t-s">④ confirmar()</text>
+<path d="M300 332H696" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f07d2-g)"/>
+<text x="560" y="326" class="t t-s t-mono t-b" style="fill:var(--good)">COMMIT</text>
+<text x="710" y="336" class="t t-xs" style="fill:var(--good)">las 5 juntas</text>
+<rect x="20" y="364" width="760" height="126" rx="8" class="caja"/>
+<text x="36" y="386" class="t t-s t-b" style="fill:var(--warm)">Si la escritura 3 falla</text>
+<path d="M696 412H104" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#f07d2-w)"/>
+<text x="400" y="406" class="t t-s t-mono" style="fill:var(--warm)">OperationalError</text>
+<text x="110" y="434" class="t t-s">la excepción sale del with sin pasar por confirmar()</text>
+<path d="M300 462H696" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#f07d2-w)"/>
+<text x="310" y="456" class="t t-s t-mono t-b" style="fill:var(--warm)">ROLLBACK</text>
+<text x="420" y="456" class="t t-s">la base queda como antes de empezar</text>
+<rect x="860" y="122" width="16" height="210" rx="3" class="c-tra"/>
+<text x="886" y="140" class="t t-xs t-m">TRANSACCIÓN</text>
+<text x="886" y="156" class="t t-xs t-m">ABIERTA</text>
+<text x="886" y="200" class="t t-s">nadie más ve</text>
+<text x="886" y="216" class="t t-s">los cambios</text>
+<text x="886" y="232" class="t t-s">hasta el COMMIT</text>
+<text x="20" y="526" class="t t-s t-m">Sin unidad no hay BEGIN ni COMMIT: cada INSERT y cada UPDATE se confirma solo en el momento en que se ejecuta.</text>
+</svg></div><figcaption><b>Crear un pedido con Unit of Work.</b> Cuatro participantes de izquierda a derecha: el caso de uso, la Unit of Work, los repositorios y la base SQLite. ① El caso de uso abre la unidad con <code>with</code>, y la unidad envía <code>BEGIN</code>. ② El caso de uso pide <code>agregar(pedido)</code> y el repositorio de pedidos envía tres <code>INSERT</code>: la cabecera y dos líneas. ③ Pide <code>descontar</code> dos veces y el repositorio de inventario envía dos <code>UPDATE</code>. ④ El caso de uso llama a <code>confirmar()</code> y la unidad envía <code>COMMIT</code>: las cinco escrituras se vuelven visibles juntas. Abajo, en naranja, el camino de la falla: si la tercera escritura lanza un error, la excepción sale del <code>with</code>, la unidad envía <code>ROLLBACK</code> y la base queda como antes de empezar. A la derecha, una barra: sin unidad, cada escritura se confirma sola en el momento en que se ejecuta.</figcaption></figure><div class="prose"><p>El laboratorio repite la prueba de Diego. Puedes elegir en cuál de las cinco escrituras falla el disco y comparar qué queda guardado con y sin unidad.</p></div><div class="lab" id="07-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un caso de uso «crear pedido» con y sin Unit of Work: falla a la mitad y mira qué queda guardado</h3></div><p class="hint">Elige en qué escritura falla la base (de la 1 a la 5, o ninguna) y si el caso de uso usa Unit of Work. El laboratorio ejecuta las cinco escrituras del pedido de Renata, marca cuáles alcanzaron a correr, y muestra lo que quedó en las tablas <code>pedidos</code>, <code>detalle_pedido</code> e <code>inventario</code>. Prueba la falla en la escritura 3 y en la 5 sin unidad, y después las mismas con unidad.</p><style>
+[id="07-lab-1"] .c7l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="07-lab-1"] .c7l1-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+[id="07-lab-1"] .c7l1-caja{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="07-lab-1"] ol.c7l1-pasos{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+[id="07-lab-1"] ol.c7l1-pasos li{display:grid;grid-template-columns:1.6em 1fr auto;gap:8px;align-items:center;border:1px solid var(--line);border-left-width:4px;border-radius:6px;padding:6px 8px;font:500 .84rem/1.35 var(--f-body)}
+[id="07-lab-1"] ol.c7l1-pasos li code{font-size:.76rem;overflow-wrap:anywhere}
+[id="07-lab-1"] ol.c7l1-pasos li .c7l1-n{font:700 .8rem var(--f-mono);color:var(--muted)}
+[id="07-lab-1"] .c7l1-est{font:700 .64rem var(--f-display);letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap}
+[id="07-lab-1"] li.ok{border-left-color:var(--good)} [id="07-lab-1"] li.ok .c7l1-est{background:var(--good-soft);color:var(--good)}
+[id="07-lab-1"] li.fallo{border-left-color:var(--warm);background:var(--warm-soft)} [id="07-lab-1"] li.fallo .c7l1-est{background:var(--warm);color:var(--paper)}
+[id="07-lab-1"] li.deshecho{border-left-color:var(--accent)} [id="07-lab-1"] li.deshecho .c7l1-est{background:var(--accent-soft);color:var(--accent)}
+[id="07-lab-1"] li.nada{opacity:.55} [id="07-lab-1"] li.nada .c7l1-est{color:var(--muted)}
+[id="07-lab-1"] table.c7l1-t{width:100%;border-collapse:collapse;font:500 .8rem var(--f-mono);margin-bottom:8px}
+[id="07-lab-1"] table.c7l1-t th{font:700 .66rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:3px 4px;border-bottom:1px solid var(--line)}
+[id="07-lab-1"] table.c7l1-t td{padding:3px 4px;border-bottom:1px solid var(--line)}
+[id="07-lab-1"] tr.nuevo td{background:var(--good-soft)}
+[id="07-lab-1"] tr.raro td{background:var(--warm-soft)}
+[id="07-lab-1"] .c7l1-resp{font:600 .9rem var(--f-mono);margin:6px 0 0}
+[id="07-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Simulación del pedido nuevo de Renata Ortiz: 1 Cafetera modelo A (22.90) y 1 Olla modelo E (67.90), total 90.80 USD. Antes de empezar hay 15 cafeteras y 8 ollas. Son las mismas cinco escrituras de <code>python -m cap07_patrones_del_backend.demo --falla N</code>.</p>
+<div class="c7l1-grid">
+  <div><span class="c7l1-rot">¿En qué escritura falla la base?</span>
+    <div class="btns" id="c7l1-falla" role="group" aria-label="Escritura que falla"></div>
+  </div>
+  <div><span class="c7l1-rot">El caso de uso</span>
+    <div class="btns" id="c7l1-modo" role="group" aria-label="Con o sin Unit of Work">
+      <button type="button" data-m="sin" aria-pressed="true">sin Unit of Work</button>
+      <button type="button" data-m="con" aria-pressed="false">con Unit of Work</button>
+    </div>
+  </div>
+</div>
+<div class="c7l1-grid">
+  <div class="c7l1-caja">
+    <span class="c7l1-rot">Las cinco escrituras</span>
+    <ol class="c7l1-pasos" id="c7l1-pasos"></ol>
+    <p class="c7l1-resp" id="c7l1-resp"></p>
+  </div>
+  <div class="c7l1-caja">
+    <span class="c7l1-rot">Lo que quedó en la base</span>
+    <div id="c7l1-tablas"></div>
+  </div>
+</div>
+<div class="readout texto" id="c7l1-out" aria-live="polite"></div></div><div class="prose"><p>Fíjate en un detalle del caso de uso: el <code>return Ok(pedido_id)</code> está <b>después</b> de <code>confirmar()</code>. Si una regla falla antes (el cliente no existe, no hay stock), la función devuelve un <code>Err</code> sin confirmar, y al salir del <code>with</code> la unidad deshace lo poco que se hubiera escrito.</p><p>En los frameworks, la Unit of Work casi siempre viene incluida y con otro nombre. La <code>Session</code> de SQLAlchemy y la de Hibernate llevan la cuenta de los objetos que cambiaste y los escriben todos en el <code>commit()</code>; el <code>DbContext</code> de Entity Framework Core hace lo mismo con <code>SaveChanges()</code>; y en Spring basta con anotar el método con <code>@Transactional</code> para que el framework abra la transacción al entrar y la confirme o la deshaga al salir. La teoría de las transacciones (atomicidad, aislamiento, qué pasa por dentro cuando dos se cruzan) es de <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>; cómo se manejan desde el código, con sus niveles de aislamiento, está en el <a href="09-persistencia.html">capítulo 9</a>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Rompe el disco en la tercera escritura y mira qué queda</h3></div><p>Vas a descargar el proyecto, correr la demostración del capítulo con la falla en distintas escrituras y luego sus pruebas. Necesitas Python 3.11 o más nuevo. Si ya tienes <code>pedidos-ejemplo</code> con su entorno virtual de un capítulo anterior, actívalo y empieza por la línea de la demostración.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap07_patrones_del_backend.demo --falla 3</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap07_patrones_del_backend.demo --falla 5</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap07_patrones_del_backend</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap07_patrones_del_backend.demo --falla 3</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap07_patrones_del_backend.demo --falla 5</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap07_patrones_del_backend</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la salida de <code>--falla 3</code>, compara los dos primeros bloques: «Sin Unit of Work» y «Con Unit of Work». Lee la línea «quedó guardado» de cada uno.</span></li><li><span>Haz lo mismo con <code>--falla 5</code>.</span></li><li><span>Las pruebas deberían terminar con <code>36 passed</code>. Abre <code>cap07_patrones_del_backend/test_patrones.py</code> y busca las dos pruebas que recorren las cinco fallas.</span></li></ol><p><b>Qué observar:</b> con la falla en la escritura 3, sin unidad queda <code>60234 (1 línea)</code>, un pedido a medias, y con unidad solo queda el <code>59521</code> de siempre. Con la falla en la 5, sin unidad el pedido queda completo pero el inventario dice <code>Cafetera 14, Olla 8</code>: se descontó una cosa y la otra no. Con unidad, otra vez, nada. El error es el mismo <code>OperationalError</code> en los cuatro casos; lo que cambia es el estado en que queda la base. Son las mismas cifras del laboratorio.</p></div></section>
+<section><h2>Servicio de dominio y servicio de aplicación</h2><div class="prose"><p>Con el repositorio y la unidad resueltos, falta decidir <b>dónde vive cada regla</b>. La palabra «servicio» se usa para dos cosas distintas, y mezclarlas es la forma más rápida de volver a enterrar el negocio entre la infraestructura.</p></div><div class="analogia"><b>Imagínalo así</b><p>En un restaurante, la receta dice cuánta sal lleva el plato y en qué punto se saca del fuego: eso es saber cocinar, y no depende de quién pidió el plato ni de cómo llegó el pedido. El jefe de salón, en cambio, toma la comanda, se la pasa a la cocina, avisa cuando sale y cobra: coordina, pero no cocina. Si el jefe de salón empieza a decidir la sal, la receta deja de estar en un solo lugar.</p></div><div class="prose"><p>Un <b>servicio de dominio</b> (<i>domain service</i>) contiene una regla del negocio que no pertenece naturalmente a una sola entidad. Evans lo propone para esos casos: la regla «no se vende más de lo que hay» mira el pedido y el inventario a la vez, y no es responsabilidad ni del <code>Pedido</code> ni de un producto. En el proyecto es una función pura, sin base de datos ni HTTP:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def verificar_existencias(pedidas: dict[int, int],</span>
+<span class="ln">                          disponibles: dict[int, int]) -&gt; Resultado[None, ErrorDeNegocio]:</span>
+<span class="ln">    faltan = tuple(</span>
+<span class="ln">        {"productoId": pid, "pedidas": n, "disponibles": disponibles.get(pid, 0)}</span>
+<span class="ln">        for pid, n in pedidas.items() if n &gt; disponibles.get(pid, 0))</span>
+<span class="ln">    if faltan:</span>
+<span class="ln">        return Err(ErrorDeNegocio("stock-insuficiente", "No hay unidades…", faltan))</span>
+<span class="ln">    return Ok(None)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Un <b>servicio de aplicación</b> (<i>application service</i>) coordina un caso de uso: recibe la intención (crear un pedido), abre la unidad de trabajo, pide los datos a los repositorios, llama al dominio para que decida, guarda el resultado y confirma. No tiene reglas de negocio propias. Fowler llama <b>capa de servicio</b> (<i>service layer</i>) al conjunto de estos servicios, porque define la frontera de la aplicación: todo lo que entra desde HTTP, desde una cola o desde una tarea programada pasa por ahí. En el proyecto, el servicio de aplicación es <code>ManejadorCrearPedido</code>.</p></div><figure class="fig fig-capas" id="07-diagrama-3"><div class="lienzo"><svg viewBox="0 0 940 420" style="min-width:760px" role="img" aria-label="Quién hace qué al crear un pedido. Cuatro franjas de arriba abajo. HTTP: la ruta POST api v1 pedidos lee el JSON y lo convierte en el comando CrearPedido. Servicio de aplicación: ManejadorCrearPedido abre la unidad, pide cliente, precios e inventario, llama al dominio, guarda y confirma; coordina, no decide. Dominio: Pedido con su total y el servicio de dominio verificar_existencias; decide, no sabe de bases ni de HTTP. Infraestructura: los repositorios SQLite y la Unit of Work. Las flechas de dependencia apuntan hacia el dominio, que no depende de nadie.">
+<defs>
+<marker id="f07d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="14" width="740" height="76" rx="8" class="c-apl"/>
+<text x="36" y="38" class="t t-xs k-apl">HTTP</text>
+<text x="200" y="44" class="t t-s t-mono">POST /api/v1/pedidos</text>
+<text x="200" y="66" class="t t-s">lee el JSON y lo convierte en el comando CrearPedido</text>
+<rect x="20" y="108" width="740" height="88" rx="8" class="c-tra"/>
+<text x="36" y="132" class="t t-xs k-tra">SERVICIO DE APLICACIÓN</text>
+<text x="200" y="140" class="t t-s t-mono t-b">ManejadorCrearPedido</text>
+<text x="200" y="162" class="t t-s">abre la unidad · pide cliente, precios e inventario · llama al dominio</text>
+<text x="200" y="182" class="t t-s">· guarda · confirma</text>
+<rect x="20" y="214" width="740" height="88" rx="8" class="c-enl"/>
+<text x="36" y="238" class="t t-xs k-enl">DOMINIO</text>
+<text x="200" y="246" class="t t-s t-mono t-b">Pedido · LineaPedido · Dinero</text>
+<text x="200" y="268" class="t t-s t-mono t-b">verificar_existencias(pedidas, disponibles)</text>
+<text x="200" y="288" class="t t-s">el servicio de dominio: «no se vende más de lo que hay»</text>
+<rect x="20" y="320" width="740" height="76" rx="8" class="d-sis"/>
+<text x="36" y="344" class="t t-xs k-sis">INFRAESTRUCTURA</text>
+<text x="200" y="350" class="t t-s t-mono">PedidosSQLite · InventarioSQLite · UnidadDeTrabajoSQLite</text>
+<text x="200" y="372" class="t t-s">SQL, transacciones y conexiones</text>
+<path d="M120 90V104" class="ln" marker-end="url(#f07d3-a)"/>
+<path d="M120 196V210" class="ln" marker-end="url(#f07d3-a)"/>
+<path d="M120 320V306" class="ln" marker-end="url(#f07d3-a)"/>
+<rect x="780" y="108" width="150" height="88" rx="8" class="caja"/>
+<text x="792" y="134" class="t t-s t-b">Coordina,</text>
+<text x="792" y="152" class="t t-s t-b">no decide</text>
+<text x="792" y="176" class="t t-s t-m">sin reglas propias</text>
+<rect x="780" y="214" width="150" height="88" rx="8" class="caja"/>
+<text x="792" y="240" class="t t-s t-b">Decide, no sabe</text>
+<text x="792" y="258" class="t t-s t-b">de bases ni HTTP</text>
+<text x="792" y="282" class="t t-s t-m">funciones puras</text>
+<text x="20" y="412" class="t t-s t-m">Las flechas de la izquierda son dependencias: todas terminan en el dominio, que no importa a nadie.</text>
+</svg></div><figcaption><b>Quién hace qué al crear un pedido.</b> Cuatro franjas de arriba abajo. Arriba, «HTTP»: la ruta <code>POST /api/v1/pedidos</code> lee el JSON y lo convierte en el comando <code>CrearPedido</code>. Debajo, «servicio de aplicación»: <code>ManejadorCrearPedido</code> abre la unidad, pide cliente, precios e inventario, llama al dominio, guarda y confirma; una nota dice «coordina, no decide». Debajo, «dominio»: <code>Pedido</code> con su <code>total</code> y el servicio de dominio <code>verificar_existencias</code>; una nota dice «decide, no sabe de bases ni de HTTP». Abajo, «infraestructura»: los repositorios SQLite y la Unit of Work. Las flechas de dependencia apuntan hacia el dominio, que no depende de nadie.</figcaption></figure><div class="prose"><p>¿Cómo saber si una línea va en uno o en otro? Una pregunta lo resuelve casi siempre: <b>¿la entendería alguien del negocio?</b> «Si no alcanzan las unidades, se rechaza el pedido y se dice qué falta» la entiende cualquiera en la tienda: es dominio. «Abrir una transacción, leer el inventario, confirmar» no le dice nada a nadie fuera del equipo técnico: es aplicación. El síntoma de que algo se movió de lugar es el <b>modelo anémico</b> (<i>anemic domain model</i>), nombre que Fowler le dio en 2003 a un dominio hecho solo de datos, sin comportamiento, con todas las reglas metidas en servicios de aplicación gigantes. En un servicio que crece, las reglas terminan copiadas en varios manejadores, cada copia con una pequeña diferencia.</p></div></section>
+<section><h2>CQRS dentro de un servicio: comandos, consultas y manejadores</h2><div class="prose"><p>Hasta aquí, el servicio escribe. Pero la mayoría de las peticiones que recibe la tienda son lecturas: ver un pedido, listar los de un cliente, mostrar la pantalla de «mis compras». Si cada lectura pasa por el repositorio, carga el agregado completo y lo convierte a JSON, el código hace un trabajo que nadie le pidió: el <code>Pedido</code> del dominio no tiene el nombre de la clienta ni el nombre de cada producto, y la pantalla sí los necesita.</p><p>La idea de separar las dos cosas es vieja. Bertrand Meyer propuso en 1988, en <i>Object-Oriented Software Construction</i>, la <b>separación entre comandos y consultas</b> (<i>command-query separation</i>, CQS): un método o cambia el estado o responde una pregunta, nunca las dos cosas. Hacia 2010, Greg Young llevó la idea al nivel de la arquitectura y la llamó <b>CQRS</b> (<i>Command Query Responsibility Segregation</i>, segregación de responsabilidades entre comandos y consultas): el modelo que escribe y el modelo que lee pueden ser distintos.</p><p>En un servicio, CQRS no exige dos bases de datos ni eventos. La versión de este capítulo tiene tres piezas:</p><ul><li>Un <b>comando</b> (<i>command</i>) es un mensaje con una intención de cambiar algo, en imperativo: <code>CrearPedido(cliente_id=1042, canal="web", lineas=((1, 1), (40, 2)))</code>. Lo atiende un manejador que pasa por el dominio y por la unidad de trabajo, y devuelve poco: el identificador nuevo o un error.</li><li>Una <b>consulta</b> (<i>query</i>) es un mensaje con una pregunta que no cambia nada: <code>ObtenerPedido(pedido_id=59521)</code>. Su manejador puede saltarse el dominio y leer con el SQL que mejor sirva a la pantalla: en el proyecto, un solo <code>SELECT</code> con tres <code>JOIN</code> que trae la clienta, las líneas y los nombres de los productos, y arma el diccionario que va al JSON.</li><li>Un <b>despachador</b> (<i>dispatcher</i>), a veces llamado mediador, recibe cualquier mensaje y lo entrega a su manejador según su tipo.</li></ul><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">despachador = Despachador()</span>
+<span class="ln">despachador.registrar(CrearPedido, ManejadorCrearPedido(abrir_unidad, reloj))</span>
+<span class="ln">despachador.registrar(ObtenerPedido, ManejadorObtenerPedido(abrir_conexion))</span>
+<span class="ln"></span>
+<span class="ln">despachador.despachar(ObtenerPedido(59521))</span>
+<span class="ln"># Ok({"pedidoId": 59521, "cliente": "Renata Ortiz", ...})</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-esquema" id="07-diagrama-4"><div class="lienzo"><svg viewBox="0 0 960 420" style="min-width:760px" role="img" aria-label="Dos caminos dentro del mismo servicio. A la izquierda entra la petición HTTP y se convierte en un mensaje; en el centro, el despachador lo reparte según su tipo. Camino de arriba, de escritura: CrearPedido, ManejadorCrearPedido, el dominio, la Unit of Work y los repositorios, y la base; devuelve Ok 60234 o un Err. Camino de abajo, de lectura: ObtenerPedido, ManejadorObtenerPedido, un SELECT con JOIN directo a la base, y un diccionario listo para JSON con el nombre de la clienta y de cada producto. Los dos comparten la misma base. Nota: el capítulo 6 lleva la idea más lejos, con un modelo de lectura en otra base que se actualiza con eventos.">
+<defs>
+<marker id="f07d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="170" width="130" height="60" rx="8" class="c-apl"/>
+<text x="85" y="196" class="t t-s t-b k-apl" text-anchor="middle">petición HTTP</text>
+<text x="85" y="214" class="t t-xs t-m" text-anchor="middle">→ un mensaje</text>
+<path d="M150 200H186" class="ln" marker-end="url(#f07d4-a)"/>
+<rect x="190" y="166" width="130" height="68" rx="8" class="caja"/>
+<text x="255" y="196" class="t t-s t-b" text-anchor="middle">despachador</text>
+<text x="255" y="214" class="t t-xs t-m" text-anchor="middle">según el tipo</text>
+<path d="M255 166V96H356" class="ln" marker-end="url(#f07d4-a)"/>
+<path d="M255 234V304H356" class="ln" marker-end="url(#f07d4-a)"/>
+<text x="20" y="34" class="t t-xs k-tra">ESCRITURA · COMANDO</text>
+<rect x="360" y="66" width="150" height="60" rx="8" class="c-tra"/>
+<text x="435" y="92" class="t t-s t-mono t-b k-tra" text-anchor="middle">CrearPedido</text>
+<text x="435" y="110" class="t t-xs t-m" text-anchor="middle">imperativo</text>
+<path d="M510 96H536" class="ln" marker-end="url(#f07d4-a)"/>
+<rect x="540" y="56" width="200" height="80" rx="8" class="c-tra"/>
+<text x="640" y="80" class="t t-s t-b" text-anchor="middle">ManejadorCrearPedido</text>
+<text x="640" y="100" class="t t-xs t-m" text-anchor="middle">dominio + Unit of Work</text>
+<text x="640" y="120" class="t t-xs t-m" text-anchor="middle">+ repositorios</text>
+<text x="550" y="160" class="t t-s">devuelve Ok(60234) o Err(…)</text>
+<text x="20" y="380" class="t t-xs k-oper">LECTURA · CONSULTA</text>
+<rect x="360" y="274" width="150" height="60" rx="8" class="d-oper"/>
+<text x="435" y="300" class="t t-s t-mono t-b k-oper" text-anchor="middle">ObtenerPedido</text>
+<text x="435" y="318" class="t t-xs t-m" text-anchor="middle">una pregunta</text>
+<path d="M510 304H536" class="ln" marker-end="url(#f07d4-a)"/>
+<rect x="540" y="264" width="200" height="80" rx="8" class="d-oper"/>
+<text x="640" y="288" class="t t-s t-b" text-anchor="middle">ManejadorObtenerPedido</text>
+<text x="640" y="308" class="t t-xs t-m" text-anchor="middle">un SELECT con JOIN,</text>
+<text x="640" y="328" class="t t-xs t-m" text-anchor="middle">sin dominio</text>
+<text x="550" y="366" class="t t-s">devuelve un dict listo para JSON</text>
+<text x="550" y="384" class="t t-s t-m">con «Renata Ortiz» y cada producto</text>
+<path d="M740 96H800V180" class="ln" marker-end="url(#f07d4-a)"/>
+<path d="M740 304H800V230" class="ln" marker-end="url(#f07d4-a)"/>
+<rect x="770" y="182" width="170" height="46" rx="8" class="d-sis"/>
+<text x="855" y="210" class="t t-s t-b k-sis" text-anchor="middle">la misma base</text>
+<text x="812" y="262" class="t t-xs t-m">CAPÍTULO 6: OTRA BASE</text>
+<text x="812" y="276" class="t t-xs t-m">PARA LEER, CON EVENTOS</text>
+<text x="20" y="412" class="t t-s t-m">CQRS dentro de un servicio no exige dos bases: basta con que leer y escribir sigan caminos distintos.</text>
+</svg></div><figcaption><b>Dos caminos dentro del mismo servicio.</b> A la izquierda entra la petición HTTP y se convierte en un mensaje; en el centro, el despachador lo reparte según su tipo. Camino de arriba, el de escritura: <code>CrearPedido</code> → <code>ManejadorCrearPedido</code> → dominio (<code>Pedido</code>, <code>verificar_existencias</code>) → Unit of Work y repositorios → la base; devuelve <code>Ok(60234)</code> o un <code>Err</code>. Camino de abajo, el de lectura: <code>ObtenerPedido</code> → <code>ManejadorObtenerPedido</code> → un <code>SELECT</code> con <code>JOIN</code> directo a la base → un diccionario listo para JSON con el nombre de la clienta y de cada producto. Las dos franjas comparten la misma base. A la derecha, una nota: el capítulo 6 lleva esta idea más lejos, con un modelo de lectura en otra base que se actualiza con eventos.</figcaption></figure><div class="prose"><p>El beneficio más inmediato es que cada lado se optimiza por separado: la escritura cuida las reglas; la lectura, la forma de la respuesta y la velocidad, con una vista, un índice o una caché (<a href="10-caches-y-segundo-plano.html">capítulo 10</a>). El segundo beneficio es que el despachador se vuelve un lugar natural para cosas que valen para todos los mensajes: registrar cuánto tardó cada manejador, validar el comando antes de ejecutarlo o abrir la transacción. La biblioteca MediatR, muy usada en .NET, llama a eso <i>pipeline behaviors</i>; es la misma idea de los middlewares del final del capítulo, aplicada a los mensajes en lugar de a las peticiones HTTP.</p><p>El costo también es real: un CRUD sencillo con comandos, consultas y despachador tiene tres archivos donde bastaba uno. Conviene donde lecturas y escrituras de verdad son distintas, como en los pedidos. La versión distribuida, con un modelo de lectura en otra base que se alimenta de eventos y la consistencia eventual que eso trae, está en el <a href="06-distribuidas.html">capítulo 6</a>.</p></div></section>
+<section><h2>Inyección de dependencias en el servidor (SOLID y los patrones GoF están en Ingeniería de software)</h2><div class="prose"><p>El <code>ManejadorCrearPedido</code> no crea su unidad de trabajo ni consulta la hora del sistema: los recibe en el constructor. Es <b>inyección de dependencias</b> (<i>dependency injection</i>), y su fundamento (qué es, la inyección por constructor, la raíz de composición, los contenedores) está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/06-patrones-de-comportamiento.html" target="_blank" rel="noopener">Ingeniería de software, cap. 6 «Patrones de comportamiento e inyección de dependencias»</a>. Lo que cambia en un servidor es una pregunta que en un programa de escritorio casi no aparece: <b>¿cuánto tiempo vive cada pieza?</b></p></div><div class="analogia"><b>Imagínalo así</b><p>En una cafetería, la máquina de espresso se compra una vez y la usan todos los baristas durante años. Las tazas se lavan y se reparten de a una por cliente: nadie toma café en la taza del cliente anterior. Y las servilletas se sacan cada vez que alguien pide una. Repartir las cosas al revés (una máquina nueva por cliente, una sola taza para todo el día) sería caro en el primer caso y asqueroso en el segundo.</p></div><div class="prose"><p>Un servidor atiende miles de peticiones, a veces al mismo tiempo, y cada dependencia tiene un <b>ciclo de vida</b> (<i>lifetime</i>) que hay que elegir bien:</p><div class="tbl"><table><thead><tr><th>Ciclo de vida</th><th>Qué significa</th><th>En el servicio de pedidos</th></tr></thead><tbody><tr><td><b>Único</b> (<i>singleton</i>)</td><td>una sola instancia para todo el proceso</td><td>la configuración, el reloj, el despachador, la cadena de middlewares</td></tr><tr><td><b>Por petición</b> (<i>scoped</i>)</td><td>una instancia nueva por cada petición HTTP, que se cierra al terminar</td><td>la conexión a la base y la Unit of Work</td></tr><tr><td><b>Transitorio</b> (<i>transient</i>)</td><td>una instancia nueva cada vez que alguien la pide</td><td>objetos baratos y sin estado, como un validador</td></tr></tbody></table></div><p>La regla que más errores evita es que <b>la unidad de trabajo es por petición</b>. Si dos peticiones simultáneas compartieran la misma conexión y la misma transacción, el <code>ROLLBACK</code> de una desharía las escrituras de la otra. Por eso ASP.NET Core registra el <code>DbContext</code> de Entity Framework como <i>scoped</i> por defecto, Spring ata cada transacción al hilo que atiende la petición, y en FastAPI la dependencia que entrega la sesión suele escribirse con <code>yield</code>, para abrirla al empezar la petición y cerrarla al terminar. El error simétrico también existe: una pieza única que guarda dentro una por petición (un servicio <i>singleton</i> que recibe una conexión en su constructor) la retiene para siempre y la comparte entre todas las peticiones. Mark Seemann lo llamó <b>dependencia cautiva</b> (<i>captive dependency</i>), y ASP.NET Core lo detecta al arrancar en el ambiente de desarrollo, con su validación de ámbitos.</p><p>En el proyecto, la raíz de composición del servidor es <code>armar_aplicacion()</code>, el único lugar que nombra las clases concretas:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def armar_aplicacion(ruta_base, *, reloj=reloj_del_sistema, escribir=print):</span>
+<span class="ln">    abrir_con = lambda: abrir(ruta_base)              # por petición</span>
+<span class="ln">    def abrir_unidad():                               # por petición, se cierra sola</span>
+<span class="ln">        return UnidadDeTrabajoConCierre(abrir_con())</span>
+<span class="ln"></span>
+<span class="ln">    despachador = Despachador()                       # único</span>
+<span class="ln">    despachador.registrar(CrearPedido, ManejadorCrearPedido(abrir_unidad, reloj))</span>
+<span class="ln">    despachador.registrar(ObtenerPedido, ManejadorObtenerPedido(abrir_con))</span>
+<span class="ln">    return componer(rutas(despachador),               # la cadena: única</span>
+<span class="ln">                    [traza(), registro(escribir), errores(escribir), ...])</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El manejador no recibe <i>una</i> unidad, sino una <b>fábrica</b> de unidades (<code>abrir_unidad</code>): es único, pero pide una unidad nueva por cada comando, y así un ciclo de vida no atrapa al otro. Y como todo entra por parámetros, las pruebas arman la misma aplicación con un reloj fijo (el 2 de diciembre de 2026 a las 10:15 en Quito), identificadores de traza predecibles y una lista en lugar de la consola, sin tocar una línea del servicio. En el <a href="08-frameworks.html">capítulo 8</a> verás la misma idea con el nombre que le da cada framework: <code>@Autowired</code> o el constructor en Spring, <code>AddScoped</code> en ASP.NET Core, <code>Depends()</code> en FastAPI.</p></div></section>
+<section><h2>El patrón Result en los casos de uso y su traducción a códigos HTTP</h2><div class="prose"><p>El caso de uso puede terminar de cinco maneras: bien, o con una de cuatro reglas que dicen que no (el cliente no existe, un producto no existe, no hay unidades, la entrada no sirve). Son <b>errores esperados</b>, parte del contrato. El patrón <b>Result</b> (<i>Result pattern</i>) los mete en el tipo de retorno: la función devuelve <code>Ok(valor)</code> o <code>Err(error)</code>, y quien la llama tiene que mirar cuál le tocó. Cómo funciona, por qué no reemplaza a las excepciones para lo inesperado y cómo se ve en Rust, Go, TypeScript y Kotlin está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/07-manejo-de-errores.html" target="_blank" rel="noopener">Ingeniería de software, cap. 7 «Manejo de errores»</a>. El proyecto usa el mismo <code>Ok</code>, <code>Err</code> y <code>Resultado</code>, con un error de negocio que tiene un código estable, un mensaje para la persona y, si hace falta, detalles:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">@dataclass(frozen=True)</span>
+<span class="ln">class ErrorDeNegocio:</span>
+<span class="ln">    codigo: str                  # "stock-insuficiente", "pedido-no-encontrado"…</span>
+<span class="ln">    mensaje: str</span>
+<span class="ln">    detalles: tuple[dict, ...] = ()</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Lo propio del servidor es la <b>traducción</b>. El caso de uso no sabe de HTTP, y está bien: el mismo <code>ManejadorCrearPedido</code> puede atender una petición web o un mensaje de una cola. Alguien, en el borde HTTP, decide qué código de estado le toca a cada error. Si esa decisión se reparte por los manejadores de cada ruta, tarde o temprano <code>stock-insuficiente</code> responde 409 en una ruta y 400 en otra. Por eso conviene que viva en <b>un solo lugar</b>, una tabla:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">ESTADO_POR_CODIGO = {</span>
+<span class="ln">    "entrada-invalida": 422,</span>
+<span class="ln">    "cliente-no-encontrado": 422,   # el cliente viene en el cuerpo: la URL sí existe</span>
+<span class="ln">    "producto-no-encontrado": 422,</span>
+<span class="ln">    "stock-insuficiente": 409,      # choca con el estado actual del inventario</span>
+<span class="ln">    "pedido-no-encontrado": 404,    # el recurso de la URL no existe</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">def a_http(r: Resultado, trace_id: str, estado_ok: int = 200) -&gt; tuple[int, dict]:</span>
+<span class="ln">    match r:</span>
+<span class="ln">        case Ok(valor):</span>
+<span class="ln">            return estado_ok, {"data": valor}</span>
+<span class="ln">        case Err(error):</span>
+<span class="ln">            return ESTADO_POR_CODIGO[error.codigo], sobre_de_error(error, trace_id)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-comparacion" id="07-diagrama-5"><div class="lienzo"><svg viewBox="0 0 960 440" style="min-width:760px" role="img" aria-label="Del Result al código HTTP. Una tabla de seis filas. El pedido de Renata se crea: Ok 60234, 201 Created con la cabecera Location. Pide 4 parlantes y quedan 3: Err stock-insuficiente, 409 Conflict, porque choca con el estado actual. El producto 999 no existe: Err producto-no-encontrado, 422, porque el JSON es válido pero su contenido no. Una línea con cantidad cero: Err entrada-invalida, 422. Se pide el pedido 1: Err pedido-no-encontrado, 404, porque es el recurso de la URL. La base no responde: ningún Err, una excepción que llega al middleware de errores y responde 500 con un mensaje genérico. Debajo, el sobre que comparten todas las filas de error, con codigo, mensaje, detalles y traceId.">
+<rect x="20" y="14" width="920" height="34" rx="6" class="caja"/>
+<text x="34" y="36" class="t t-xs t-m">LO QUE PASÓ</text>
+<text x="314" y="36" class="t t-xs t-m">EL CASO DE USO DEVUELVE</text>
+<text x="574" y="36" class="t t-xs t-m">HTTP</text>
+<text x="704" y="36" class="t t-xs t-m">POR QUÉ</text>
+<g>
+<rect x="20" y="54" width="920" height="40" rx="6" class="c-enl"/>
+<text x="34" y="79" class="t t-s">El pedido de Renata se crea</text>
+<text x="314" y="79" class="t t-s t-mono">Ok(60234)</text>
+<text x="574" y="79" class="t t-s t-b">201 Created</text>
+<text x="704" y="79" class="t t-s">y Location: /api/v1/pedidos/60234</text>
+</g>
+<g>
+<rect x="20" y="100" width="920" height="40" rx="6" class="d-sis"/>
+<text x="34" y="125" class="t t-s">Pide 4 parlantes y quedan 3</text>
+<text x="314" y="125" class="t t-s t-mono">Err(stock-insuficiente)</text>
+<text x="574" y="125" class="t t-s t-b">409 Conflict</text>
+<text x="704" y="125" class="t t-s">choca con el estado actual</text>
+</g>
+<g>
+<rect x="20" y="146" width="920" height="40" rx="6" class="d-sis"/>
+<text x="34" y="171" class="t t-s">El producto 999 no existe</text>
+<text x="314" y="171" class="t t-s t-mono">Err(producto-no-encontrado)</text>
+<text x="574" y="171" class="t t-s t-b">422</text>
+<text x="704" y="171" class="t t-s">JSON válido, contenido no</text>
+</g>
+<g>
+<rect x="20" y="192" width="920" height="40" rx="6" class="d-sis"/>
+<text x="34" y="217" class="t t-s">Una línea con cantidad cero</text>
+<text x="314" y="217" class="t t-s t-mono">Err(entrada-invalida)</text>
+<text x="574" y="217" class="t t-s t-b">422</text>
+<text x="704" y="217" class="t t-s">con detalles por campo</text>
+</g>
+<g>
+<rect x="20" y="238" width="920" height="40" rx="6" class="d-sis"/>
+<text x="34" y="263" class="t t-s">GET del pedido 1, que no existe</text>
+<text x="314" y="263" class="t t-s t-mono">Err(pedido-no-encontrado)</text>
+<text x="574" y="263" class="t t-s t-b">404 Not Found</text>
+<text x="704" y="263" class="t t-s">es el recurso de la URL</text>
+</g>
+<g>
+<rect x="20" y="284" width="920" height="40" rx="6" class="caja" style="stroke:var(--warm)"/>
+<text x="34" y="309" class="t t-s">La base no responde</text>
+<text x="314" y="309" class="t t-s">ningún Err: una excepción</text>
+<text x="574" y="309" class="t t-s t-b" style="fill:var(--warm)">500</text>
+<text x="704" y="309" class="t t-s">la atrapa el middleware de errores</text>
+</g>
+<text x="20" y="356" class="t t-xs t-m">EL SOBRE DE TODAS LAS FILAS DE ERROR</text>
+<rect x="20" y="364" width="920" height="60" rx="6" class="caja"/>
+<text x="34" y="388" class="t t-s t-mono">{"error": {"codigo": "stock-insuficiente", "mensaje": "No hay unidades…",</text>
+<text x="34" y="408" class="t t-s t-mono">           "detalles": [{"productoId": 88, "pedidas": 4, "disponibles": 3}]}, "traceId": "891088af92b30ea9"}</text>
+</svg></div><figcaption><b>Del Result al código HTTP.</b> Una tabla de seis filas con cuatro columnas: lo que pasó, lo que devuelve el caso de uso, el código de estado y por qué. El pedido de Renata se crea: <code>Ok(60234)</code>, <code>201 Created</code> con la cabecera <code>Location</code>. Pide 4 parlantes y quedan 3: <code>Err(stock-insuficiente)</code>, <code>409 Conflict</code>, porque choca con el estado actual. El producto 999 no existe: <code>Err(producto-no-encontrado)</code>, <code>422</code>, porque el JSON es válido pero su contenido no. Una línea con cantidad cero: <code>Err(entrada-invalida)</code>, <code>422</code>. Se pide el pedido 1: <code>Err(pedido-no-encontrado)</code>, <code>404</code>, porque es el recurso de la URL. La base no responde: ningún <code>Err</code>, una excepción que llega al middleware de errores y responde <code>500</code> con un mensaje genérico. Debajo, el sobre que comparten todas las filas de error, con <code>codigo</code>, <code>mensaje</code>, <code>detalles</code> y <code>traceId</code>.</figcaption></figure><div class="prose"><p>Con el sobre del curso, <code>{"data": …}</code> para el éxito y <code>{"error": {"codigo", "mensaje", "detalles"}, "traceId"}</code> para el error, el pedido de cuatro parlantes responde así:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">409</span>
+<span class="ln">{"error": {"codigo": "stock-insuficiente",</span>
+<span class="ln">           "mensaje": "No hay unidades suficientes de uno o más productos.",</span>
+<span class="ln">           "detalles": [{"productoId": 88, "pedidas": 4, "disponibles": 3}]},</span>
+<span class="ln"> "traceId": "891088af92b30ea9"}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Dos decisiones de la tabla merecen una explicación. ¿Por qué <code>cliente-no-encontrado</code> es 422 y <code>pedido-no-encontrado</code> es 404? Porque el 404 habla del recurso de la URL: <code>GET /api/v1/pedidos/1</code> pide un pedido que no existe. En <code>POST /api/v1/pedidos</code> la URL existe; lo que no sirve es un dato del cuerpo, y para eso está el 422 (<i>Unprocessable Content</i> en <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a>). ¿Y por qué la tabla usa <code>ESTADO_POR_CODIGO[error.codigo]</code> y no un <code>.get()</code> con un valor por defecto? Para que un código nuevo sin fila sea un error del programador, visible en las pruebas y en el registro como un 500, y no un 400 silencioso que nadie revisa. Cómo se elige el código de cada situación, la paginación y el resto de los lineamientos del sobre están en el <a href="14-lineamientos.html">capítulo 14</a>, con <i>Problem Details</i> (<a href="https://www.rfc-editor.org/rfc/rfc9457" target="_blank" rel="noopener">RFC 9457</a>) como el estándar alternativo.</p><p>Lo que <b>no</b> pasa por el Result son los errores inesperados: la base que no responde, el disco lleno, un <code>KeyError</code> por un nombre mal escrito. Esos siguen siendo excepciones, no los atrapa nadie en el medio y llegan al borde. Ese borde, en un servidor, es un middleware.</p></div></section>
+<section><h2>Middleware y cadenas de filtros</h2><div class="prose"><p>Hay cosas que toda petición necesita, sin importar la ruta: un identificador de traza, una línea en el registro, una red que atrape lo inesperado, la comprobación del token, la lectura del JSON. Escribirlas en cada manejador sería copiar las mismas veinte líneas en todas las rutas. El patrón que lo resuelve es tan común que cada ecosistema lo inventó con su nombre: <b>middleware</b> (en Express, Django, ASP.NET Core y Rack), <b>filtro</b> (<i>filter</i>) en los servlets de Java, <b>plug</b> en Phoenix.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en la entrada de un edificio de oficinas. Primero el guardia te pide el documento, después la recepción te anota en el libro con la hora, después te dan una tarjeta de visita y recién entonces subes a la oficina que buscabas. A la salida haces el camino al revés: devuelves la tarjeta y la recepción anota la hora de salida. Si el guardia no te deja pasar, no llegas ni a la recepción, pero la recepción igual anota que alguien intentó entrar, si está antes que el guardia.</p></div><div class="prose"><p>Un <b>middleware</b> es una función que envuelve al manejador: recibe la petición y una función <code>siguiente</code> que representa el resto de la cadena. Puede hacer algo antes de llamar a <code>siguiente</code>, algo después, rodearla con un <code>try</code>, o responder él mismo sin llamarla, lo que se llama <b>cortar la cadena</b> (<i>short-circuit</i>). Es el patrón <b>cadena de responsabilidad</b> (<i>chain of responsibility</i>) de la banda de los cuatro, con un toque del <b>decorador</b> (<i>decorator</i>): cada capa agrega algo sin que el manejador lo sepa. Las cadenas de filtros aparecieron en la especificación Servlet 2.3 de Java en 2001; WSGI, el contrato entre servidores y aplicaciones de Python (PEP 333, de 2003), ya contemplaba los middlewares; Rack los llevó a Ruby en 2007, y de ahí pasaron a Express y a casi todos los demás.</p><p>En el proyecto, un middleware es una función de dos argumentos y la cadena se arma con <code>componer</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def autenticacion(tokens: set[str]):</span>
+<span class="ln">    def middleware(p: Peticion, siguiente):</span>
+<span class="ln">        if p.ruta.startswith("/api/"):</span>
+<span class="ln">            valor = p.cabeceras.get("authorization", "")</span>
+<span class="ln">            if not valor.startswith("Bearer ") or valor[7:] not in tokens:</span>
+<span class="ln">                # corta la cadena: no llama a siguiente</span>
+<span class="ln">                return error(p, 401, "no-autenticado", "Falta un token válido…")</span>
+<span class="ln">        return siguiente(p)</span>
+<span class="ln">    return middleware</span>
+<span class="ln"></span>
+<span class="ln">app = componer(rutas(despachador), [</span>
+<span class="ln">    traza(), registro(), errores(), autenticacion(TOKENS), json_entrada()])</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>componer</code> envuelve de adentro hacia afuera, así que el primero de la lista es la capa exterior: la petición entra por <code>traza</code>, pasa por <code>registro</code>, <code>errores</code>, <code>autenticacion</code> y <code>json_entrada</code>, llega a las rutas, y la respuesta vuelve por el mismo camino al revés.</p></div><figure class="fig fig-esquema" id="07-diagrama-6"><div class="lienzo"><svg viewBox="0 0 960 500" style="min-width:760px" role="img" aria-label="La cadena de middlewares como una cebolla. Cinco anillos alrededor del manejador de rutas, del exterior al interior: traza, que pone el traceId y la cabecera X-Trace-Id; registro, una línea por petición con estado y milisegundos; errores, que atrapa lo inesperado y responde 500; autenticacion, que sin token responde 401; y json_entrada, que sin JSON responde 415 y con JSON roto 400. Una flecha verde entra desde la izquierda hasta el centro y otra sale por la derecha. Dos flechas naranjas muestran cortes de la cadena: una rebota en autenticacion con un 401 y otra en json_entrada con un 400; las dos salen pasando por errores, registro y traza, así que llevan traceId y quedan en el registro.">
+<defs>
+<marker id="f07d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f07d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="40" y="14" width="880" height="400" rx="18" class="c-apl"/>
+<rect x="110" y="48" width="740" height="332" rx="16" class="c-tra"/>
+<rect x="180" y="82" width="600" height="264" rx="14" class="d-oper"/>
+<rect x="250" y="116" width="460" height="196" rx="12" class="c-enl"/>
+<rect x="320" y="150" width="320" height="128" rx="10" class="c-red"/>
+<rect x="390" y="184" width="180" height="60" rx="8" class="caja"/>
+<text x="54" y="36" class="t t-s t-mono t-b k-apl">traza</text>
+<text x="104" y="36" class="t t-s">traceId y cabecera X-Trace-Id</text>
+<text x="124" y="70" class="t t-s t-mono t-b k-tra">registro</text>
+<text x="196" y="70" class="t t-s">una línea por petición</text>
+<text x="194" y="104" class="t t-s t-mono t-b k-oper">errores</text>
+<text x="258" y="104" class="t t-s">lo inesperado → 500</text>
+<text x="264" y="138" class="t t-s t-mono t-b k-enl">autenticacion</text>
+<text x="370" y="138" class="t t-s">sin token → 401</text>
+<text x="334" y="172" class="t t-s t-mono t-b k-red">json_entrada</text>
+<text x="432" y="172" class="t t-s">415 / 400</text>
+<text x="480" y="210" class="t t-s t-b" text-anchor="middle">rutas y</text>
+<text x="480" y="228" class="t t-s t-b" text-anchor="middle">manejadores</text>
+<path d="M4 206H386" class="ln" style="stroke:var(--good);stroke-width:2.2" marker-end="url(#f07d6-g)"/>
+<path d="M574 226H956" class="ln" style="stroke:var(--good);stroke-width:2.2" marker-end="url(#f07d6-g)"/>
+<path d="M4 262H326C340 262 340 274 326 274H8" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#f07d6-w)"/>
+<path d="M4 296H256C270 296 270 308 256 308H8" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#f07d6-w)"/>
+<text x="40" y="440" class="t t-s"><tspan style="fill:var(--good)" font-weight="700">Verde:</tspan> la petición entra por traza y llega a las rutas; la respuesta vuelve por las mismas capas al revés.</text>
+<text x="40" y="462" class="t t-s"><tspan style="fill:var(--warm)" font-weight="700">Naranja:</tspan> json_entrada corta con 400 (arriba) y autenticacion corta con 401 (abajo). Las dos respuestas</text>
+<text x="40" y="482" class="t t-s">salen por errores, registro y traza: llevan traceId y quedan en el registro.</text>
+</svg></div><figcaption><b>La cadena como una cebolla.</b> Cinco anillos concéntricos alrededor del manejador de rutas, del exterior al interior: <code>traza</code> (pone el <code>traceId</code> y la cabecera <code>X-Trace-Id</code>), <code>registro</code> (una línea por petición con estado y milisegundos), <code>errores</code> (atrapa lo inesperado y responde 500), <code>autenticacion</code> (sin token, 401) y <code>json_entrada</code> (sin JSON, 415; JSON roto, 400). Una flecha verde entra desde la izquierda atravesando los anillos hasta el centro y otra sale por la derecha de vuelta. Dos flechas cortas en naranja muestran cortes de la cadena: una que rebota en <code>autenticacion</code> con un 401 y otra que rebota en <code>json_entrada</code> con un 400; las dos vuelven a salir pasando por <code>errores</code>, <code>registro</code> y <code>traza</code>, así que llevan <code>traceId</code> y quedan en el registro.</figcaption></figure><div class="prose"><p><b>El orden importa</b>, y es donde se cometen los errores. Si <code>autenticacion</code> estuviera antes que <code>traza</code>, el 401 saldría sin <code>traceId</code>: quien reclame no tendría un número para buscar. Si <code>registro</code> estuviera después de <code>autenticacion</code>, los intentos sin token no quedarían en el registro, que es justo lo que alguien de seguridad querría ver. Y si <code>errores</code> estuviera más adentro que una capa que puede fallar, la excepción de esa capa llegaría al servidor HTTP sin el sobre del curso. El laboratorio deja moverlos y apagarlos.</p></div><div class="lab" id="07-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una tubería de middlewares: activa y desactiva cada uno y sigue la petición</h3></div><p class="hint">Elige una de cinco peticiones (un <code>GET</code> con token, uno sin token, un <code>POST</code> con JSON roto, un <code>POST</code> sin <code>Content-Type</code> y uno que hace fallar al reloj por dentro) y mira cómo atraviesa la cadena: qué capas la ven entrar, cuál la corta, qué respuesta vuelve y qué queda en el registro. Apaga capas y cambia su orden con los botones: prueba a poner <code>autenticacion</code> antes que <code>traza</code>, o a apagar <code>errores</code> y pedir la petición que hace fallar al reloj.</p><style>
+[id="07-lab-2"] .c7l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="07-lab-2"] .c7l2-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+[id="07-lab-2"] .c7l2-caja{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="07-lab-2"] ol.c7l2-capas{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+[id="07-lab-2"] ol.c7l2-capas li{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid var(--line);border-left-width:4px;border-left-color:var(--accent);border-radius:6px;padding:5px 8px}
+[id="07-lab-2"] ol.c7l2-capas li.off{border-left-color:var(--line);opacity:.6}
+[id="07-lab-2"] ol.c7l2-capas li code{font-size:.82rem;font-weight:700;flex:1 1 110px}
+[id="07-lab-2"] ol.c7l2-capas li button{font-size:.74rem;padding:3px 8px}
+[id="07-lab-2"] ol.c7l2-traza{margin:0;padding-left:20px;font:500 .8rem/1.55 var(--f-mono)}
+[id="07-lab-2"] ol.c7l2-traza li.entra{color:var(--ink)}
+[id="07-lab-2"] ol.c7l2-traza li.sale{color:var(--muted)}
+[id="07-lab-2"] ol.c7l2-traza li.corta{color:var(--warm);font-weight:700}
+[id="07-lab-2"] ol.c7l2-traza li.fin{color:var(--good);font-weight:700}
+[id="07-lab-2"] pre.c7l2-pre{margin:0;font:500 .76rem/1.5 var(--f-mono);background:var(--paper);border-radius:8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;font-variant-ligatures:none}
+[id="07-lab-2"] .c7l2-estado{font:700 .95rem var(--f-mono);margin:0 0 6px}
+[id="07-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Simulación de la cadena de <code>cap07_patrones_del_backend/aplicacion.py</code>. La lista va de la capa de afuera (arriba) a la de adentro (abajo), justo antes de las rutas. El <code>traceId</code> de ejemplo es siempre el mismo para poder comparar.</p>
+<span class="c7l2-rot">1. La petición</span>
+<div class="btns" id="c7l2-pet" role="group" aria-label="Petición"></div>
+<div class="c7l2-grid">
+  <div class="c7l2-caja">
+    <span class="c7l2-rot">2. La cadena (afuera → adentro)</span>
+    <ol class="c7l2-capas" id="c7l2-capas"></ol>
+    <div class="btns" style="margin-top:8px"><button type="button" id="c7l2-reini">Orden original</button></div>
+  </div>
+  <div class="c7l2-caja">
+    <span class="c7l2-rot">3. El recorrido</span>
+    <ol class="c7l2-traza" id="c7l2-traza"></ol>
+  </div>
+</div>
+<div class="c7l2-grid">
+  <div class="c7l2-caja">
+    <span class="c7l2-rot">Respuesta</span>
+    <p class="c7l2-estado" id="c7l2-estado"></p>
+    <pre class="c7l2-pre" id="c7l2-cuerpo"></pre>
+  </div>
+  <div class="c7l2-caja">
+    <span class="c7l2-rot">Registro del servidor</span>
+    <pre class="c7l2-pre" id="c7l2-log"></pre>
+  </div>
+</div>
+<div class="readout texto" id="c7l2-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El servicio con su cadena, por HTTP</h3></div><p>Vas a levantar el servidor del capítulo y mandarle cinco peticiones con <code>curl</code>: una buena, una sin token, una sin stock, una con JSON roto y el pedido nuevo de Renata. Necesitas el proyecto con su entorno virtual activado. En una primera terminal, desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap07_patrones_del_backend.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En una segunda terminal, desde la misma carpeta:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -i -H "Authorization: Bearer token-de-ejemplo" http://127.0.0.1:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i http://127.0.0.1:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X POST -H "Authorization: Bearer token-de-ejemplo" -H "Content-Type: application/json" --data-binary "@cap07_patrones_del_backend/pedido_sin_stock.json" http://127.0.0.1:8000/api/v1/pedidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X POST -H "Authorization: Bearer token-de-ejemplo" -H "Content-Type: application/json" --data-binary "@cap07_patrones_del_backend/pedido_roto.json" http://127.0.0.1:8000/api/v1/pedidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X POST -H "Authorization: Bearer token-de-ejemplo" -H "Content-Type: application/json" --data-binary "@cap07_patrones_del_backend/pedido_renata.json" http://127.0.0.1:8000/api/v1/pedidos</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -i -H "Authorization: Bearer token-de-ejemplo" http://127.0.0.1:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i http://127.0.0.1:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X POST -H "Authorization: Bearer token-de-ejemplo" -H "Content-Type: application/json" --data-binary "@cap07_patrones_del_backend/pedido_sin_stock.json" http://127.0.0.1:8000/api/v1/pedidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X POST -H "Authorization: Bearer token-de-ejemplo" -H "Content-Type: application/json" --data-binary "@cap07_patrones_del_backend/pedido_roto.json" http://127.0.0.1:8000/api/v1/pedidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X POST -H "Authorization: Bearer token-de-ejemplo" -H "Content-Type: application/json" --data-binary "@cap07_patrones_del_backend/pedido_renata.json" http://127.0.0.1:8000/api/v1/pedidos</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En cada respuesta, anota el código de estado, el <code>codigo</code> del error si lo hay y la cabecera <code>X-Trace-Id</code>.</span></li><li><span>Mira la primera terminal: hay una línea <code>[registro]</code> por petición.</span></li><li><span>Busca en el registro el <code>traceId</code> de la respuesta 401 y compáralo con el de la cabecera.</span></li><li><span>Detén el servidor con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> la primera responde <code>200</code> con el pedido 59521 y su total <code>173.70</code>. La segunda, <code>401</code> con <code>no-autenticado</code> y la cabecera <code>WWW-Authenticate: Bearer</code>: la cortó <code>autenticacion</code>, pero igual lleva <code>traceId</code> y aparece en el registro, porque <code>traza</code> y <code>registro</code> están afuera. La tercera, <code>409</code> con <code>stock-insuficiente</code> y el detalle <code>{"productoId": 88, "pedidas": 4, "disponibles": 3}</code>: es el <code>Err</code> del servicio de dominio, traducido por la tabla. La cuarta, <code>400</code> con <code>json-invalido</code>: la cortó <code>json_entrada</code> antes de llegar a las rutas. La última crea el pedido <code>60234</code> con <code>201</code>, la cabecera <code>Location: /api/v1/pedidos/60234</code> y el total <code>90.80</code>. Los <code>traceId</code> cambian en cada corrida; los códigos, no.</p></div><div class="prose"><p>Todos los frameworks traen esta pieza con otra sintaxis (<code>app.use</code> en Express, <code>app.Use</code> en ASP.NET Core, <code>OncePerRequestFilter</code> en Spring, que con Spring Security es por dentro una cadena de una docena de filtros); el <a href="08-frameworks.html">capítulo 8</a> los pone lado a lado.</p></div><div class="ml"><b>En la práctica</b><p>En un equipo, estos patrones se notan sobre todo en tres momentos. En las pruebas: el caso de uso «crear pedido» tiene diez pruebas que corren con la Unit of Work en memoria en milisegundos, y solo dos o tres van contra SQLite de verdad (<a href="24-pruebas-del-backend.html">capítulo 24</a>). En los incidentes: cuando un pedido aparece a medias en producción, la primera pregunta es si ese camino pasa por la unidad de trabajo, y casi siempre la respuesta es que alguien escribió directo con una conexión suelta. Y en las revisiones de código: un manejador de ruta con SQL adentro, un <code>except Exception</code> fuera del middleware de errores o un código de estado elegido a mano en una ruta son tres señales de que algo se salió de su lugar.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Repositorio, Unit of Work, CQRS y middleware.</b> El servicio de pedidos de Diego dejó de ser una función que hace todo. El repositorio esconde dónde viven los datos y se cambia por uno en memoria para probar. La Unit of Work junta las cinco escrituras de un pedido en una transacción y garantiza que no quede nada a medias, falle donde falle. La regla de inventario vive en un servicio de dominio que no sabe de bases ni de HTTP, y el servicio de aplicación solo coordina. Comandos y consultas siguen caminos distintos: el que escribe pasa por las reglas; el que lee va directo a la forma que pide la pantalla. La inyección de dependencias arma todo en una raíz de composición, con la unidad de trabajo por petición y lo demás único. El Result lleva los errores esperados hasta el borde, donde una sola tabla los traduce a 404, 409 o 422 con el sobre del curso, y lo inesperado sube como excepción hasta el middleware de errores. Y la cadena de middlewares, en el orden correcto, le da a cada petición su <code>traceId</code>, su línea en el registro y su control de acceso. En el capítulo siguiente, las mismas piezas aparecen en una docena de frameworks con otros nombres.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué hay un repositorio de pedidos y no uno de líneas de pedido?</summary><p>Porque el repositorio es por agregado, no por tabla. Una línea no tiene sentido sin su pedido: se guarda y se carga con él, a través del repositorio del pedido.</p></details><details><summary>Sin Unit of Work, la quinta escritura del pedido de Renata falla. ¿Qué queda en la base?</summary><p>El pedido completo con sus dos líneas y la cafetera descontada (14), pero la olla sin descontar (8): cada escritura se confirmó sola en el momento en que se ejecutó.</p></details><details><summary>¿Dónde va la regla «no se vende más de lo que hay», y dónde va «abrir la transacción y confirmar»?</summary><p>La primera es del negocio y mira el pedido y el inventario a la vez: va en un servicio de dominio. La segunda es coordinación técnica: va en el servicio de aplicación.</p></details><details><summary>¿Qué gana la consulta <code>ObtenerPedido</code> al no pasar por el repositorio ni por el dominio?</summary><p>Puede leer con un solo <code>SELECT</code> con <code>JOIN</code> lo que la pantalla necesita (el nombre de la clienta, el de cada producto) y devolverlo listo para JSON, sin cargar el agregado ni pasar por reglas que una lectura no usa.</p></details><details><summary>¿Por qué la Unit of Work debe tener ciclo de vida por petición y no ser única?</summary><p>Porque si dos peticiones simultáneas compartieran la conexión y la transacción, el <code>ROLLBACK</code> de una desharía las escrituras de la otra. Cada petición necesita su propia transacción.</p></details><details><summary>Si <code>autenticacion</code> se pone antes que <code>traza</code> en la cadena, ¿qué pierde la respuesta 401?</summary><p>El <code>traceId</code>: cuando <code>autenticacion</code> corta la cadena, <code>traza</code> todavía no corrió, así que la respuesta sale sin identificador y no hay cómo encontrarla en el registro.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es un <i>identity map</i> y por qué la <code>Session</code> de SQLAlchemy y la de Hibernate devuelven el mismo objeto si buscas dos veces el mismo pedido?<small>Pista: busca «identity map pattern Fowler» y «SQLAlchemy identity map».</small></li><li>¿Qué problema resuelve el patrón <i>transactional outbox</i> que la Unit of Work sola no resuelve cuando, además de guardar, hay que publicar un mensaje?<small>Pista: busca «transactional outbox pattern».</small></li><li>¿Qué son los <i>pipeline behaviors</i> de MediatR y en qué se parecen a un middleware de ASP.NET Core?<small>Pista: busca «MediatR pipeline behavior».</small></li><li>¿Qué es un middleware ASGI «puro» en Python y por qué algunos equipos lo prefieren al decorador <code>@app.middleware("http")</code> de FastAPI?<small>Pista: busca «pure ASGI middleware Starlette».</small></li><li>¿Qué significa que Spring maneje las transacciones con proxies, y por qué un método <code>@Transactional</code> llamado desde la misma clase no abre transacción?<small>Pista: busca «Spring Transactional self-invocation proxy».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://martinfowler.com/eaaCatalog/repository.html" target="_blank" rel="noopener">Repository <small>la ficha del patrón en el catálogo de <i>Patterns of Enterprise Application Architecture</i>, en inglés</small></a><a class="vid" href="https://martinfowler.com/eaaCatalog/unitOfWork.html" target="_blank" rel="noopener">Unit of Work <small>la ficha de la Unit of Work en el mismo catálogo, en inglés</small></a><a class="vid" href="https://martinfowler.com/bliki/CQRS.html" target="_blank" rel="noopener">CQRS <small>el artículo de Martin Fowler sobre separar los modelos de lectura y escritura, con sus advertencias, en inglés</small></a><a class="vid" href="https://www.cosmicpython.com/book/chapter_06_uow.html" target="_blank" rel="noopener">Unit of Work Pattern <small>el capítulo de <i>Architecture Patterns with Python</i> (libre en línea) que arma repositorio y Unit of Work en Python, en inglés</small></a><a class="vid" href="https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/" target="_blank" rel="noopener">ASP.NET Core Middleware <small>la documentación oficial de la cadena de middlewares, con el diagrama del orden y los cortes, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="07-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const PASOS=[
+    {sql:'INSERT INTO pedidos',d:'la cabecera del pedido 60234'},
+    {sql:'INSERT INTO detalle_pedido',d:'línea 1: Cafetera × 1'},
+    {sql:'INSERT INTO detalle_pedido',d:'línea 2: Olla × 1'},
+    {sql:'UPDATE inventario',d:'Cafetera: 15 → 14'},
+    {sql:'UPDATE inventario',d:'Olla: 8 → 7'}
+  ];
+  let falla=3, modo='sin';
+  const bf=$('#c7l1-falla');
+  bf.innerHTML=['ninguna',1,2,3,4,5].map(v=>'<button type="button" data-f="'+(v==='ninguna'?0:v)+'" aria-pressed="'+((v==='ninguna'?0:v)===falla)+'">'+v+'</button>').join('');
+  function estadoFinal(){
+    // qué escrituras quedan guardadas
+    const hechas=PASOS.map((_,i)=>falla===0||i+1<falla);
+    const guardadas=modo==='sin'?hechas:(falla===0?hechas:PASOS.map(()=>false));
+    return {hechas,guardadas};
+  }
+  function pintar(){
+    const {hechas,guardadas}=estadoFinal();
+    $('#c7l1-pasos').innerHTML=PASOS.map((p,i)=>{
+      let cls,est;
+      if(falla===i+1){cls='fallo';est='falló';}
+      else if(!hechas[i]){cls='nada';est='no corrió';}
+      else if(guardadas[i]){cls='ok';est=modo==='con'?'confirmada':'guardada al instante';}
+      else{cls='deshecho';est='deshecha';}
+      return '<li class="'+cls+'"><span class="c7l1-n">'+(i+1)+'</span><span><code>'+p.sql+'</code> · '+p.d+'</span><span class="c7l1-est">'+est+'</span></li>';
+    }).join('');
+    const exito=falla===0;
+    $('#c7l1-resp').textContent=exito?'Cliente: 201 Created · Location: /api/v1/pedidos/60234':'Cliente: 500 error-interno (OperationalError en la escritura '+falla+')';
+    $('#c7l1-resp').style.color=exito?'var(--good)':'var(--warm)';
+    // tablas
+    const hayPedido=guardadas[0];
+    const lineas=[[59521,1,'Reloj de pared modelo C',1],[59521,2,'Parlante modelo D',2]];
+    if(guardadas[1])lineas.push([60234,1,'Cafetera modelo A',1]);
+    if(guardadas[2])lineas.push([60234,2,'Olla modelo E',1]);
+    const nLineas=(guardadas[1]?1:0)+(guardadas[2]?1:0);
+    const lamp=guardadas[3]?14:15, caf=guardadas[4]?7:8;
+    const pedidoRaro=hayPedido&&(nLineas<2||!guardadas[3]||!guardadas[4]);
+    let h='<table class="c7l1-t"><tr><th>pedidos</th><th>estado</th><th>líneas</th></tr><tr><td>59521</td><td>entregado</td><td>2</td></tr>';
+    if(hayPedido)h+='<tr class="'+(pedidoRaro?'raro':'nuevo')+'"><td>60234</td><td>creado</td><td>'+nLineas+' de 2</td></tr>';
+    h+='</table><table class="c7l1-t"><tr><th>detalle_pedido</th><th>línea</th><th>producto</th><th>cant.</th></tr>';
+    h+=lineas.map(l=>'<tr class="'+(l[0]===60234?(pedidoRaro?'raro':'nuevo'):'')+'"><td>'+l[0]+'</td><td>'+l[1]+'</td><td style="font-family:var(--f-body)">'+l[2]+'</td><td>'+l[3]+'</td></tr>').join('');
+    h+='</table><table class="c7l1-t"><tr><th>inventario</th><th>disponible</th></tr>';
+    h+='<tr class="'+(guardadas[3]?(pedidoRaro?'raro':'nuevo'):(hayPedido&&!exito?'raro':''))+'"><td style="font-family:var(--f-body)">Cafetera modelo A</td><td>'+lamp+'</td></tr>';
+    h+='<tr class="'+(guardadas[4]?'nuevo':(hayPedido&&!exito?'raro':''))+'"><td style="font-family:var(--f-body)">Olla modelo E</td><td>'+caf+'</td></tr></table>';
+    $('#c7l1-tablas').innerHTML=h;
+    // lectura
+    let t;
+    if(exito)t='<b>Sin falla:</b> las cinco escrituras quedan guardadas, con o sin unidad: pedido 60234 con 2 líneas, Cafetera 14, Olla 7. La diferencia entre las dos versiones solo aparece cuando algo falla.';
+    else if(modo==='con')t='<b>Con Unit of Work:</b> la escritura '+falla+' falla, la excepción sale del <code>with</code> sin pasar por <code>confirmar()</code> y la unidad envía <code>ROLLBACK</code>. '+(falla>1?'Las '+(falla-1)+' escrituras anteriores se deshacen: ':'')+'la base queda exactamente como antes. El cliente recibe un 500 y puede reintentar sin dejar basura.';
+    else{
+      const q=['','No quedó nada: falló la primera escritura, y por suerte no había nada antes.','Quedó el pedido 60234 <b>sin ninguna línea</b>: una cabecera huérfana que aparecerá en los reportes con total 0.','Quedó el pedido 60234 con <b>1 de 2 líneas</b>: un pedido por 22.90 en lugar de 90.80.','Quedó el pedido completo, pero <b>el inventario sin descontar</b>: la tienda sigue ofreciendo 15 cafeteras y 8 ollas, aunque ya vendió una de cada una.','Quedó el pedido completo, la cafetera descontada (14) y <b>la olla sin descontar</b> (8): el inventario ya no cuadra con los pedidos.'];
+      t='<b>Sin Unit of Work:</b> cada escritura se confirmó sola al ejecutarse. '+q[falla]+' El cliente igual recibió un 500, así que probablemente reintente y cree un segundo pedido.';
+    }
+    $('#c7l1-out').innerHTML=t;
+  }
+  bf.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;falla=+b.dataset.f;bf.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));pintar();});
+  const bm=$('#c7l1-modo');
+  bm.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;modo=b.dataset.m;bm.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));pintar();});
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="07-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const TID='f2a74de452e6b438';
+  const ORIGINAL=['traza','registro','errores','autenticacion','json_entrada'];
+  const PETS=[
+    {k:'ok',b:'GET con token',m:'GET',r:'/api/v1/pedidos/59521',token:true},
+    {k:'sin',b:'GET sin token',m:'GET',r:'/api/v1/pedidos/59521',token:false},
+    {k:'roto',b:'POST con JSON roto',m:'POST',r:'/api/v1/pedidos',token:true,ct:true,roto:true},
+    {k:'noct',b:'POST sin Content-Type',m:'POST',r:'/api/v1/pedidos',token:true,ct:false},
+    {k:'reloj',b:'POST con el reloj roto',m:'POST',r:'/api/v1/pedidos',token:true,ct:true,reloj:true}
+  ];
+  let orden=ORIGINAL.slice(), activas=new Set(ORIGINAL), pet=PETS[0];
+  $('#c7l2-pet').innerHTML=PETS.map((p,i)=>'<button type="button" data-i="'+i+'" aria-pressed="'+(i===0)+'">'+p.b+'</button>').join('');
+  function sobre(ctx,cod,msg){return {error:{codigo:cod,mensaje:msg},traceId:ctx.tid};}
+  function manejador(p,ctx,tr){
+    tr.push(['entra','rutas: '+p.m+' '+p.r]);
+    if(p.m==='GET'){tr.push(['fin','responde 200 con el pedido']);return {estado:200,cuerpo:{data:{pedidoId:59521,cliente:'Renata Ortiz',total:{monto:'173.70',moneda:'USD'}}},cab:{}};}
+    if(!p.ct||p.roto){tr.push(['fin','no hay JSON leído: 422']);return {estado:422,cuerpo:sobre(ctx,'entrada-invalida','Se esperaba un objeto JSON.'),cab:{}};}
+    if(p.reloj){tr.push(['corta','ManejadorCrearPedido llama al reloj: RuntimeError']);throw {tipo:'RuntimeError',msg:'el reloj no responde'};}
+    return {estado:201,cuerpo:{data:{pedidoId:60234}},cab:{}};
+  }
+  function correr(capas,i,p,ctx,tr,log){
+    if(i===capas.length)return manejador(p,ctx,tr);
+    const m=capas[i];
+    tr.push(['entra','entra '+m]);
+    let r;
+    if(m==='traza'){ctx.tid=TID;r=paso();r.cab['X-Trace-Id']=ctx.tid;tr.push(['sale','sale traza: pone X-Trace-Id']);return r;}
+    if(m==='registro'){
+      try{r=paso();}catch(e){tr.push(['sale','la excepción atraviesa registro: no escribe nada']);throw e;}
+      log.push('[registro] traceId='+(ctx.tid||'-')+' '+p.m+' '+p.r+' -> '+r.estado);tr.push(['sale','sale registro: escribe la línea']);return r;
+    }
+    if(m==='errores'){
+      try{r=paso();tr.push(['sale','sale errores']);return r;}
+      catch(e){log.push('[registro] ERROR traceId='+(ctx.tid||'-')+' '+e.tipo+': '+e.msg);tr.push(['corta','errores atrapa '+e.tipo+' y responde 500']);return {estado:500,cuerpo:sobre(ctx,'error-interno','Ocurrió un error inesperado. Intenta más tarde.'),cab:{}};}
+    }
+    if(m==='autenticacion'){
+      if(!p.token){tr.push(['corta','autenticacion corta: 401']);return {estado:401,cuerpo:sobre(ctx,'no-autenticado','Falta un token válido en la cabecera Authorization.'),cab:{'WWW-Authenticate':'Bearer'}};}
+      r=paso();tr.push(['sale','sale autenticacion']);return r;
+    }
+    if(m==='json_entrada'){
+      if(p.m==='POST'&&!p.ct){tr.push(['corta','json_entrada corta: 415']);return {estado:415,cuerpo:sobre(ctx,'tipo-de-contenido-no-soportado','El cuerpo debe ser JSON (Content-Type: application/json).'),cab:{}};}
+      if(p.m==='POST'&&p.roto){tr.push(['corta','json_entrada corta: 400']);return {estado:400,cuerpo:sobre(ctx,'json-invalido','El cuerpo no es un JSON bien formado.'),cab:{}};}
+      r=paso();tr.push(['sale','sale json_entrada']);return r;
+    }
+    function paso(){return correr(capas,i+1,p,ctx,tr,log);}
+  }
+  function pintarCapas(){
+    $('#c7l2-capas').innerHTML=orden.map((m,i)=>{
+      const on=activas.has(m);
+      return '<li class="'+(on?'':'off')+'"><code>'+m+'</code>'+
+        '<button type="button" data-a="sube" data-i="'+i+'" aria-label="Subir '+m+'"'+(i===0?' disabled':'')+'>▲</button>'+
+        '<button type="button" data-a="baja" data-i="'+i+'" aria-label="Bajar '+m+'"'+(i===orden.length-1?' disabled':'')+'>▼</button>'+
+        '<button type="button" data-a="act" data-i="'+i+'" aria-pressed="'+on+'">'+(on?'activa':'apagada')+'</button></li>';
+    }).join('');
+  }
+  function pintar(){
+    pintarCapas();
+    const capas=orden.filter(m=>activas.has(m));
+    const tr=[],log=[],ctx={tid:null};
+    let r=null,caida=null;
+    try{r=correr(capas,0,pet,ctx,tr,log);}catch(e){caida=e;tr.push(['corta','nadie la atrapa: la excepción llega al servidor HTTP']);}
+    $('#c7l2-traza').innerHTML=tr.map(x=>'<li class="'+x[0]+'">'+x[1]+'</li>').join('');
+    const est=$('#c7l2-estado');
+    if(caida){est.textContent='sin respuesta';est.style.color='var(--warm)';$('#c7l2-cuerpo').textContent='La conexión se cierra sin respuesta (curl: Empty reply from server).\nEl servidor imprime la traza de '+caida.tipo+' en su consola, sin traceId.';}
+    else{
+      est.textContent=r.estado+(r.cab['X-Trace-Id']?'  · X-Trace-Id: '+r.cab['X-Trace-Id']:'  · sin X-Trace-Id');
+      est.style.color=r.estado<300?'var(--good)':'var(--warm)';
+      $('#c7l2-cuerpo').textContent=JSON.stringify(r.cuerpo,null,1).replace(/\n\s*/g,' ');
+    }
+    $('#c7l2-log').textContent=log.length?log.join('\n'):'(vacío: esta petición no dejó ninguna línea)';
+    const notas=[];
+    const ok=!caida&&r.estado<300;
+    if(caida)notas.push('<b>Nadie atrapó la excepción.</b> Sin la capa <code>errores</code> por fuera del punto que falla, el cliente no recibe el sobre ni un <code>traceId</code>, y el error no queda en el registro con su identificador.');
+    if(!caida&&r.estado>=400&&!r.cuerpo.traceId)notas.push('<b>La respuesta salió sin traceId.</b> La capa que la produjo corrió antes que <code>traza</code> (o <code>traza</code> está apagada): quien reclame no tendrá un número para buscar.');
+    if(!log.length)notas.push('<b>El registro quedó vacío.</b> '+(activas.has('registro')?'<code>registro</code> está más adentro que la capa que cortó, o una excepción la atravesó sin que nadie la atrapara.':'<code>registro</code> está apagada.'));
+    if(ok&&!pet.token)notas.push('<b>Cuidado:</b> sin la capa <code>autenticacion</code>, cualquiera lee el pedido de Renata sin token.');
+    if(!notas.length){
+      if(ok)notas.push('La petición atravesó las cinco capas de ida y de vuelta: tiene <code>traceId</code>, quedó en el registro y llegó a las rutas.');
+      else notas.push('La cadena hizo su trabajo: la capa que debía cortar cortó, y la respuesta salió por las capas de afuera, así que lleva <code>traceId</code> y quedó en el registro.');
+    }
+    $('#c7l2-out').innerHTML=notas.join(' ');
+  }
+  $('#c7l2-pet').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;pet=PETS[+b.dataset.i];$('#c7l2-pet').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));pintar();});
+  $('#c7l2-capas').addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b||b.disabled)return;
+    const i=+b.dataset.i, m=orden[i];
+    if(b.dataset.a==='act'){activas.has(m)?activas.delete(m):activas.add(m);}
+    else{const j=b.dataset.a==='sube'?i-1:i+1;if(j<0||j>=orden.length)return;[orden[i],orden[j]]=[orden[j],orden[i]];}
+    pintar();
+    const foco=$('#c7l2-capas').querySelector('button[data-a="'+b.dataset.a+'"][data-i="'+(b.dataset.a==='sube'?Math.max(0,i-1):b.dataset.a==='baja'?Math.min(orden.length-1,i+1):i)+'"]');
+    if(foco&&!foco.disabled)foco.focus();
+  });
+  $('#c7l2-reini').addEventListener('click',()=>{orden=ORIGINAL.slice();activas=new Set(ORIGINAL);pintar();});
+  pintar();
+})();
+</script>
+</body>
+</html>

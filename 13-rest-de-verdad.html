@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>REST de verdad · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="rest-de-verdad">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 13 DE 25</span><h1>REST de verdad</h1><p class="lede">Casi todas las APIs de hoy se llaman REST, y muchas no lo son. Este capítulo vuelve a la fuente: la tesis de Roy Fielding de 2000, que definió REST como un conjunto de restricciones y no como una moda de URLs bonitas. Recorre los recursos y sus representaciones, los verbos de HTTP en lugar de acciones en la ruta, la falta de estado, la caché y los enlaces que guían al cliente, sube la API de pedidos de Tienda Ejemplo por los cuatro niveles del modelo de Richardson y termina con lo que más discusiones provoca: cómo modelar «pagar» o «cancelar», acciones que no encajan en crear, leer, actualizar y borrar.</p></header>
+<section><h2>La tesis de Roy Fielding (2000) y las restricciones de REST</h2><div class="prose"><p>En el capítulo anterior, Diego Paz conoció las formas en que los sistemas se hablaban antes: archivos que se dejan en una carpeta, una base de datos compartida, llamadas remotas y SOAP, con su sobre XML y su único punto de entrada. Ahora tiene que exponer el servicio de pedidos de Tienda Ejemplo para la app, la web y la bodega, y todos le dicen lo mismo: «hazlo REST». Cuando pregunta qué significa exactamente, recibe cinco respuestas distintas. Una dice que REST es usar JSON. Otra, que es tener URLs sin verbos. Otra, que es usar GET, POST, PUT y DELETE. Ninguna está del todo equivocada, y ninguna es la definición.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en el reglamento de un deporte. El fútbol no se define por la pelota ni por el pasto: se define por reglas como «nadie, salvo el arquero, toca la pelota con la mano». Esa regla quita una libertad, y a cambio da un juego distinto del rugby. Si un equipo decide que sus jugadores pueden usar las manos «solo un poco», sigue jugando a algo, pero ya no es fútbol. REST funciona igual: no es una tecnología, es un conjunto de reglas que quitan libertades a cambio de propiedades. Una API que se salta las reglas puede funcionar muy bien, pero juega a otra cosa.</p></div><div class="prose"><p>La definición tiene autor y fecha. <b>REST</b> (<i>Representational State Transfer</i>, transferencia de estado representacional) es el nombre que Roy Fielding le dio, en el capítulo 5 de su tesis doctoral en la Universidad de California en Irvine, <i>Architectural Styles and the Design of Network-based Software Architectures</i> (2000), al <b>estilo arquitectónico</b> (<i>architectural style</i>) de la Web: un conjunto de restricciones que, aplicadas juntas, producen un sistema con ciertas propiedades. Fielding no lo inventó en el vacío. Había trabajado en las especificaciones de HTTP/1.0 y HTTP/1.1 y en el servidor Apache, y usó el estilo como guía para decidir qué cambios a HTTP y a las URI encajaban con la arquitectura de la Web y cuáles no. La tesis explica, después de los hechos, por qué la Web había podido crecer a millones de servidores sin que nadie la coordinara.</p><p>El método de la tesis es lo que la vuelve útil. Fielding parte de un estilo «nulo», sin restricciones, y agrega una por una, diciendo en cada paso qué propiedad se gana y qué se paga:</p><ol class="steps"><li><span><b>Cliente-servidor</b> (<i>client-server</i>): la interfaz y los datos viven en lados distintos. La app de la tienda y el servicio de pedidos evolucionan cada uno por su cuenta.</span></li><li><span><b>Sin estado</b> (<i>stateless</i>): cada petición trae todo lo necesario para entenderla. El servidor no guarda una conversación con cada cliente.</span></li><li><span><b>Caché</b> (<i>cache</i>): cada respuesta dice si se puede guardar y reutilizar, y por cuánto tiempo.</span></li><li><span><b>Interfaz uniforme</b> (<i>uniform interface</i>): todos los recursos se usan de la misma manera. Es la restricción central y tiene cuatro partes: identificar los recursos (con URI), manipularlos por medio de representaciones, mensajes autodescriptivos y <b>hipermedia como motor del estado de la aplicación</b> (<i>hypermedia as the engine of application state</i>, HATEOAS).</span></li><li><span><b>Sistema en capas</b> (<i>layered system</i>): entre el cliente y el servidor puede haber intermediarios (proxies, cachés, gateways) y cada componente solo ve la capa de al lado.</span></li><li><span><b>Código bajo demanda</b> (<i>code on demand</i>): el servidor puede enviar código para que el cliente lo ejecute, como el JavaScript de una página. Es la única opcional.</span></li></ol></div><figure class="fig fig-esquema" id="13-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:740px" role="img" aria-label="Las restricciones de REST, una sobre otra, como las presenta Roy Fielding en el capítulo 5 de su tesis de 2000. Se parte de un estilo sin restricciones y se agregan seis. Uno, cliente-servidor: separa la interfaz de los datos, y cada lado evoluciona solo. Dos, sin estado: cada petición trae todo lo necesario, así que cualquier servidor la atiende. Tres, caché: cada respuesta dice si se puede guardar y reutilizar. Cuatro, interfaz uniforme, resaltada, con sus cuatro partes: identificar recursos con URI, manipularlos por medio de representaciones, mensajes autodescriptivos e hipermedia como motor del estado de la aplicación. Cinco, sistema en capas: entre el cliente y el servidor puede haber proxies, cachés y gateways sin que ninguno lo note. Seis, código bajo demanda, la única opcional: el servidor puede enviar código para que el cliente lo ejecute. Abajo, la idea: cada restricción quita una libertad y a cambio da una propiedad.">
+<defs>
+<marker id="f13d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="20" width="150" height="56" rx="10" class="caja" style="stroke-dasharray:4 4"/>
+<text x="95" y="44" class="t t-s t-b" text-anchor="middle">estilo nulo</text>
+<text x="95" y="62" class="t t-xs t-m" text-anchor="middle">sin restricciones</text>
+<path d="M170 48H198" class="ln" marker-end="url(#f13d1-a)"/>
+<rect x="200" y="14" width="210" height="96" rx="10" class="caja"/>
+<text x="214" y="38" class="t t-b">① Cliente-servidor</text>
+<text x="214" y="60" class="t t-s">separa la interfaz de los datos:</text>
+<text x="214" y="76" class="t t-s">la app y el servicio de pedidos</text>
+<text x="214" y="92" class="t t-s">cambian cada uno por su lado</text>
+<path d="M410 62H438" class="ln" marker-end="url(#f13d1-a)"/>
+<rect x="440" y="14" width="210" height="96" rx="10" class="caja"/>
+<text x="454" y="38" class="t t-b">② Sin estado</text>
+<text x="454" y="60" class="t t-s">cada petición trae todo lo que</text>
+<text x="454" y="76" class="t t-s">hace falta: cualquier servidor</text>
+<text x="454" y="92" class="t t-s">la atiende, y se repite sin miedo</text>
+<path d="M650 62H678" class="ln" marker-end="url(#f13d1-a)"/>
+<rect x="680" y="14" width="200" height="96" rx="10" class="caja"/>
+<text x="694" y="38" class="t t-b">③ Caché</text>
+<text x="694" y="60" class="t t-s">la respuesta dice si se puede</text>
+<text x="694" y="76" class="t t-s">guardar y reutilizar: menos</text>
+<text x="694" y="92" class="t t-s">viajes y menos carga</text>
+<path d="M780 110V128H110V150" class="ln" marker-end="url(#f13d1-a)"/>
+<rect x="20" y="152" width="480" height="200" rx="10" class="c-apl"/>
+<text x="36" y="178" class="t t-b k-apl">④ Interfaz uniforme</text>
+<text x="36" y="198" class="t t-s">todos los recursos se usan de la misma manera</text>
+<rect x="36" y="212" width="216" height="58" rx="8" class="caja"/>
+<text x="46" y="234" class="t t-s t-b">identificar recursos</text>
+<text x="46" y="254" class="t t-xs t-mono">/api/v1/pedidos/59521</text>
+<rect x="268" y="212" width="216" height="58" rx="8" class="caja"/>
+<text x="278" y="234" class="t t-s t-b">manipular por representaciones</text>
+<text x="278" y="254" class="t t-xs t-m">se envía y recibe JSON, no el objeto</text>
+<rect x="36" y="280" width="216" height="58" rx="8" class="caja"/>
+<text x="46" y="302" class="t t-s t-b">mensajes autodescriptivos</text>
+<text x="46" y="322" class="t t-xs t-mono">GET · 404 · Content-Type</text>
+<rect x="268" y="280" width="216" height="58" rx="8" class="caja"/>
+<text x="278" y="302" class="t t-s t-b">hipermedia como motor</text>
+<text x="278" y="322" class="t t-xs t-m">del estado: los enlaces guían</text>
+<path d="M500 252H528" class="ln" marker-end="url(#f13d1-a)"/>
+<rect x="530" y="152" width="170" height="200" rx="10" class="caja"/>
+<text x="544" y="178" class="t t-b">⑤ En capas</text>
+<text x="544" y="202" class="t t-s">entre cliente y</text>
+<text x="544" y="218" class="t t-s">servidor caben</text>
+<text x="544" y="234" class="t t-s">proxies, cachés y</text>
+<text x="544" y="250" class="t t-s">gateways; cada uno</text>
+<text x="544" y="266" class="t t-s">ve solo la capa de</text>
+<text x="544" y="282" class="t t-s">al lado</text>
+<path d="M700 252H728" class="ln" marker-end="url(#f13d1-a)"/>
+<rect x="730" y="152" width="150" height="200" rx="10" class="caja" style="stroke-dasharray:4 4"/>
+<text x="744" y="178" class="t t-b">⑥ Código</text>
+<text x="744" y="196" class="t t-b">bajo demanda</text>
+<text x="744" y="220" class="t t-s">el servidor manda</text>
+<text x="744" y="236" class="t t-s">código que el</text>
+<text x="744" y="252" class="t t-s">cliente ejecuta</text>
+<text x="744" y="278" class="t t-xs t-b t-m">LA ÚNICA OPCIONAL</text>
+<rect x="20" y="380" width="860" height="70" rx="10" class="caja"/>
+<text x="40" y="408" class="t t-b">Cada restricción quita una libertad y da una propiedad a cambio.</text>
+<text x="40" y="430" class="t t-s t-m">Sin estado cuesta repetir datos en cada petición, y da escala. La interfaz uniforme cuesta eficiencia, y da que todo se entienda igual.</text>
+</svg></div><figcaption><b>Las restricciones de REST, una sobre otra.</b> Se lee de izquierda a derecha y de arriba abajo, como en el capítulo 5 de la tesis: desde un estilo nulo, sin restricciones, se agregan cliente-servidor, sin estado y caché; después la interfaz uniforme, resaltada, con sus cuatro partes (identificar recursos, manipular por representaciones, mensajes autodescriptivos e hipermedia como motor del estado); después el sistema en capas y, con borde punteado porque es opcional, el código bajo demanda. Abajo, la idea que recorre la figura: cada restricción quita una libertad y da una propiedad a cambio.</figcaption></figure><div class="prose"><p>La palabra clave es <b>restricción</b> (<i>constraint</i>). Fielding no dice «usa JSON» ni «pon sustantivos en la URL»: la tesis no menciona JSON, que todavía no existía como formato con nombre, y casi no habla de cómo se escriben las URI. Dice qué no se puede hacer (guardar la sesión en el servidor, inventar operaciones propias por cada recurso, ocultar si una respuesta se puede guardar) y qué se obtiene a cambio: escala, sencillez, intermediarios que ayudan sin entender la aplicación, y componentes que cambian sin romper a los demás. Por eso, cuando alguien dice que su API «es REST», la pregunta útil no es si usa JSON, sino cuáles de esas restricciones cumple. El resto del capítulo las recorre con la API de pedidos.</p></div></section>
+<section><h2>Recursos y representaciones</h2><div class="prose"><p>La pieza básica de REST es el <b>recurso</b> (<i>resource</i>): cualquier cosa a la que valga la pena ponerle nombre. El pedido 59521 de Renata Ortiz es un recurso. También lo son «los pedidos de Renata», «el pago 61561» o «la cancelación del pedido 60234». Fielding lo define con amplitud a propósito: un recurso es un concepto, no un archivo ni una fila de la base de datos. El pedido 59521 son, por dentro, una fila en la tabla de pedidos, dos filas de líneas, una de pago y las reglas que dicen qué se puede hacer con él. Nada de eso viaja por la red.</p><p>Cada recurso tiene un <b>identificador</b> (<i>identifier</i>), su URI: <code>/api/v1/pedidos/59521</code>. Es un nombre estable, como el número de un pedido en el papel. Lo que viaja no es el recurso, sino una <b>representación</b> (<i>representation</i>): una foto de su estado en un formato concreto, con metadatos que dicen qué formato es. El mismo pedido puede representarse en JSON para la app, en HTML para una página de seguimiento o en CSV para que el área de ventas lo abra en una planilla. El cliente pide el formato que prefiere con la cabecera <code>Accept</code>, y el servidor responde con <code>Content-Type</code>. A eso se le llama <b>negociación de contenido</b> (<i>content negotiation</i>), y está definida en la semántica de HTTP (<a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a>).</p></div><figure class="fig fig-esquema" id="13-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:740px" role="img" aria-label="Un recurso y sus representaciones. En el centro, el recurso: el pedido 59521 de Renata Ortiz, una idea que vive en el servidor, con su identificador /api/v1/pedidos/59521. Nunca viaja. Lo que viaja son representaciones, y la cabecera Accept de la petición elige cuál. Con Accept application/json llega el JSON con pedidoId 59521, estado entregado y total 173.70 USD. Con Accept text/html llega una página con el título Pedido 59521, el estado y el total. Con Accept text/csv llegan dos líneas, la del pedido y la de sus valores. Abajo, el camino de vuelta: para cambiar un recurso, el cliente también envía una representación, por ejemplo con PATCH.">
+<defs>
+<marker id="f13d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="20" width="270" height="290" rx="12" class="d-sis"/>
+<text x="38" y="46" class="t t-xs t-b k-sis">EN EL SERVIDOR</text>
+<rect x="40" y="70" width="230" height="130" rx="10" class="caja"/>
+<text x="155" y="98" class="t t-b" text-anchor="middle">el recurso</text>
+<text x="155" y="122" class="t t-s" text-anchor="middle">el pedido 59521 de Renata:</text>
+<text x="155" y="140" class="t t-s" text-anchor="middle">filas en la base, reglas,</text>
+<text x="155" y="158" class="t t-s" text-anchor="middle">un estado que cambia</text>
+<text x="155" y="184" class="t t-xs t-m" text-anchor="middle">NUNCA VIAJA</text>
+<text x="40" y="232" class="t t-s t-b">su identificador (URI):</text>
+<text x="40" y="254" class="t t-s t-mono">/api/v1/pedidos/59521</text>
+<text x="40" y="284" class="t t-xs t-m">un nombre estable, no una acción</text>
+<path d="M290 90H350" class="ln" marker-end="url(#f13d2-a)"/>
+<path d="M290 165H350" class="ln" marker-end="url(#f13d2-a)"/>
+<path d="M290 240H350" class="ln" marker-end="url(#f13d2-a)"/>
+<text x="356" y="66" class="t t-xs t-mono t-m">Accept: application/json</text>
+<rect x="352" y="72" width="528" height="56" rx="8" class="c-apl"/>
+<text x="366" y="94" class="t t-s t-mono">{"data": {"pedidoId": 59521, "estado": "entregado",</text>
+<text x="366" y="114" class="t t-s t-mono"> "total": {"monto": "173.70", "moneda": "USD"}, …}}</text>
+<text x="356" y="146" class="t t-xs t-mono t-m">Accept: text/html</text>
+<rect x="352" y="152" width="528" height="56" rx="8" class="caja"/>
+<text x="366" y="176" class="t t-b">Pedido 59521</text>
+<text x="366" y="196" class="t t-s">Entregado · 2 productos · Total: 173,70 USD</text>
+<text x="356" y="226" class="t t-xs t-mono t-m">Accept: text/csv</text>
+<rect x="352" y="232" width="528" height="56" rx="8" class="caja"/>
+<text x="366" y="254" class="t t-s t-mono">pedidoId,estado,total,moneda</text>
+<text x="366" y="274" class="t t-s t-mono">59521,entregado,173.70,USD</text>
+<rect x="20" y="334" width="860" height="68" rx="10" class="caja"/>
+<text x="40" y="360" class="t t-s t-b">El camino de vuelta también es una representación:</text>
+<text x="40" y="382" class="t t-s t-mono">PATCH /api/v1/pedidos/60234  {"direccionEnvio": …}  →  el servidor decide cómo aplicarla al recurso</text>
+</svg></div><figcaption><b>Un recurso y sus representaciones.</b> A la izquierda, en la franja del servidor, el recurso: el pedido 59521, con la nota «nunca viaja», y su identificador <code>/api/v1/pedidos/59521</code>. A la derecha, tres representaciones del mismo pedido, cada una con la cabecera <code>Accept</code> que la pide: el JSON con <code>pedidoId</code>, <code>estado</code> y <code>total</code>; una página HTML con «Pedido 59521 · Entregado · 173,70 USD»; y dos líneas de CSV. Abajo, el camino de vuelta: para cambiar un recurso, el cliente también manda una representación, por ejemplo con <code>PATCH</code>, y el servidor decide cómo aplicarla.</figcaption></figure><div class="prose"><p>La separación tiene consecuencias prácticas. Como el cliente nunca ve el recurso, el servidor puede cambiar cómo lo guarda (otra tabla, otra base, otro servicio) sin que nadie se entere, mientras la representación siga igual. Y como la representación es una copia, puede quedar vieja: si Renata mira su pedido en la app y en ese momento la bodega lo despacha, la app sigue mostrando «pagado» hasta que pida una representación nueva. Las cachés y las peticiones condicionales del capítulo 2 (<code>ETag</code>, <code>If-None-Match</code>) existen justamente para manejar esas copias.</p><p>En la API de pedidos, la representación JSON del pedido 59521 es esta (las líneas, abreviadas):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{</span>
+<span class="ln">  "data": {</span>
+<span class="ln">    "pedidoId": 59521,</span>
+<span class="ln">    "clienteId": 1042,</span>
+<span class="ln">    "estado": "entregado",</span>
+<span class="ln">    "canal": "web",</span>
+<span class="ln">    "creadoEn": "2026-10-14T19:32:05-05:00",</span>
+<span class="ln">    "lineas": [ "… «Reloj de pared modelo C» y 2 «Parlante modelo D» …" ],</span>
+<span class="ln">    "total": {"monto": "173.70", "moneda": "USD"}</span>
+<span class="ln">  }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Por qué el pedido va dentro de <code>data</code>, por qué el total es un texto con su moneda y por qué la fecha lleva <code>-05:00</code> son decisiones de los lineamientos del capítulo 14. Aquí importa otra cosa: esa representación no es el pedido. Es lo que el servidor decidió mostrar de él, en el formato que el cliente pidió.</p></div></section>
+<section><h2>Verbos sobre recursos en lugar de acciones en la URL</h2><div class="prose"><p>Si cada cosa tiene su nombre, ¿cómo se dice qué hacer con ella? En las llamadas remotas del capítulo anterior, la acción es el nombre: <code>obtenerPedido</code>, <code>crearPedido</code>, <code>pagarPedido</code>, <code>cancelarPedido</code>, cada una con su propia dirección y sus propios parámetros. Cada servicio inventa su vocabulario, y para usarlo hay que leer su documentación. REST hace lo contrario: pocos verbos, los mismos para todos los recursos, y el significado de cada uno lo fija HTTP, no la aplicación. Es la interfaz uniforme en acción.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es la diferencia entre una oficina donde cada trámite tiene su ventanilla con su propio formulario («ventanilla 7: solicitud de cambio de domicilio del pedido») y una biblioteca. En la biblioteca, cualquier libro se pide, se devuelve o se renueva de la misma manera; lo único que cambia es el código del libro. Nadie necesita un manual por cada libro.</p></div><div class="prose"><p>Los verbos de HTTP son los <b>métodos</b> (<i>methods</i>) que el capítulo 2 estudió a fondo, con sus dos propiedades clave: un método es <b>seguro</b> (<i>safe</i>) si no cambia nada en el servidor, e <b>idempotente</b> (<i>idempotent</i>) si repetirlo deja el mismo resultado que hacerlo una vez. Sobre un recurso, quedan así:</p><div class="tbl"><table><thead><tr><th>Método</th><th>Sobre <code>/api/v1/pedidos</code> (la colección)</th><th>Sobre <code>/api/v1/pedidos/59521</code> (uno)</th><th>Seguro</th><th>Idempotente</th></tr></thead><tbody><tr><td><code>GET</code></td><td>lista los pedidos</td><td>devuelve el pedido</td><td>sí</td><td>sí</td></tr><tr><td><code>POST</code></td><td>crea un pedido nuevo</td><td>(poco común)</td><td>no</td><td>no</td></tr><tr><td><code>PUT</code></td><td>(poco común)</td><td>reemplaza el pedido entero</td><td>no</td><td>sí</td></tr><tr><td><code>PATCH</code></td><td>(poco común)</td><td>cambia algunos campos</td><td>no</td><td>no, en general</td></tr><tr><td><code>DELETE</code></td><td>(poco común)</td><td>lo borra</td><td>no</td><td>sí</td></tr></tbody></table></div></div><figure class="fig fig-comparacion" id="13-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:740px" role="img" aria-label="Acciones en la URL frente a verbos sobre recursos. Una tabla de cinco filas. Consultar un pedido: con acciones, POST /obtenerPedido con el id en el cuerpo; con recursos, GET /api/v1/pedidos/59521. Listar los pedidos de Renata: GET /listarPedidosCliente?id=1042 frente a GET /api/v1/pedidos?clienteId=1042. Crear un pedido: POST /crearPedido frente a POST /api/v1/pedidos. Pagar el pedido 60234: POST /pagarPedido frente a POST /api/v1/pedidos/60234/pagos. Cancelarlo: GET /cancelarPedido?id=60234 frente a POST /api/v1/pedidos/60234/cancelaciones; la versión con GET está marcada en naranja porque un rastreador o una precarga que siga ese enlace cancela el pedido. Abajo, lo que gana la columna de recursos: cada intermediario sabe que GET es seguro y se puede guardar en caché, y que POST no.">
+<rect x="20" y="16" width="860" height="40" rx="8" class="caja"/>
+<text x="36" y="41" class="t t-xs t-b t-m">QUIERO…</text>
+<text x="230" y="41" class="t t-xs t-b k-warm">ACCIONES EN LA URL (RPC SOBRE HTTP)</text>
+<text x="560" y="41" class="t t-xs t-b k-apl">VERBOS SOBRE RECURSOS</text>
+<g>
+<text x="36" y="88" class="t t-s t-b">consultar un pedido</text>
+<text x="230" y="88" class="t t-s t-mono">POST /obtenerPedido {"id": 59521}</text>
+<text x="560" y="88" class="t t-s t-mono">GET /api/v1/pedidos/59521</text>
+<path d="M20 104H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="132" class="t t-s t-b">listar los de Renata</text>
+<text x="230" y="132" class="t t-s t-mono">GET /listarPedidosCliente?id=1042</text>
+<text x="560" y="132" class="t t-s t-mono">GET /api/v1/pedidos?clienteId=1042</text>
+<path d="M20 148H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="176" class="t t-s t-b">crear un pedido</text>
+<text x="230" y="176" class="t t-s t-mono">POST /crearPedido</text>
+<text x="560" y="176" class="t t-s t-mono">POST /api/v1/pedidos</text>
+<path d="M20 192H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="220" class="t t-s t-b">pagar el 60234</text>
+<text x="230" y="220" class="t t-s t-mono">POST /pagarPedido {"id": 60234}</text>
+<text x="560" y="220" class="t t-s t-mono">POST /api/v1/pedidos/60234/pagos</text>
+<path d="M20 236H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="264" class="t t-s t-b">cancelarlo</text>
+<rect x="222" y="246" width="318" height="28" rx="6" style="fill:var(--warm-soft)"/>
+<text x="230" y="264" class="t t-s t-mono k-warm">GET /cancelarPedido?id=60234</text>
+<text x="560" y="264" class="t t-s t-mono">POST /api/v1/pedidos/60234/cancelaciones</text>
+<text x="230" y="290" class="t t-xs k-warm">un rastreador o una precarga que siga el enlace cancela el pedido</text>
+</g>
+<rect x="20" y="316" width="860" height="68" rx="10" class="c-apl"/>
+<text x="36" y="342" class="t t-s t-b k-apl">Lo que gana la columna de la derecha:</text>
+<text x="36" y="364" class="t t-s">el método dice qué pasa. Cachés, proxies y navegadores saben que GET es seguro y se puede guardar, y que POST no.</text>
+</svg></div><figcaption><b>Acciones en la URL frente a verbos sobre recursos.</b> Cinco filas: consultar un pedido, listar los de Renata, crear un pedido, pagar el 60234 y cancelarlo. En la columna del medio, el estilo de acciones: <code>POST /obtenerPedido</code>, <code>GET /listarPedidosCliente?id=1042</code>, <code>POST /crearPedido</code>, <code>POST /pagarPedido</code> y, en naranja, <code>GET /cancelarPedido?id=60234</code>, con la advertencia de que un rastreador o una precarga que siga ese enlace cancela el pedido. En la columna de la derecha, los mismos casos como verbos sobre recursos, todos bajo <code>/api/v1/pedidos</code>. Abajo, lo que se gana: el método dice qué pasa, y cachés, proxies y navegadores saben que <code>GET</code> es seguro y <code>POST</code> no.</figcaption></figure><div class="prose"><p>La fila naranja de la figura no es un ejemplo inventado para asustar. En 2005, Google lanzó <b>Google Web Accelerator</b>, un programa que aceleraba la navegación precargando los enlaces de cada página. En aplicaciones que borraban cosas con enlaces comunes (un <code>GET</code> a algo como <code>/borrar?id=…</code>), el acelerador «visitaba» esos enlaces y borraba datos sin que nadie hiciera clic. El acelerador cumplía HTTP: un <code>GET</code> debe ser seguro. Las aplicaciones no. Lo mismo hacen hoy los rastreadores de los buscadores, las vistas previas de enlaces en los chats y los antivirus que revisan las URL de un correo.</p><p>Que el método diga la intención le sirve a todo lo que hay en el camino. Una caché puede guardar un <code>GET</code> y nunca un <code>POST</code>. Un cliente HTTP puede reintentar solo un <code>PUT</code> o un <code>DELETE</code> que no recibió respuesta, porque repetirlos no cambia el resultado, y nunca un <code>POST</code>. Un registro de auditoría puede separar las lecturas de los cambios mirando solo la primera línea de cada petición. Nada de eso es posible si todo es <code>POST /servicio</code>, porque el significado está escondido en el cuerpo.</p></div></section>
+<section><h2>Sin estado y cacheable</h2><div class="prose"><p>La restricción de no tener estado suele malentenderse. No significa que el servicio de pedidos no guarde nada: guarda pedidos, pagos y clientes, que son el <b>estado de los recursos</b> (<i>resource state</i>). Significa que el servidor no guarda el <b>estado de la conversación</b> (<i>session state</i> o <i>application state</i>) con cada cliente: en qué paso del proceso va, qué página de resultados está viendo, qué eligió antes. Ese estado lo lleva el cliente, y cada petición lo trae completo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es el empleado de una ventanilla de información en una estación grande. No recuerda a nadie: atiende a cientos de personas. Si vuelves y le preguntas «¿y el siguiente?», no sabe de qué tren hablas. Tienes que decirlo todo: «¿cuál sale después del de las 10:15 a Valencia?». A cambio, te puede atender cualquier empleado, en cualquier orden, y si uno cambia de turno no se pierde nada.</p></div><div class="prose"><p>En la API de pedidos, la diferencia se ve en la paginación. Una versión con estado haría que la app pidiera «la página siguiente», y el servidor tendría que recordar qué página le mostró a esa app. Una versión sin estado hace que la respuesta traiga un marcador (<code>"siguienteCursor": "YW50ZXNEZTo2MDIzNQ"</code> en el capítulo 14), y que la app lo devuelva en la petición siguiente. Lo mismo con la identidad: en lugar de una sesión guardada en la memoria de un servidor, cada petición trae su credencial (un token en la cabecera <code>Authorization</code>, como en el capítulo 11). Lo que se paga es repetir información en cada petición. Lo que se gana es enorme:</p><ul><li><b>Escala horizontal</b>: cualquier copia del servicio puede atender cualquier petición, así que agregar servidores detrás de un balanceador no requiere coordinarlos.</li><li><b>Fiabilidad</b>: si un servidor se cae a mitad de la sesión de Renata, la petición siguiente la atiende otro y ella no lo nota.</li><li><b>Visibilidad</b>: un intermediario puede entender cada petición sola, sin conocer las anteriores.</li></ul><p>La caché es la restricción que convierte esa visibilidad en velocidad. Como cada respuesta se entiende sola y el método dice si es una lectura, cualquier componente en el camino (el navegador, un proxy, una red de distribución de contenido) puede guardarla y responder la próxima vez sin molestar al servidor, siempre que la respuesta lo permita. Las cabeceras que lo controlan (<code>Cache-Control</code>, <code>ETag</code>, las peticiones condicionales y el 304) son del capítulo 2, y las cachés del lado del servidor, del capítulo 10. Lo que agrega REST es la regla de fondo: <b>toda respuesta debe decir, implícita o explícitamente, si se puede guardar</b>. Una lista de productos puede guardarse un minuto. El pedido de Renata, que cambia de estado, mejor con <code>ETag</code> y una revalidación. La respuesta a un pago, nunca.</p></div></section>
+<section><h2>HATEOAS: los enlaces como motor del estado</h2><div class="prose"><p>La cuarta parte de la interfaz uniforme tiene el nombre más feo de la informática y la idea más ignorada de REST. <b>HATEOAS</b> (<i>Hypermedia As The Engine Of Application State</i>, la hipermedia como motor del estado de la aplicación) dice que el cliente no necesita saber de antemano qué puede hacer: cada respuesta trae los enlaces a lo que se puede hacer después, y el cliente avanza siguiéndolos.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es la diferencia entre un mapa impreso del metro y los carteles dentro de la estación. Con el mapa, tienes que saber de memoria qué líneas existen, y si mañana cierran una estación, tu mapa miente. Con los carteles, en cada pasillo ves a dónde puedes ir desde ahí: si una salida está cerrada, el cartel simplemente no aparece. La Web funciona con carteles: nadie memoriza las URL de un sitio, se llega a todas desde la portada.</p></div><div class="prose"><p>Así funciona la Web para las personas. La página de un pedido en la tienda muestra el botón «Pagar» solo si el pedido no está pagado, y el navegador no sabe nada de pedidos: dibuja los enlaces y los formularios que vengan. HATEOAS pide lo mismo para los programas. En el nivel 3 de la API de pedidos, cada pedido trae un objeto <code>enlaces</code> que depende de su estado:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{</span>
+<span class="ln">  "data": {</span>
+<span class="ln">    "pedidoId": 60234,</span>
+<span class="ln">    "estado": "creado",</span>
+<span class="ln">    "total": {"monto": "90.80", "moneda": "USD"},</span>
+<span class="ln">    "enlaces": {</span>
+<span class="ln">      "self":     {"href": "/api/v1/pedidos/60234"},</span>
+<span class="ln">      "pagos":    {"href": "/api/v1/pedidos/60234/pagos"},</span>
+<span class="ln">      "pagar":    {"href": "/api/v1/pedidos/60234/pagos", "metodo": "POST"},</span>
+<span class="ln">      "cancelar": {"href": "/api/v1/pedidos/60234/cancelaciones", "metodo": "POST"}</span>
+<span class="ln">    }</span>
+<span class="ln">  }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El pedido 60234 es el nuevo de Renata: una «Cafetera modelo A» y una «Olla modelo E», 90,80 USD en total, recién creado. Como está «creado», trae <code>pagar</code> y <code>cancelar</code>. Después de pagarlo, la misma consulta trae <code>cancelar</code> pero ya no <code>pagar</code>. El pedido 59521, entregado, solo trae <code>self</code> y <code>pagos</code>. La app no necesita repetir la regla «solo se paga un pedido creado»: muestra el botón «Pagar» si existe el enlace, y llama al <code>href</code> que viene en él.</p></div><figure class="fig fig-esquema" id="13-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:740px" role="img" aria-label="HATEOAS: los enlaces cambian con el estado del pedido. Arriba, los estados del pedido de Tienda Ejemplo como una máquina de estados: creado pasa a pagado cuando se paga; pagado pasa a enviado y enviado a entregado, transiciones que hace la bodega y no el cliente; creado y pagado pueden pasar a cancelado, y entregado a devuelto, que este capítulo no implementa. Debajo de cada estado, los enlaces que la API incluye en el pedido. Creado: self, pagos, pagar y cancelar. Pagado: self, pagos y cancelar. Enviado, entregado y cancelado: solo self y pagos. El cliente no necesita saber las reglas: si el enlace pagar no está, no se puede pagar.">
+<defs>
+<marker id="f13d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f13d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-apl)"/></marker>
+</defs>
+<rect x="20" y="40" width="130" height="44" rx="22" class="c-apl"/>
+<text x="85" y="67" class="t t-b k-apl" text-anchor="middle">creado</text>
+<rect x="230" y="40" width="130" height="44" rx="22" class="c-apl"/>
+<text x="295" y="67" class="t t-b k-apl" text-anchor="middle">pagado</text>
+<rect x="440" y="40" width="130" height="44" rx="22" class="caja"/>
+<text x="505" y="67" class="t t-b" text-anchor="middle">enviado</text>
+<rect x="650" y="40" width="130" height="44" rx="22" class="caja"/>
+<text x="715" y="67" class="t t-b" text-anchor="middle">entregado</text>
+<path d="M150 62H226" class="ln" style="stroke:var(--c-apl)" marker-end="url(#f13d4-g)"/>
+<text x="188" y="32" class="t t-xs k-apl" text-anchor="middle">POST pagos</text>
+<path d="M360 62H436" class="ln ln-d" marker-end="url(#f13d4-a)"/>
+<text x="398" y="32" class="t t-xs t-m" text-anchor="middle">bodega</text>
+<path d="M570 62H646" class="ln ln-d" marker-end="url(#f13d4-a)"/>
+<text x="608" y="32" class="t t-xs t-m" text-anchor="middle">transportista</text>
+<rect x="230" y="150" width="130" height="44" rx="22" class="caja"/>
+<text x="295" y="177" class="t t-b" text-anchor="middle">cancelado</text>
+<path d="M85 84V172H226" class="ln" style="stroke:var(--c-apl)" marker-end="url(#f13d4-g)"/>
+<path d="M295 84V146" class="ln" style="stroke:var(--c-apl)" marker-end="url(#f13d4-g)"/>
+<text x="100" y="166" class="t t-xs k-apl">POST cancelaciones</text>
+<rect x="650" y="150" width="130" height="44" rx="22" class="caja apagado"/>
+<text x="715" y="177" class="t t-b apagado" text-anchor="middle">devuelto</text>
+<path d="M715 84V146" class="ln ln-d apagado" marker-end="url(#f13d4-a)"/>
+<text x="796" y="177" class="t t-xs t-m">fuera de este capítulo</text>
+<text x="20" y="236" class="t t-xs t-b t-m">LOS ENLACES QUE TRAE EL PEDIDO EN CADA ESTADO</text>
+<rect x="20" y="248" width="200" height="132" rx="10" class="caja"/>
+<text x="34" y="272" class="t t-s t-b">creado</text>
+<text x="34" y="296" class="t t-s t-mono">self</text>
+<text x="34" y="314" class="t t-s t-mono">pagos</text>
+<text x="34" y="332" class="t t-s t-mono k-apl">pagar → POST</text>
+<text x="34" y="350" class="t t-s t-mono k-apl">cancelar → POST</text>
+<rect x="240" y="248" width="200" height="132" rx="10" class="caja"/>
+<text x="254" y="272" class="t t-s t-b">pagado</text>
+<text x="254" y="296" class="t t-s t-mono">self</text>
+<text x="254" y="314" class="t t-s t-mono">pagos</text>
+<text x="254" y="332" class="t t-s t-mono k-apl">cancelar → POST</text>
+<text x="254" y="358" class="t t-xs t-m">(con reembolso)</text>
+<rect x="460" y="248" width="420" height="132" rx="10" class="caja"/>
+<text x="474" y="272" class="t t-s t-b">enviado, entregado o cancelado</text>
+<text x="474" y="296" class="t t-s t-mono">self</text>
+<text x="474" y="314" class="t t-s t-mono">pagos</text>
+<text x="474" y="340" class="t t-s t-m">nada que el cliente pueda hacer: ni pagar ni cancelar</text>
+<rect x="20" y="400" width="860" height="54" rx="10" class="c-apl"/>
+<text x="36" y="424" class="t t-s t-b k-apl">El cliente no repite las reglas del servidor.</text>
+<text x="36" y="442" class="t t-s">Si el pedido no trae el enlace «pagar», el botón «Pagar» no se muestra. Si mañana cambia la regla, la app no cambia.</text>
+</svg></div><figcaption><b>Los enlaces cambian con el estado del pedido.</b> Arriba, la máquina de estados de un pedido: <code>creado</code> pasa a <code>pagado</code> con un <code>POST</code> a pagos; <code>pagado</code> pasa a <code>enviado</code> y luego a <code>entregado</code> (transiciones de la bodega y del transportista, con línea punteada, que el cliente no dispara); <code>creado</code> y <code>pagado</code> pueden pasar a <code>cancelado</code>; <code>entregado</code> a <code>devuelto</code>, atenuado porque este capítulo no lo implementa. Debajo, los enlaces que trae el pedido en cada estado: <code>creado</code> tiene <code>self</code>, <code>pagos</code>, <code>pagar</code> y <code>cancelar</code>; <code>pagado</code>, <code>self</code>, <code>pagos</code> y <code>cancelar</code> (con reembolso); los demás, solo <code>self</code> y <code>pagos</code>.</figcaption></figure><div class="prose"><p>El nombre <code>self</code> no es español a medias: es una de las <b>relaciones de enlace</b> (<i>link relations</i>) registradas por la IANA, que el <a href="https://www.rfc-editor.org/rfc/rfc8288" target="_blank" rel="noopener">RFC 8288</a> (<i>Web Linking</i>) define como vocabulario común; <code>next</code>, <code>prev</code> y <code>edit</code> son otras. Las demás (<code>pagar</code>, <code>cancelar</code>) son propias de esta API. Hay formatos públicos para escribir enlaces en JSON: <b>HAL</b> (<i>Hypertext Application Language</i>), propuesto por Mike Kelly, los pone bajo <code>_links</code>; <b>JSON:API</b> usa <code>links</code>; <b>Siren</b> agrega acciones con sus campos. La API del curso usa <code>enlaces</code>, en <code>camelCase</code> como el resto de su JSON.</p><p>Fielding fue tajante sobre esto. En 2008 escribió en su blog un artículo titulado «REST APIs must be hypertext-driven» (las APIs REST deben guiarse por hipertexto), molesto porque se llamaba REST a cualquier API HTTP con URLs ordenadas. Para él, una API donde el cliente arma las URL a partir de la documentación no es REST, por bonitas que sean esas URL. En la práctica, la mayoría de las APIs públicas no llegan hasta ahí: los clientes se escriben contra la documentación (o, mejor, contra un contrato, como en el capítulo 15), y los enlaces se usan sobre todo para la paginación y para los recursos relacionados. Pero donde se usan, ahorran exactamente el problema de la figura: un cliente que duplica las reglas del servidor y se rompe cuando cambian.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Sigue los enlaces de un pedido con <code>curl</code></h3></div><p>Vas a levantar la API de pedidos en el nivel 3, crear el pedido nuevo de Renata, pagarlo siguiendo su enlace y ver cómo cambian los enlaces. Si ya tienes <code>pedidos-ejemplo</code> con su entorno virtual de un capítulo anterior, actívalo y empieza por la línea del servidor.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap13_rest_de_verdad.servidor</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap13_rest_de_verdad.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Deja esa terminal abierta. Abre otra, entra a <code>pedidos-ejemplo</code> y escribe:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -i http://localhost:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X POST http://localhost:8000/api/v1/pedidos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/nuevo-pedido.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/pagar.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i http://localhost:8000/api/v1/pedidos/60234</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X DELETE http://localhost:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -i http://localhost:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X POST http://localhost:8000/api/v1/pedidos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/nuevo-pedido.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/pagar.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i http://localhost:8000/api/v1/pedidos/60234</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X DELETE http://localhost:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera respuesta, busca el objeto <code>enlaces</code> del pedido 59521.</span></li><li><span>En la segunda, copia la cabecera <code>Location</code> y compara el <code>href</code> de <code>pagar</code> con la ruta del tercer comando.</span></li><li><span>Compara los <code>enlaces</code> del pedido 60234 antes y después de pagarlo.</span></li><li><span>Detén el servidor con Ctrl+C en la primera terminal.</span></li></ol><p><b>Qué observar:</b> el pedido 59521, entregado, trae solo <code>self</code> y <code>pagos</code>. La creación responde <code>201 Created</code> con <code>Location: /api/v1/pedidos/60234</code>, y el pedido nuevo trae cuatro enlaces, entre ellos <code>"pagar": {"href": "/api/v1/pedidos/60234/pagos", "metodo": "POST"}</code>: el tercer comando no inventó esa ruta, la sacó del enlace. El pago responde <code>201</code> con <code>Location: /api/v1/pedidos/60234/pagos/61562</code>, y después el pedido está <code>pagado</code> y el enlace <code>pagar</code> desapareció. El <code>DELETE</code> responde <code>405 Method Not Allowed</code> con <code>Allow: GET</code>: la API dice qué métodos acepta ese recurso. Al reiniciar el servidor, el 60234 desaparece, porque los datos viven en memoria. Si usas Git Bash en Windows, escribe los comandos de macOS y Linux.</p></div><div class="caso"><b>Un caso real</b><p>PayPal es uno de los pocos proveedores grandes que pone HATEOAS en el centro de su API pública. Su documentación de respuestas explica que cada llamada devuelve, junto con los datos, un arreglo <code>links</code> de <b>enlaces HATEOAS</b>, cada uno con <code>href</code>, <code>rel</code> y <code>method</code>, para que el integrador construya el flujo a partir de lo que la respuesta ofrece: una orden recién creada trae, por ejemplo, el enlace para que el comprador la apruebe y el enlace para capturar el pago. Es la misma idea de la API de pedidos, con otros nombres. El beneficio es concreto para quien integra pagos: el paso siguiente no se arma a mano a partir de la documentación, se toma de la respuesta, y si el proveedor cambia una ruta, el cliente que sigue enlaces no se entera.</p></div></section>
+<section><h2>El modelo de madurez de Richardson, nivel por nivel</h2><div class="prose"><p>Si casi ninguna API cumple todas las restricciones, ¿cómo se habla de cuán cerca está una de REST? En 2008, Leonard Richardson presentó en la conferencia QCon una escala de cuatro peldaños, y en marzo de 2010 Martin Fowler la explicó en un artículo, «Richardson Maturity Model», que la volvió famosa. El <b>modelo de madurez de Richardson</b> (<i>Richardson Maturity Model</i>) no mide si una API es buena. Mide cuánto aprovecha de la Web: sus recursos, sus métodos y sus enlaces.</p></div><figure class="fig fig-esquema" id="13-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:740px" role="img" aria-label="El modelo de madurez de Richardson como una escalera de cuatro peldaños, con la misma consulta del pedido 59521 en cada uno. Nivel 0, HTTP como túnel: un solo punto de entrada, POST /api/servicio con la acción obtenerPedido en el cuerpo, y siempre 200. Nivel 1, recursos: cada cosa tiene su dirección, POST /api/pedidos/59521 con la acción obtener; divide el problema. Nivel 2, verbos de HTTP: GET /api/v1/pedidos/59521 responde 200, y 404 si no existe; las mismas situaciones se manejan de la misma manera. Nivel 3, controles hipermedia: la misma respuesta trae enlaces como pagar y cancelar; la API se puede descubrir. Arriba de la escalera, REST tal como lo definió Fielding, que exige el nivel 3.">
+<rect x="20" y="370" width="210" height="80" class="caja"/>
+<rect x="230" y="280" width="210" height="170" class="caja"/>
+<rect x="440" y="190" width="210" height="260" class="caja"/>
+<rect x="650" y="100" width="230" height="350" class="c-apl"/>
+<text x="34" y="392" class="t t-xs t-b t-m">NIVEL 0</text>
+<text x="34" y="410" class="t t-s t-b">HTTP como túnel</text>
+<text x="34" y="428" class="t t-xs t-mono">POST /api/servicio</text>
+<text x="34" y="442" class="t t-xs t-mono">{"accion":"obtenerPedido"}</text>
+<text x="244" y="302" class="t t-xs t-b t-m">NIVEL 1</text>
+<text x="244" y="320" class="t t-s t-b">Recursos</text>
+<text x="244" y="338" class="t t-xs t-mono">POST /api/pedidos/59521</text>
+<text x="244" y="352" class="t t-xs t-mono">{"accion":"obtener"}</text>
+<text x="244" y="380" class="t t-xs t-m">cada cosa, su dirección:</text>
+<text x="244" y="394" class="t t-xs t-m">divide el problema</text>
+<text x="454" y="212" class="t t-xs t-b t-m">NIVEL 2</text>
+<text x="454" y="230" class="t t-s t-b">Verbos y códigos</text>
+<text x="454" y="248" class="t t-xs t-mono">GET /api/v1/pedidos/59521</text>
+<text x="454" y="264" class="t t-xs t-mono">→ 200, o 404 si no existe</text>
+<text x="454" y="292" class="t t-xs t-m">lo mismo se resuelve</text>
+<text x="454" y="306" class="t t-xs t-m">igual en todas partes</text>
+<text x="664" y="122" class="t t-xs t-b k-apl">NIVEL 3</text>
+<text x="664" y="140" class="t t-s t-b k-apl">Controles hipermedia</text>
+<text x="664" y="158" class="t t-xs t-mono">GET /api/v1/pedidos/60234</text>
+<text x="664" y="174" class="t t-xs t-mono">→ 200 + "enlaces":</text>
+<text x="664" y="190" class="t t-xs t-mono">  {"pagar": …, "cancelar": …}</text>
+<text x="664" y="218" class="t t-xs t-m">la respuesta dice qué</text>
+<text x="664" y="232" class="t t-xs t-m">se puede hacer después:</text>
+<text x="664" y="246" class="t t-xs t-m">la API se descubre</text>
+<text x="765" y="40" class="t t-b" text-anchor="middle">REST según Fielding</text>
+<text x="765" y="62" class="t t-xs t-m" text-anchor="middle">pide el nivel 3</text>
+<path d="M765 70V96" class="ln"/>
+<text x="20" y="40" class="t t-s t-b">Cada peldaño agrega algo al anterior.</text>
+<text x="20" y="60" class="t t-s t-m">Los niveles 0 y 1 responden 200 aunque el pedido no exista:</text>
+<text x="20" y="78" class="t t-s t-m">el error va escrito dentro del cuerpo.</text>
+</svg></div><figcaption><b>La escalera de Richardson con la misma consulta del pedido 59521.</b> Cuatro peldaños que suben de izquierda a derecha. Nivel 0, «HTTP como túnel»: <code>POST /api/servicio</code> con <code>{"accion": "obtenerPedido"}</code>. Nivel 1, «recursos»: <code>POST /api/pedidos/59521</code> con <code>{"accion": "obtener"}</code>; cada cosa tiene su dirección y el problema se divide. Nivel 2, «verbos y códigos»: <code>GET /api/v1/pedidos/59521</code>, que responde 200, o 404 si no existe; lo mismo se resuelve igual en todas partes. Nivel 3, resaltado, «controles hipermedia»: la respuesta trae <code>"enlaces"</code> con <code>pagar</code> y <code>cancelar</code>; la API se descubre. Arriba, «REST según Fielding», que pide el nivel 3.</figcaption></figure><div class="prose"><p>El proyecto del curso tiene la misma API escrita cuatro veces, en <code>cap13_rest_de_verdad/niveles.py</code>, para recorrer la escalera con la misma historia: consultar el pedido 59521, crear el pedido nuevo de Renata, pagarlo y pedir uno que no existe, el 99999.</p><p><b>Nivel 0: HTTP como túnel.</b> Hay un solo punto de entrada, <code>POST /api/servicio</code>, y la operación va escrita en el cuerpo: <code>{"accion": "obtenerPedido", "pedidoId": 59521}</code>. HTTP solo transporta mensajes, como en XML-RPC o en SOAP. Fowler lo describe como mandar «XML a secas» de un lado a otro (<i>plain old XML</i>, POX); hoy sería JSON, pero la idea es la misma. Todo responde <code>200 OK</code>, también el error: el pedido 99999 vuelve como <code>200</code> con <code>{"resultado": "error", "mensaje": "No existe el pedido 99999."}</code>. Para saber si algo salió bien hay que abrir el cuerpo.</p><p><b>Nivel 1: recursos.</b> Cada cosa tiene su propia dirección: <code>POST /api/pedidos/59521</code> con <code>{"accion": "obtener"}</code>. Ya se puede hablar de «el pedido 59521» como algo con nombre, y la lógica se reparte por recursos en lugar de pasar toda por un único punto. Pero el verbo sigue siendo siempre <code>POST</code>, el cuerpo sigue diciendo qué hacer, y el 99999 sigue respondiendo <code>200</code>. Fowler lo resume como «divide y vencerás»: el problema grande se parte en recursos.</p><p><b>Nivel 2: verbos y códigos de HTTP.</b> Aquí la API empieza a hablar el idioma de la Web: <code>GET /api/v1/pedidos/59521</code> lee, <code>POST /api/v1/pedidos</code> crea y responde <code>201 Created</code> con la cabecera <code>Location</code>, <code>POST /api/v1/pedidos/60234/pagos</code> paga y responde <code>201</code>, y el pedido 99999 responde <code>404 Not Found</code> con un error que trae su <code>traceId</code>. Pagar dos veces el mismo pedido responde <code>409 Conflict</code>; un <code>DELETE</code> sobre un pedido responde <code>405</code> con <code>Allow: GET</code>. Es lo que Fowler llama manejar las situaciones parecidas de la misma manera: un <code>404</code> significa lo mismo en esta API que en cualquier otra, y cualquier herramienta lo entiende. La mayoría de las APIs que se llaman REST están en este nivel, y para muchos usos es suficiente.</p><p><b>Nivel 3: controles hipermedia.</b> La respuesta del nivel 2 más los enlaces de la sección anterior. Es el único nivel que Fielding acepta como REST, y el que menos APIs alcanzan. Lo que agrega es la <b>descubribilidad</b> (<i>discoverability</i>): un cliente que solo conoce el punto de entrada (<code>GET /api/v1</code>, que responde con el enlace a <code>pedidos</code>) puede llegar a todo lo demás.</p></div><div class="lab" id="13-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Subir la API de pedidos del nivel 0 al nivel 3, paso a paso</h3></div><p class="hint">Elige un nivel de la escalera y una operación (consultar el pedido 59521, crear un pedido, pagar el 60234 o pedir el 99999) y mira lado a lado lo que envía la app y lo que responde el servidor, con las mismas cifras que el proyecto. Debajo, el laboratorio marca qué gana cada nivel: una URI por cosa, un método que dice la intención, un código que dice el resultado y una respuesta que dice qué hacer después. Prueba el pedido 99999 en los niveles 0 y 1.</p><style>
+[id="13-lab-1"] .r13a-fila{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+[id="13-lab-1"] .r13a-fila .hint{margin:0 4px 0 0}
+[id="13-lab-1"] .r13a-esc{display:grid;grid-template-columns:repeat(4,1fr);align-items:end;gap:4px;height:92px;margin:6px 0 12px}
+[id="13-lab-1"] .r13a-pel{border:1.5px solid var(--line);border-radius:6px 6px 0 0;background:var(--card);display:flex;align-items:flex-start;justify-content:center;padding-top:6px;font:700 .75rem var(--f-display);color:var(--muted);transition:background .2s}
+[id="13-lab-1"] .r13a-pel.on{background:var(--c-apl-s);border-color:var(--c-apl);color:var(--c-apl)}
+[id="13-lab-1"] .r13a-pel.act{outline:2px solid var(--accent);outline-offset:1px}
+[id="13-lab-1"] .r13a-par{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+[id="13-lab-1"] .r13a-caja{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="13-lab-1"] .r13a-caja h5{margin:0 0 6px;font:700 .72rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+[id="13-lab-1"] .r13a-caja pre{margin:0;font:400 .76rem/1.45 var(--f-mono);white-space:pre-wrap;word-break:break-word;font-variant-ligatures:none}
+[id="13-lab-1"] .r13a-est{font-weight:700}
+[id="13-lab-1"] .r13a-est.ok{color:var(--good)} [id="13-lab-1"] .r13a-est.mal{color:var(--warm)}
+[id="13-lab-1"] .r13a-lista{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:3px}
+[id="13-lab-1"] .r13a-lista li::before{content:"✗ ";color:var(--warm);font-weight:700}
+[id="13-lab-1"] .r13a-lista li.si::before{content:"✓ ";color:var(--good)}
+[id="13-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="r13a-fila"><span class="hint">Nivel:</span><div class="btns" role="group" aria-label="Nivel de Richardson" id="r13a-niv"></div></div>
+<div class="r13a-fila"><span class="hint">Operación:</span><div class="btns" role="group" aria-label="Operación" id="r13a-op"></div></div>
+<div class="r13a-esc" id="r13a-esc" aria-hidden="true"></div>
+<div class="r13a-par">
+  <div class="r13a-caja"><h5>Lo que envía la app</h5><pre id="r13a-pet"></pre></div>
+  <div class="r13a-caja"><h5>Lo que responde el servidor</h5><pre id="r13a-res"></pre></div>
+</div>
+<div class="readout texto" id="r13a-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La misma historia en los cuatro niveles</h3></div><p>Vas a correr la historia completa en los cuatro niveles, sin servidor: el programa llama a cada versión de la API directamente e imprime lo que se envía (<code>&gt;</code>) y lo que vuelve (<code>&lt;</code>). Necesitas el proyecto con el entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap13_rest_de_verdad.recorrido</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap13_rest_de_verdad.recorrido 3</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap13_rest_de_verdad</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la salida del primer comando, compara la cuarta petición (el pedido 99999) en los cuatro niveles: el código de estado y el cuerpo.</span></li><li><span>Compara la segunda petición del nivel 1 con la del nivel 2: qué se movió del cuerpo a la primera línea.</span></li><li><span>En el segundo comando, busca qué enlaces trae el pedido 60234 recién creado y cuáles trae el pago.</span></li></ol><p><b>Qué observar:</b> el 99999 responde <code>200</code> con <code>"resultado": "error"</code> en los niveles 0 y 1, y <code>404</code> con <code>{"error": {"codigo": "pedido-no-encontrado", …}, "traceId": "4a6f188a424e617b"}</code> en los niveles 2 y 3. Del nivel 1 al 2, la acción <code>"crear"</code> desaparece del cuerpo y queda en el método (<code>POST /api/v1/pedidos</code>), y la respuesta pasa de <code>200</code> a <code>201</code> con <code>[Location: /api/v1/pedidos/60234]</code>. En el nivel 3, el pedido nuevo trae <code>self</code>, <code>pagos</code>, <code>pagar</code> y <code>cancelar</code>, y el pago 61562 trae <code>self</code> y <code>pedido</code>. Las cifras son las mismas en los cuatro niveles (173.70 y 90.80 USD): cambia la forma de pedir, no los datos. Las pruebas terminan con <code>10 passed</code>.</p></div><div class="prose"><p>Una advertencia que Fowler mismo hace al final de su artículo: los niveles son una forma de pensar, no una calificación. Una API interna de nivel 2, bien documentada y estable, puede servir mejor a su equipo que una de nivel 3 que nadie aprovecha. Lo que sí conviene es saber en qué nivel está cada API y por qué: llamar REST a un nivel 0 confunde a quien la va a usar.</p></div></section>
+<section><h2>Cuando una acción no encaja en CRUD: subrecursos y recursos de operación</h2><div class="prose"><p>Leer, crear, actualizar y borrar (<b>CRUD</b>, <i>Create, Read, Update, Delete</i>) cubren la mayoría de lo que se hace con los recursos. Pero el negocio está lleno de verbos que no son ninguno de los cuatro: pagar un pedido, cancelarlo, reembolsar un pago, reenviar una factura, aprobar una devolución. Es el punto donde más APIs vuelven a las acciones en la URL, y el que más discusiones provoca en las revisiones de diseño.</p><p>Hay cuatro formas habituales de modelar «cancelar el pedido 60234»:</p><ol class="steps"><li><span><b>Cambiar un campo</b>: <code>PATCH /api/v1/pedidos/60234</code> con <code>{"estado": "cancelado"}</code>. Sirve cuando la acción es de verdad solo un dato (marcar una tarea como hecha, por ejemplo). Aquí esconde demasiado: cancelar un pedido pagado dispara un reembolso, guarda un motivo y una fecha, y no se puede deshacer. Nada de eso cabe en un campo.</span></li><li><span><b>Un subrecurso sustantivo</b> (<i>sub-resource</i>): <code>POST /api/v1/pedidos/60234/cancelaciones</code> con <code>{"motivo": "me equivoqué de modelo"}</code>. La acción se vuelve una cosa: «la cancelación del pedido 60234», con su fecha, su motivo y si hubo reembolso. Se crea con <code>POST</code>, responde <code>201</code> con <code>Location</code>, y se puede consultar después. Es la que usa el curso, igual que el pago: <code>POST /api/v1/pedidos/60234/pagos</code> crea un pago, que tiene su identificador (61562) y su propia dirección.</span></li><li><span><b>Un método personalizado</b> (<i>custom method</i>): <code>POST /api/v1/pedidos/60234:cancelar</code>. Las guías de diseño de APIs de Google (AIP-136) lo definen así: un verbo después de dos puntos, siempre con <code>POST</code> (o <code>GET</code> si es una lectura), para las acciones que no encajan en los métodos estándar. Es claro y honesto (dice que es una acción), pero deja un verbo en la URL.</span></li><li><span><b>RPC</b>: <code>POST /cancelarPedido</code> con el identificador en el cuerpo. Funciona, pero es volver al nivel 0 para esa operación.</span></li></ol></div><figure class="fig fig-comparacion" id="13-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="Cuatro formas de modelar cancelar el pedido 60234, una acción que no encaja en crear, leer, actualizar o borrar. Primera, cambiar un campo: PATCH /api/v1/pedidos/60234 con estado cancelado; sirve si cancelar es solo cambiar un dato, pero aquí esconde el reembolso y el motivo. Segunda, un subrecurso sustantivo: POST /api/v1/pedidos/60234/cancelaciones con el motivo; crea un registro con su propia fecha y su reembolso, y es la que usa el curso, marcada en verde. Tercera, un método personalizado al estilo de Google: POST /api/v1/pedidos/60234:cancelar; es claro y está documentado en la guía AIP-136, pero deja un verbo en la URL. Cuarta, RPC: POST /cancelarPedido con el id en el cuerpo; funciona, pero vuelve al nivel 0. Abajo, la pregunta que decide: ¿la acción deja algo que valga la pena consultar después?">
+<rect x="20" y="16" width="860" height="36" rx="8" class="caja"/>
+<text x="36" y="39" class="t t-xs t-b t-m">FORMA</text>
+<text x="200" y="39" class="t t-xs t-b t-m">PETICIÓN</text>
+<text x="560" y="39" class="t t-xs t-b t-m">CUÁNDO CONVIENE Y QUÉ CUESTA</text>
+<text x="36" y="84" class="t t-s t-b">cambiar un campo</text>
+<text x="200" y="84" class="t t-s t-mono">PATCH /api/v1/pedidos/60234</text>
+<text x="200" y="102" class="t t-xs t-mono">{"estado": "cancelado"}</text>
+<text x="560" y="84" class="t t-s">si es solo un dato; aquí esconde el</text>
+<text x="560" y="102" class="t t-s">reembolso y el motivo</text>
+<path d="M20 118H880" class="ln" style="stroke:var(--line)"/>
+<rect x="20" y="122" width="860" height="70" rx="6" class="c-apl"/>
+<text x="36" y="150" class="t t-s t-b k-apl">subrecurso sustantivo</text>
+<text x="200" y="150" class="t t-s t-mono">POST /api/v1/pedidos/60234/cancelaciones</text>
+<text x="200" y="168" class="t t-xs t-mono">{"motivo": "me equivoqué de modelo"}</text>
+<text x="560" y="150" class="t t-s">deja un registro con fecha, motivo y</text>
+<text x="560" y="168" class="t t-s">reembolso · la que usa este curso</text>
+<text x="36" y="226" class="t t-s t-b">método personalizado</text>
+<text x="200" y="226" class="t t-s t-mono">POST /api/v1/pedidos/60234:cancelar</text>
+<text x="560" y="226" class="t t-s">claro, documentado en AIP-136 de</text>
+<text x="560" y="244" class="t t-s">Google; deja un verbo en la URL</text>
+<path d="M20 262H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="292" class="t t-s t-b k-warm">RPC</text>
+<text x="200" y="292" class="t t-s t-mono">POST /cancelarPedido {"id": 60234}</text>
+<text x="560" y="292" class="t t-s">funciona, pero vuelve al nivel 0:</text>
+<text x="560" y="310" class="t t-s">nada fuera del cuerpo dice qué pasa</text>
+<rect x="20" y="338" width="860" height="66" rx="10" class="caja"/>
+<text x="36" y="364" class="t t-s t-b">La pregunta que decide:</text>
+<text x="36" y="386" class="t t-s">¿la acción deja algo que valga la pena consultar después? Si sí, es un sustantivo: un pago, una cancelación, una devolución.</text>
+</svg></div><figcaption><b>Cuatro formas de modelar «cancelar el pedido 60234».</b> Una tabla con la forma, la petición y cuándo conviene. Cambiar un campo (<code>PATCH</code> con <code>{"estado": "cancelado"}</code>): sirve si es solo un dato; aquí esconde el reembolso y el motivo. Subrecurso sustantivo (<code>POST …/60234/cancelaciones</code> con el motivo), en verde: deja un registro con fecha, motivo y reembolso; es la que usa el curso. Método personalizado (<code>POST …/60234:cancelar</code>): claro y documentado en la AIP-136 de Google, pero con un verbo en la URL. RPC (<code>POST /cancelarPedido</code>), en naranja: vuelve al nivel 0. Abajo, la pregunta que decide: ¿la acción deja algo que valga la pena consultar después?</figcaption></figure><div class="prose"><p>La pregunta del pie de la figura resuelve casi todos los casos. Si la acción deja algo que alguien va a querer consultar (un pago, una cancelación, un reembolso, una devolución), es un sustantivo y merece su propio recurso. Si la acción solo cambia un dato sin efectos secundarios, un <code>PATCH</code> alcanza. Y si de verdad es un cálculo sin rastro (convertir una moneda, validar una dirección), un método personalizado o un <code>GET</code> con parámetros son honestos.</p><p>Queda un caso: la acción que tarda. Si pagar depende de que la Pasarela Ejemplo confirme minutos después, el <code>POST</code> no puede esperar con la conexión abierta. El patrón es crear un <b>recurso de operación</b> (<i>operation resource</i>): el servidor responde <code>202 Accepted</code> con <code>Location</code> apuntando a la operación, y el cliente consulta su estado hasta que termina. Es del capítulo 17, junto con los webhooks.</p></div><div class="lab" id="13-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Diseña las rutas de «pagar un pedido» y compáralas con las opciones habituales</h3></div><p class="hint">Escribe el método y la ruta con que pagarías el pedido 60234, o elige una de las ocho opciones que se ven en APIs reales (desde <code>POST /pagarPedido</code> hasta <code>PUT</code> con un identificador elegido por la app). El laboratorio revisa cinco criterios (si el método encaja, si hay un verbo en la ruta, si queda un pago que se pueda consultar, si se ve a qué pedido pertenece y si lleva la versión) y explica cada uno. Prueba también con <code>GET</code>.</p><style>
+[id="13-lab-2"] .r13b-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+[id="13-lab-2"] .r13b-form select{width:auto;min-width:96px}
+[id="13-lab-2"] .r13b-form input{flex:1 1 240px;min-width:0;font:400 .9rem var(--f-mono);padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+[id="13-lab-2"] .r13b-pres{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+[id="13-lab-2"] .r13b-pres button{font:400 .78rem var(--f-mono)}
+[id="13-lab-2"] .r13b-tabla{display:grid;gap:6px;margin-bottom:10px}
+[id="13-lab-2"] .r13b-crit{display:grid;grid-template-columns:22px 1fr;gap:6px;align-items:start;border:1.5px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--card);font:400 .86rem/1.4 var(--f-body)}
+[id="13-lab-2"] .r13b-crit b.m{display:block}
+[id="13-lab-2"] .r13b-ic{font-weight:700;text-align:center}
+[id="13-lab-2"] .r13b-crit.si{border-color:var(--good)} [id="13-lab-2"] .r13b-crit.si .r13b-ic{color:var(--good)}
+[id="13-lab-2"] .r13b-crit.no{border-color:var(--warm)} [id="13-lab-2"] .r13b-crit.no .r13b-ic{color:var(--warm)}
+[id="13-lab-2"] .r13b-crit.na .r13b-ic{color:var(--muted)}
+[id="13-lab-2"] .r13b-nota{display:inline-block;font:700 .9rem var(--f-display);padding:2px 10px;border-radius:999px;background:var(--paper)}
+[id="13-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Escribe cómo pagarías el pedido 60234 (método y ruta) o elige una de las opciones que se ven en APIs reales.</p>
+<div class="r13b-pres" id="r13b-pres" role="group" aria-label="Opciones habituales"></div>
+<div class="r13b-form">
+  <label for="r13b-met" class="hint" style="margin:0">Método</label>
+  <select id="r13b-met"><option>POST</option><option>GET</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
+  <label for="r13b-ruta" class="hint" style="margin:0">Ruta</label>
+  <input id="r13b-ruta" type="text" value="/api/v1/pedidos/60234/pagos" spellcheck="false" autocomplete="off">
+</div>
+<div class="r13b-tabla" id="r13b-tabla"></div>
+<div class="readout texto" id="r13b-out" aria-live="polite"></div></div><div class="prose"><p>Una nota sobre el <code>PUT</code> que aparece entre las opciones del laboratorio: si la app inventa el identificador del pago (<code>PUT /api/v1/pedidos/60234/pagos/a1b2c3</code>), repetir la petición deja el mismo resultado, porque <code>PUT</code> es idempotente. Es una forma de evitar el cobro doble cuando la red pierde la respuesta. La forma que usa el curso es otra, más común en las APIs de pagos: un <code>POST</code> con la cabecera <code>Idempotency-Key</code>, y es el tema completo del capítulo 16.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Modelar recursos, no procedimientos.</b> El problema era que «REST» se había vuelto una palabra para cualquier API con JSON, y cada equipo la entendía distinto. La fuente es más precisa: la tesis de Roy Fielding define REST como un conjunto de restricciones (cliente-servidor, sin estado, caché, interfaz uniforme, capas y, opcional, código bajo demanda), cada una con su costo y su ganancia. De ahí salen las prácticas que el capítulo recorrió con la API de pedidos: cosas con nombre (los recursos) que viajan como representaciones, pocos verbos con significado fijo en lugar de una acción por URL, cada petición completa en sí misma y cada respuesta diciendo si se puede guardar, y enlaces que le dicen al cliente qué puede hacer después. El modelo de Richardson da un lenguaje para hablar de cuánto de eso aprovecha una API, del túnel del nivel 0 a los enlaces del nivel 3. Y las acciones que no encajan en CRUD se resuelven casi siempre con la misma pregunta: si dejan algo que se consulta después, son un sustantivo. El capítulo siguiente fija las reglas concretas que la API de pedidos sigue en todo el curso.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué decir que una API «es REST porque usa JSON» no alcanza?</summary><p>Porque REST es un conjunto de restricciones arquitectónicas (cliente-servidor, sin estado, caché, interfaz uniforme, capas y código bajo demanda), no un formato. La tesis de Fielding ni siquiera menciona JSON; una API puede usar JSON y estar en el nivel 0 de Richardson.</p></details><details><summary>¿Qué diferencia hay entre un recurso y una representación?</summary><p>El recurso es el concepto con nombre (el pedido 59521), que vive en el servidor y nunca viaja. La representación es una foto de su estado en un formato concreto (JSON, HTML, CSV), que es lo que va y viene por la red.</p></details><details><summary>¿Por qué cancelar un pedido con un <code>GET</code> es peligroso?</summary><p>Porque <code>GET</code> debe ser seguro: rastreadores, precargas, vistas previas de enlaces y antivirus siguen los enlaces sin preguntar. Si un <code>GET</code> cambia el estado, cualquiera de ellos cancela pedidos sin que nadie haga clic.</p></details><details><summary>Si el servicio de pedidos guarda pedidos en una base de datos, ¿cómo puede ser «sin estado»?</summary><p>Porque la restricción habla del estado de la conversación con cada cliente (en qué paso va, qué página está viendo), no del estado de los recursos. Cada petición trae todo lo necesario para entenderla, y cualquier copia del servidor la puede atender.</p></details><details><summary>En el nivel 3, ¿cómo sabe la app si puede mostrar el botón «Pagar»?</summary><p>Por el enlace <code>pagar</code> en la representación del pedido: solo aparece si el pedido está «creado». La app no repite la regla del servidor.</p></details><details><summary>¿Qué cambia entre el nivel 1 y el nivel 2 de Richardson?</summary><p>En el nivel 1 cada cosa tiene su URI, pero todo es <code>POST</code> y siempre responde 200. En el nivel 2 el método dice la intención (<code>GET</code>, <code>POST</code>) y el código de estado dice el resultado (201 con <code>Location</code>, 404, 409).</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es un <b>tipo de medio</b> (<i>media type</i>) registrado en la IANA, como <code>application/hal+json</code>, y por qué Fielding dice que una API REST debería dedicar casi todo su esfuerzo de descripción a definirlos?<small>Pista: busca «IANA media types» y el artículo de Fielding de 2008.</small></li><li>¿Qué es la <b>plantilla de URI</b> (<i>URI Template</i>, <a href="https://www.rfc-editor.org/rfc/rfc6570" target="_blank" rel="noopener">RFC 6570</a>) y cómo se usa en un enlace como <code>/pedidos/{pedidoId}</code>?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc6570" target="_blank" rel="noopener">RFC 6570</a> URI Template levels».</small></li><li>¿Por qué el método <code>PATCH</code> no está en la especificación original de HTTP/1.1 y qué problema vino a resolver el <a href="https://www.rfc-editor.org/rfc/rfc5789" target="_blank" rel="noopener">RFC 5789</a>?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc5789" target="_blank" rel="noopener">RFC 5789</a> PATCH method history».</small></li><li>¿Qué son <b>JSON Patch</b> y <b>JSON Merge Patch</b>, y en qué se diferencian al cambiar un campo a <code>null</code>?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc6902" target="_blank" rel="noopener">RFC 6902</a> vs <a href="https://www.rfc-editor.org/rfc/rfc7396" target="_blank" rel="noopener">RFC 7396</a>».</small></li><li>¿Qué propone <b>HTMX</b> sobre volver a usar hipermedia (HTML) entre el servidor y el navegador, y qué tiene que ver con HATEOAS?<small>Pista: busca «hypermedia systems htmx».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://ics.uci.edu/~fielding/pubs/dissertation/top.htm" target="_blank" rel="noopener">Architectural Styles and the Design of Network-based Software Architectures <small>la tesis de Roy Fielding (2000); el capítulo 5 define REST, en inglés</small></a><a class="vid" href="https://roy.gbiv.com/untangled/2008/rest-apis-must-be-hypertext-driven" target="_blank" rel="noopener">REST APIs must be hypertext-driven <small>el artículo de 2008 en el que Fielding explica por qué una API sin hipermedia no es REST, en inglés</small></a><a class="vid" href="https://martinfowler.com/articles/richardsonMaturityModel.html" target="_blank" rel="noopener">Richardson Maturity Model <small>el artículo de Martin Fowler (2010) que explica los cuatro niveles con un ejemplo de turnos médicos, en inglés</small></a><a class="vid" href="https://google.aip.dev/136" target="_blank" rel="noopener">AIP-136: Custom methods <small>cómo modelan las guías de APIs de Google las acciones que no encajan en los métodos estándar, en inglés</small></a><a class="vid" href="https://datatracker.ietf.org/doc/html/draft-kelly-json-hal" target="_blank" rel="noopener">JSON Hypertext Application Language <small>el borrador de HAL, uno de los formatos públicos para escribir enlaces en JSON, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="13-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const NOMBRES=['0 · túnel','1 · recursos','2 · verbos','3 · hipermedia'];
+  const OPS=[['ver','Consultar el 59521'],['crear','Crear un pedido'],['pagar','Pagar el 60234'],['falta','Pedir el 99999']];
+  const PED='"pedidoId": 59521, "estado": "entregado", "total": {"monto": "173.70", "moneda": "USD"}';
+  const NUE='"pedidoId": 60234, "estado": "creado", "total": {"monto": "90.80", "moneda": "USD"}';
+  const PAG='"pagoId": 61562, "pedidoId": 60234, "metodo": "tarjeta", "estado": "aprobado"';
+  const LIN='{"clienteId": 1042, "lineas": [{"productoId": 40, "cantidad": 1}, {"productoId": 61, "cantidad": 1}]}';
+  const E3v=',\n  "enlaces": {"self": …, "pagos": …}';
+  const E3n=',\n  "enlaces": {"self": …, "pagos": …,\n    "pagar": {"href": "/api/v1/pedidos/60234/pagos", "metodo": "POST"},\n    "cancelar": {"href": "…/cancelaciones", "metodo": "POST"}}';
+  const E3p=',\n  "enlaces": {"self": …, "pedido": {"href": "/api/v1/pedidos/60234"}}';
+  const ERR='{"error": {"codigo": "pedido-no-encontrado",\n  "mensaje": "No existe el pedido 99999."},\n "traceId": "4a6f188a424e617b"}';
+  const D={
+    0:{ver:['POST /api/servicio\n{"accion": "obtenerPedido", "pedidoId": 59521}','200 OK','{"resultado": "ok", "pedido": {'+PED+', …}}'],
+       crear:['POST /api/servicio\n{"accion": "crearPedido", "clienteId": 1042, "lineas": […]}','200 OK','{"resultado": "ok", "pedido": {'+NUE+', …}}'],
+       pagar:['POST /api/servicio\n{"accion": "pagarPedido", "pedidoId": 60234, "metodo": "tarjeta"}','200 OK','{"resultado": "ok", "pago": {'+PAG+', …}}'],
+       falta:['POST /api/servicio\n{"accion": "obtenerPedido", "pedidoId": 99999}','200 OK','{"resultado": "error",\n "mensaje": "No existe el pedido 99999."}']},
+    1:{ver:['POST /api/pedidos/59521\n{"accion": "obtener"}','200 OK','{"resultado": "ok", "pedido": {'+PED+', …}}'],
+       crear:['POST /api/pedidos\n{"accion": "crear", "clienteId": 1042, "lineas": […]}','200 OK','{"resultado": "ok", "pedido": {'+NUE+', …}}'],
+       pagar:['POST /api/pedidos/60234\n{"accion": "pagar", "metodo": "tarjeta"}','200 OK','{"resultado": "ok", "pago": {'+PAG+', …}}'],
+       falta:['POST /api/pedidos/99999\n{"accion": "obtener"}','200 OK','{"resultado": "error",\n "mensaje": "No existe el pedido 99999."}']},
+    2:{ver:['GET /api/v1/pedidos/59521','200 OK','{"data": {'+PED+', …}}'],
+       crear:['POST /api/v1/pedidos\n'+LIN,'201 Created\nLocation: /api/v1/pedidos/60234','{"data": {'+NUE+', …}}'],
+       pagar:['POST /api/v1/pedidos/60234/pagos\n{"metodo": "tarjeta"}','201 Created\nLocation: /api/v1/pedidos/60234/pagos/61562','{"data": {'+PAG+', …}}'],
+       falta:['GET /api/v1/pedidos/99999','404 Not Found',ERR]},
+    3:{ver:['GET /api/v1/pedidos/59521','200 OK','{"data": {'+PED+', …'+E3v+'}}'],
+       crear:['POST /api/v1/pedidos\n'+LIN,'201 Created\nLocation: /api/v1/pedidos/60234','{"data": {'+NUE+', …'+E3n+'}}'],
+       pagar:['POST /api/v1/pedidos/60234/pagos   (el href de «pagar»)\n{"metodo": "tarjeta"}','201 Created\nLocation: /api/v1/pedidos/60234/pagos/61562','{"data": {'+PAG+', …'+E3p+'}}'],
+       falta:['GET /api/v1/pedidos/99999','404 Not Found',ERR]}
+  };
+  const AGREGA=[
+    'Un solo punto de entrada y un solo verbo. HTTP solo transporta: la acción va escrita dentro del cuerpo, como en SOAP o en XML-RPC.',
+    'Cada pedido tiene su propia dirección. Ya se puede hablar de «el pedido 59521», pero el verbo sigue siendo siempre POST y el cuerpo sigue diciendo qué hacer.',
+    'El método dice la intención (GET lee, POST crea) y el código de estado dice el resultado (201 con Location, 404). Una caché puede guardar el GET; un proxy sabe que el POST no se repite solo.',
+    'La respuesta trae enlaces: el pedido dice qué se puede hacer con él ahora. La app no arma la URL de pago: sigue el enlace «pagar», que solo aparece si el pedido está «creado».'
+  ];
+  let nivel=0,op='ver';
+  function btn(cont,lista,activo,attr){
+    cont.innerHTML=lista.map(([v,t])=>'<button type="button" data-'+attr+'="'+v+'" aria-pressed="'+(String(v)===String(activo))+'">'+t+'</button>').join('');
+  }
+  function esc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+  function pintar(){
+    btn($('#r13a-niv'),NOMBRES.map((n,i)=>[i,n]),nivel,'n');
+    btn($('#r13a-op'),OPS,op,'o');
+    $('#r13a-esc').innerHTML=[0,1,2,3].map(i=>'<div class="r13a-pel'+(i<=nivel?' on':'')+(i===nivel?' act':'')+'" style="height:'+(28+i*20)+'px">'+i+'</div>').join('');
+    const [pet,est,cuerpo]=D[nivel][op];
+    const lineas=est.split('\n');
+    const bueno=nivel>=2||op!=='falta';
+    const clase=(nivel<2&&op==='falta')?'mal':'ok';
+    $('#r13a-pet').innerHTML=esc(pet);
+    $('#r13a-res').innerHTML='<span class="r13a-est '+clase+'">'+esc(lineas[0])+'</span>'+(lineas[1]?'\n'+esc(lineas[1]):'')+'\n\n'+esc(cuerpo);
+    const checks=[
+      ['Cada cosa tiene su propia URI',nivel>=1],
+      ['El método HTTP dice la intención',nivel>=2],
+      ['El código de estado dice el resultado',nivel>=2],
+      ['La respuesta dice qué se puede hacer después',nivel>=3]
+    ];
+    let t='<b>Nivel '+nivel+'.</b> '+AGREGA[nivel];
+    if(!bueno)t+=' <b class="warn">Fíjate:</b> el pedido no existe y aun así responde 200. Una caché, un monitor o una app que mire solo el código creen que salió bien.';
+    t+='<ul class="r13a-lista">'+checks.map(([c,s])=>'<li class="'+(s?'si':'')+'">'+c+'</li>').join('')+'</ul>';
+    $('#r13a-out').innerHTML=t;
+  }
+  raiz.addEventListener('click',ev=>{
+    const b=ev.target.closest('button');if(!b)return;
+    if(b.dataset.n!==undefined)nivel=+b.dataset.n;
+    else if(b.dataset.o)op=b.dataset.o;
+    else return;
+    pintar();
+    const sel=b.dataset.n!==undefined?'[data-n="'+b.dataset.n+'"]':'[data-o="'+b.dataset.o+'"]';
+    const nuevo=raiz.querySelector('button'+sel);if(nuevo)nuevo.focus();
+  });
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="13-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const PRESETS=[
+    ['POST','/pagarPedido'],['GET','/api/v1/pedidos/60234/pagar'],['POST','/api/v1/pedidos/60234/pagar'],
+    ['PATCH','/api/v1/pedidos/60234'],['POST','/api/v1/pagos'],['POST','/api/v1/pedidos/60234:pagar'],
+    ['POST','/api/v1/pedidos/60234/pagos'],['PUT','/api/v1/pedidos/60234/pagos/a1b2c3']
+  ];
+  const VERBOS=['pagar','pay','crear','obtener','actualizar','cobrar','procesar','registrar','hacer'];
+  $('#r13b-pres').innerHTML=PRESETS.map(([m,r],i)=>'<button type="button" data-i="'+i+'">'+m+' '+r+'</button>').join('');
+  function esc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+  function evaluar(){
+    const m=$('#r13b-met').value;
+    const ruta=($('#r13b-ruta').value||'').trim().split('?')[0];
+    const segs=ruta.split('/').filter(Boolean);
+    const ultimo=segs[segs.length-1]||'';
+    const accion=ultimo.includes(':')?ultimo.split(':').pop():'';
+    const tieneVerbo=segs.some(s=>{const p=s.split(':')[0].split(/[-_]|(?=[A-Z])/)[0].toLowerCase();return VERBOS.includes(p);});
+    const sustPagos=/\/pagos(\/[^/]+)?$/.test(ruta);
+    const conPedido=/pedidos\/\d+/.test(ruta);
+    const crit=[];
+    // 1. método
+    if(m==='GET')crit.push(['no','El método no es seguro para esto','GET debe poder repetirse y precargarse sin efectos: un rastreador, una vista previa del enlace o el botón Atrás cobrarían otra vez.']);
+    else if(m==='DELETE')crit.push(['no','El método dice otra cosa','DELETE borra el recurso de esa URL. Pagar no borra nada.']);
+    else if(m==='PATCH'&&!sustPagos)crit.push(['no','Se esconde el pago','PATCH con {"estado": "pagado"} cambia un campo, pero el cobro, el método y el monto no quedan en ningún recurso que se pueda consultar.']);
+    else if(m==='PUT'&&sustPagos&&ultimo&&!/^\d+$/.test(ultimo)&&ultimo!=='pagos')crit.push(['si','PUT con un identificador que eligió el cliente','PUT es idempotente: repetirlo deja lo mismo. Si la app inventa el id del pago, reenviar no cobra dos veces. Es una forma de idempotencia; la que usa el curso, con la cabecera Idempotency-Key, está en el capítulo 16.']);
+    else if(m==='POST')crit.push(['si','POST para crear algo nuevo','Pagar crea un pago. POST no es idempotente: si la red pierde la respuesta y la app reenvía, podría cobrar dos veces (el capítulo 16 lo resuelve).']);
+    else crit.push(['no','El método no encaja','Para crear un pago nuevo se usa POST sobre la colección.']);
+    // 2. verbo en la URL
+    if(accion)crit.push(['na','Un verbo, pero como método personalizado','«:'+esc(accion)+'» es el estilo de la guía AIP-136 de Google: se reconoce como acción y no se confunde con un recurso. Es aceptable si la API entera lo usa así.']);
+    else if(tieneVerbo)crit.push(['no','Hay un verbo en la ruta','La ruta nombra una acción, no una cosa. El verbo ya lo pone el método HTTP.']);
+    else crit.push(['si','La ruta nombra cosas, no acciones','Sustantivos en plural: pedidos, pagos.']);
+    // 3. queda un recurso consultable
+    if(sustPagos)crit.push(['si','Deja un recurso que se puede consultar','El pago tiene su dirección (Location: /api/v1/pedidos/60234/pagos/61562): se puede pedir después, listar, reembolsar.']);
+    else crit.push(['no','No queda un pago con dirección propia','Después de pagar, ¿dónde se consulta ese pago? No hay URL para él.']);
+    // 4. relación con el pedido
+    if(conPedido)crit.push(['si','La ruta muestra a qué pedido pertenece','/pedidos/60234/… se lee solo: es un pago de ese pedido.']);
+    else if(sustPagos)crit.push(['na','Colección plana','POST /api/v1/pagos con {"pedidoId": 60234} en el cuerpo también es REST. Conviene cuando un pago puede no ser de un pedido (una recarga, una suscripción).']);
+    else crit.push(['no','El pedido va escondido en el cuerpo','La URL no dice sobre qué pedido se actúa.']);
+    // 5. versión
+    crit.push(/^\/api\/v\d+\//.test(ruta)?['si','Versión en la ruta','/api/v1, como piden los lineamientos del capítulo 14.']:['no','Sin versión','Los lineamientos del capítulo 14 piden /api/v1 al principio.']);
+    $('#r13b-tabla').innerHTML=crit.map(([e,t,d])=>'<div class="r13b-crit '+e+'"><span class="r13b-ic">'+(e==='si'?'✓':e==='no'?'✗':'~')+'</span><span><b class="m">'+t+'</b>'+d+'</span></div>').join('');
+    const malos=crit.filter(c=>c[0]==='no').length;
+    const nota=malos===0?(sustPagos&&conPedido&&m==='POST'?'Es la que usa el curso':'Válida'):malos===1?'Funciona, con un costo':'Lejos de REST';
+    let t='<span class="r13b-nota">'+nota+'</span> <b>'+esc(m+' '+ruta)+'</b> · '+(crit.length-malos)+' de '+crit.length+' criterios sin problemas.';
+    if(m==='GET')t+=' <b class="warn">Peligrosa:</b> cambia el estado con un GET.';
+    if(nota==='Es la que usa el curso')t+=' Responde 201 con Location, y el pedido pasa a «pagado».';
+    $('#r13b-out').innerHTML=t;
+  }
+  $('#r13b-pres').addEventListener('click',ev=>{
+    const b=ev.target.closest('button');if(!b)return;
+    const [m,r]=PRESETS[+b.dataset.i];
+    $('#r13b-met').value=m;$('#r13b-ruta').value=r;evaluar();
+  });
+  $('#r13b-met').addEventListener('change',evaluar);
+  $('#r13b-ruta').addEventListener('input',evaluar);
+  evaluar();
+})();
+</script>
+</body>
+</html>

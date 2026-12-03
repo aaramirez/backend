@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Patrones de integración · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="patrones-de-integracion">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 21 DE 25</span><h1>Patrones de integración empresarial</h1><p class="lede">Con mensajes entre servicios aparecen problemas que se repiten en todas las empresas: a qué cola mandar cada mensaje, cómo traducir el formato de otro sistema, cómo juntar respuestas sueltas, cómo completar un pedido que toca tres bases de datos sin un COMMIT común y cómo guardar y publicar sin perder ni duplicar. Este capítulo usa el catálogo de Hohpe y Woolf para nombrarlos y construye con el pedido 60234 de Renata una saga orquestada y otra coreografiada con sus compensaciones, un outbox transaccional en SQLite y un receptor idempotente.</p></header>
+<section><h2>El catálogo EIP: un lenguaje para dibujar integraciones</h2><div class="prose"><p>En el capítulo anterior, los servicios de Tienda Ejemplo empezaron a dejarse mensajes. Al poco tiempo, las reuniones de Diego Paz con el equipo se llenaron de frases como «el mensaje del pago se va a una cola u otra según el método», «hay que convertir lo que manda Pasarela Ejemplo a nuestro formato» o «inventario responde línea por línea y alguien tiene que juntar las respuestas». Cada uno dibujaba esas ideas en la pizarra a su manera, con cajas y flechas distintas, y la mitad de la reunión se iba en entender el dibujo del otro.</p></div><div class="analogia"><b>Imagínalo así</b><p>Los electricistas no dibujan una instalación con palabras: usan un plano con símbolos que todos conocen (un círculo con una cruz es un foco, dos rayitas paralelas son un enchufe). Cualquier electricista lee el plano de otro sin preguntar. Los patrones de integración son ese plano para los sistemas que se pasan mensajes: un nombre y un símbolo para cada pieza que aparece una y otra vez.</p></div><div class="prose"><p>Ese plano existe desde 2003. Gregor Hohpe y Bobby Woolf publicaron <i>Enterprise Integration Patterns</i>, un catálogo de 65 <b>patrones de integración empresarial</b> (<i>enterprise integration patterns</i>, EIP) con su nombre, el problema que resuelven, cómo funcionan y un ícono para dibujarlos. Muchos ya aparecieron en el curso sin su nombre de catálogo: el <b>canal punto a punto</b> (<i>point-to-point channel</i>) y el <b>canal de publicar/suscribir</b> (<i>publish-subscribe channel</i>) son las dos formas de repartir del capítulo 20; el <b>canal de mensajes muertos</b> (<i>dead letter channel</i>) es la cola de muertos; la <b>entrega garantizada</b> (<i>guaranteed delivery</i>) es el mensaje que el broker guarda hasta que alguien lo confirma.</p><p>El catálogo se escribió antes de que existieran Kafka o los microservicios, y sigue vigente porque describe problemas, no productos. Hay herramientas que lo implementan casi al pie de la letra: <b>Apache Camel</b>, cuyo lenguaje de rutas usa los nombres del libro (<code>choice()</code> para el enrutador, <code>aggregate()</code> para el agregador), y <b>Spring Integration</b> en Java; en la nube, servicios como Amazon EventBridge o Azure Logic Apps arman enrutadores y traductores sin código. Todos son ejemplos públicos; el vocabulario es el mismo.</p></div><figure class="fig fig-esquema" id="21-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="El flujo de un pago de la tienda dibujado con patrones EIP. Pedidos deja un mensaje de pago en un canal; un enrutador basado en contenido lo envía a pagos.tarjeta, pagos.transferencia o pagos.billetera según el campo metodo, y lo que no reconoce a pagos.invalidos, el canal de mensajes inválidos. Desde pagos.tarjeta, el servicio pagos llama a Pasarela Ejemplo y su respuesta pasa por un traductor: entra status APPROVED y amount_cents 9080, sale estado aprobado y monto 90.80. Abajo, inventario responde línea por línea al agregador, que espera las dos líneas del pedido 60234 y publica una sola respuesta. Cada símbolo lleva su nombre en el catálogo.">
+<defs>
+<marker id="f21d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f21d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="96" width="96" height="40" rx="8" class="c-red"/><text x="68" y="120" class="t t-s t-b k-red" text-anchor="middle">pedidos</text>
+<path d="M116 116H136" class="ln" marker-end="url(#f21d1-a)"/>
+<rect x="140" y="102" width="70" height="28" rx="14" class="d-inet"/>
+<text x="175" y="152" class="t t-xs t-m" text-anchor="middle">canal</text>
+<path d="M210 116H236" class="ln" marker-end="url(#f21d1-a)"/>
+<path d="M240 116L270 86L300 116L270 146Z" class="caja"/>
+<text x="270" y="120" class="t t-xs t-b" text-anchor="middle">metodo</text>
+<text x="270" y="166" class="t t-xs t-m" text-anchor="middle">enrutador basado</text>
+<text x="270" y="179" class="t t-xs t-m" text-anchor="middle">en contenido</text>
+<path d="M300 116C330 116 330 40 356 40" class="ln" marker-end="url(#f21d1-a)"/>
+<path d="M300 116C330 116 330 86 356 86" class="ln" marker-end="url(#f21d1-a)"/>
+<path d="M300 116C330 116 330 132 356 132" class="ln" marker-end="url(#f21d1-a)"/>
+<path d="M300 116C330 116 330 190 356 190" class="ln" style="stroke:var(--warm)" marker-end="url(#f21d1-w)"/>
+<rect x="360" y="28" width="150" height="24" rx="12" class="d-inet"/><text x="435" y="44" class="t t-xs t-mono" text-anchor="middle">pagos.tarjeta</text>
+<rect x="360" y="74" width="150" height="24" rx="12" class="d-inet"/><text x="435" y="90" class="t t-xs t-mono" text-anchor="middle">pagos.transferencia</text>
+<rect x="360" y="120" width="150" height="24" rx="12" class="d-inet"/><text x="435" y="136" class="t t-xs t-mono" text-anchor="middle">pagos.billetera</text>
+<rect x="360" y="178" width="150" height="24" rx="12" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="435" y="194" class="t t-xs t-mono" text-anchor="middle">pagos.invalidos</text>
+<text x="435" y="218" class="t t-xs t-m" text-anchor="middle">canal de mensajes inválidos</text>
+<path d="M510 40H546" class="ln" marker-end="url(#f21d1-a)"/>
+<rect x="550" y="22" width="90" height="36" rx="8" class="c-apl"/><text x="595" y="45" class="t t-s t-b k-apl" text-anchor="middle">pagos</text>
+<path d="M640 34H676" class="ln" marker-end="url(#f21d1-a)"/><path d="M676 48H640" class="ln" marker-end="url(#f21d1-a)"/>
+<rect x="680" y="22" width="200" height="36" rx="8" class="caja"/><text x="780" y="45" class="t t-s t-b" text-anchor="middle">Pasarela Ejemplo</text>
+<path d="M780 58V86" class="ln" marker-end="url(#f21d1-a)"/>
+<rect x="590" y="90" width="290" height="96" rx="8" class="caja"/>
+<text x="735" y="108" class="t t-xs t-m" text-anchor="middle">TRADUCTOR</text>
+<text x="604" y="128" class="t t-xs t-mono">{"status": "APPROVED",</text>
+<text x="604" y="142" class="t t-xs t-mono"> "amount_cents": 9080}</text>
+<path d="M735 148V156" class="ln" marker-end="url(#f21d1-a)"/>
+<text x="604" y="170" class="t t-xs t-mono k-enl">{"estado": "aprobado",</text>
+<text x="604" y="182" class="t t-xs t-mono k-enl"> "monto": {"monto": "90.80"}}</text>
+<path d="M20 244H880" class="ln ln-d"/>
+<rect x="20" y="300" width="110" height="40" rx="8" class="c-enl"/><text x="75" y="324" class="t t-s t-b k-enl" text-anchor="middle">inventario</text>
+<path d="M130 312C170 312 180 286 216 286" class="ln" marker-end="url(#f21d1-a)"/>
+<path d="M130 320H216" class="ln" marker-end="url(#f21d1-a)"/>
+<path d="M130 328C170 328 180 354 216 354" class="ln" marker-end="url(#f21d1-a)"/>
+<rect x="220" y="274" width="210" height="24" rx="5" class="caja"/><text x="232" y="290" class="t t-xs t-mono">60234 · línea 1 · hay stock</text>
+<rect x="220" y="308" width="210" height="24" rx="5" class="caja apagado"/><text x="232" y="324" class="t t-xs t-mono">60234 · línea 1 (repetida)</text>
+<rect x="220" y="342" width="210" height="24" rx="5" class="caja"/><text x="232" y="358" class="t t-xs t-mono">60234 · línea 2 · hay stock</text>
+<path d="M430 286C460 286 470 312 494 316M430 320H494M430 354C460 354 470 328 494 324" class="ln" marker-end="url(#f21d1-a)"/>
+<path d="M498 292H578L556 320L578 348H498L520 320Z" class="caja"/>
+<text x="538" y="372" class="t t-xs t-m" text-anchor="middle">agregador</text>
+<path d="M578 320H616" class="ln" marker-end="url(#f21d1-a)"/>
+<rect x="620" y="298" width="260" height="44" rx="8" class="c-enl"/>
+<text x="750" y="316" class="t t-xs t-mono" text-anchor="middle">{"pedidoId": 60234,</text>
+<text x="750" y="332" class="t t-xs t-mono" text-anchor="middle"> "reservado": true}</text>
+<text x="20" y="402" class="t t-xs t-m">El agregador correlaciona por pedidoId, se completa con las 2 líneas y no cuenta dos veces la repetida.</text>
+<text x="20" y="420" class="t t-xs t-m">Nombres del catálogo de Hohpe y Woolf (2003): Message Channel, Content-Based Router, Invalid Message Channel, Message Translator, Aggregator.</text>
+</svg></div><figcaption><b>El flujo de un pago de la tienda dibujado con patrones EIP.</b> De izquierda a derecha: <code>pedidos</code> deja un mensaje de pago en un canal (un tubo); un enrutador basado en contenido (un rombo con tres salidas) lo envía a <code>pagos.tarjeta</code>, <code>pagos.transferencia</code> o <code>pagos.billetera</code> según el campo <code>metodo</code>, y lo que no reconoce, a <code>pagos.invalidos</code> (el canal de mensajes inválidos, en naranja). Desde <code>pagos.tarjeta</code>, el servicio <code>pagos</code> llama a Pasarela Ejemplo, y su respuesta pasa por un traductor (un rectángulo con dos formatos: <code>{"status": "APPROVED", "amount_cents": 9080}</code> entra, <code>{"estado": "aprobado", "monto": {"monto": "90.80"}}</code> sale). Abajo, en otra fila, inventario responde línea por línea al agregador (un embudo), que espera las dos líneas del pedido 60234 y publica una sola respuesta. Cada símbolo lleva debajo su nombre en el catálogo.</figcaption></figure></section>
+<section><h2>Canal, enrutador basado en contenido, traductor y agregador</h2><div class="prose"><p>Cuatro patrones alcanzan para la mayoría de las integraciones de la tienda. El proyecto los tiene en <code>eip.py</code>, sobre el broker en memoria del capítulo 20.</p><p>Un <b>canal</b> (<i>message channel</i>) es el tubo por el que viaja un mensaje: una cola o un tópico con nombre. La decisión importante no es técnica sino de diseño: <b>un canal por tipo de mensaje</b>, con un nombre que diga qué lleva (<code>pagos.tarjeta</code>, <code>notificaciones.eventos</code>). Mezclar tipos en un canal obliga a cada consumidor a mirar todo para encontrar lo suyo.</p><p>Un <b>enrutador basado en contenido</b> (<i>content-based router</i>) mira un campo del mensaje y decide a qué canal mandarlo. En la tienda, los pagos con tarjeta, transferencia y billetera los procesan consumidores distintos, porque cada medio habla con un sistema distinto:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">CANALES_DE_PAGO = {"tarjeta": "pagos.tarjeta", "transferencia": "pagos.transferencia",</span>
+<span class="ln">                   "billetera": "pagos.billetera"}</span>
+<span class="ln"></span>
+<span class="ln">def enrutar_pago(broker, mensaje):</span>
+<span class="ln">    canal = CANALES_DE_PAGO.get(mensaje.get("metodo"), "pagos.invalidos")</span>
+<span class="ln">    broker.publicar("", canal, mensaje)</span>
+<span class="ln">    return canal</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La última opción importa tanto como las otras: lo que el enrutador no reconoce (un pago con <code>cheque</code>, un campo vacío) no se descarta en silencio ni se manda a cualquier lado, sino al <b>canal de mensajes inválidos</b> (<i>invalid message channel</i>), donde alguien lo revisa. En RabbitMQ, un intercambio <code>direct</code> con un enlace por método hace este trabajo sin código; el patrón existe igual.</p><p>Un <b>traductor</b> (<i>message translator</i>) convierte un mensaje del formato de un sistema al de otro. Pasarela Ejemplo, la pasarela de pagos ficticia de la tienda, responde a su manera: nombres en <code>snake_case</code>, montos en centavos y estados en inglés. La tienda no deja que ese formato se filtre hacia adentro:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def traducir_respuesta_pasarela(r):</span>
+<span class="ln">    centavos = Decimal(r["amount_cents"])</span>
+<span class="ln">    return {"referenciaPasarela": r["txn_id"], "pedidoId": int(r["merchant_reference"]),</span>
+<span class="ln">            "estado": {"APPROVED": "aprobado", "DECLINED": "rechazado"}[r["status"]],</span>
+<span class="ln">            "monto": {"monto": str((centavos / 100).quantize(Decimal("0.01"))), "moneda": r["currency"]}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con 9080 centavos sale <code>{"monto": "90.80", "moneda": "USD"}</code>, el dinero de los lineamientos, en texto decimal. Si mañana la tienda agrega otra pasarela, se escribe otro traductor y el resto de los servicios no se entera. Cuando muchos sistemas se traducen a un mismo formato interno, ese formato tiene nombre en el catálogo: <b>modelo de datos canónico</b> (<i>canonical data model</i>). Y la idea, vista desde el diseño del dominio, es la <b>capa anticorrupción</b> (<i>anti-corruption layer</i>) del DDD estratégico del capítulo 5.</p><p>Un <b>agregador</b> (<i>aggregator</i>) junta varios mensajes relacionados y publica uno solo cuando el conjunto está completo. Para reservar el pedido 60234, inventario revisa cada línea por separado (puede que cada producto esté en una bodega distinta) y responde una por línea. Alguien tiene que juntar esas respuestas y decir «el pedido está reservado» o «falta stock». El agregador necesita tres decisiones: con qué <b>identificador de correlación</b> (<i>correlation identifier</i>) sabe que dos mensajes son del mismo conjunto (aquí, el <code>pedidoId</code>), cuándo el conjunto está <b>completo</b> (cuando llegaron las dos líneas, o cuando pasó cierto tiempo) y qué hace con los <b>duplicados</b> y los <b>tardíos</b>. En el proyecto, una respuesta repetida de la línea 1 pisa a la anterior en lugar de contar dos veces, y una que llega después de cerrar el conjunto se ignora. Son las mismas preguntas del capítulo anterior: en un sistema al menos una vez, todo lo que recibe mensajes tiene que tolerar repetidos.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un enrutador, un traductor y un agregador con el pedido 60234</h3></div><p>Vas a correr los tres patrones sobre el pedido nuevo de Renata, el 60234 (una cafetera y una olla, 90,80 USD). Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado; este capítulo no necesita bibliotecas extra. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap21_patrones_de_integracion.eip</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En el enrutador, mira a qué canal va el pago con <code>cheque</code>.</span></li><li><span>En el traductor, compara campo por campo la respuesta de Pasarela Ejemplo con la versión de la tienda.</span></li><li><span>En el agregador, cuenta cuántas respuestas llegan y cuándo aparece el resultado.</span></li></ol><p><b>Qué observar:</b> el pago con <code>cheque</code> termina en <code>pagos.invalidos</code>, no se pierde. El traductor convierte <code>amount_cents: 9080</code> en <code>{"monto": "90.80", "moneda": "USD"}</code> y <code>APPROVED</code> en <code>aprobado</code>. El agregador recibe tres mensajes, dos de ellos repetidos de la línea 1, y solo publica al llegar la línea 2: <code>{'pedidoId': 60234, 'reservado': True, 'lineas': {1: True, 2: True}}</code>. El repetido no cuenta como una línea más.</p></div></section>
+<section><h2>Transacciones que cruzan servicios: por qué no hay un <code>COMMIT</code> global</h2><div class="prose"><p>Cuando todo vivía en el monolito, crear un pedido era una transacción: reservar el stock, registrar el cobro y programar el envío, todo entre un <code>BEGIN</code> y un <code>COMMIT</code>. Si algo fallaba, un <code>ROLLBACK</code> deshacía todo, y nadie veía nunca un pedido a medias. Esa es la promesa de las transacciones <b>ACID</b> (<i>atomicity, consistency, isolation, durability</i>: atomicidad, consistencia, aislamiento y durabilidad), cuya teoría está en <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>.</p><p>Al partir la tienda en servicios, esa promesa se rompe por una regla del capítulo 6: <b>cada servicio es dueño de sus datos</b>. <code>inventario</code> tiene su base, <code>pagos</code> la suya y <code>envios</code> la suya, y nadie escribe en la base de otro. Reservar, cobrar y programar el envío son ahora tres transacciones en tres bases, y no hay un <code>COMMIT</code> que abarque las tres. Si el cobro sale bien y la creación del envío falla, el cobro ya está confirmado en la base de <code>pagos</code>. Además, el cobro de verdad lo hace Pasarela Ejemplo, un sistema de otra empresa, que no participa de ninguna transacción de la tienda.</p><p>Existe un protocolo para coordinar varias bases en una sola transacción: el <b>compromiso en dos fases</b> (<i>two-phase commit</i>, 2PC), que el estándar <b>XA</b> define para bases de datos y brokers. Un coordinador pregunta a todos «¿pueden confirmar?» (fase de preparación), y solo si todos dicen que sí les ordena confirmar (fase de compromiso). Funciona, y se usa dentro de algunas bases distribuidas, pero entre servicios casi nadie lo usa, por tres razones: mientras el coordinador decide, cada participante tiene sus filas <b>bloqueadas</b>, y si el coordinador se cae en el medio, quedan bloqueadas hasta que vuelva; todos tienen que estar vivos a la vez, que es justo el acoplamiento temporal que la mensajería quería quitar; y la mayoría de los participantes reales (una API HTTP, Pasarela Ejemplo, un broker como Kafka hacia afuera) no hablan XA.</p></div><figure class="fig fig-flujo" id="21-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Tres bases y ningún COMMIT común. A la izquierda, el monolito: una sola base con las tablas stock, cobros y envíos dentro de un BEGIN y un COMMIT; si la tercera escritura falla, ROLLBACK deshace las tres. A la derecha, los servicios: tres bases separadas, inventario, pagos y envios, cada una con su propio COMMIT ya hecho, y la tercera con una cruz. Entre ellas, un coordinador de compromiso en dos fases tachado, con tres notas: bloquea filas mientras decide, si se cae todos esperan, Pasarela Ejemplo no habla XA. Abajo, la salida: una saga, una secuencia de transacciones locales con una compensación para cada una.">
+<text x="20" y="24" class="t t-b">El monolito: una transacción</text>
+<rect x="20" y="40" width="300" height="230" rx="10" class="caja"/>
+<text x="36" y="64" class="t t-s t-mono">BEGIN</text>
+<rect x="36" y="76" width="268" height="34" rx="6" class="c-enl"/><text x="50" y="98" class="t t-s">UPDATE stock (reservar)</text>
+<rect x="36" y="118" width="268" height="34" rx="6" class="c-apl"/><text x="50" y="140" class="t t-s">INSERT cobros (cobrar)</text>
+<rect x="36" y="160" width="268" height="34" rx="6" class="c-fis"/><text x="50" y="182" class="t t-s">INSERT envios (falla)</text>
+<text x="286" y="183" class="t t-b" style="fill:var(--warm)">✕</text>
+<text x="36" y="220" class="t t-s t-mono" style="fill:var(--warm)">ROLLBACK</text>
+<text x="36" y="244" class="t t-xs t-m">las tres escrituras se deshacen juntas:</text>
+<text x="36" y="258" class="t t-xs t-m">nadie vio nunca un pedido a medias</text>
+<text x="370" y="24" class="t t-b">Los servicios: tres bases</text>
+<rect x="370" y="40" width="160" height="110" rx="10" class="c-enl"/>
+<text x="450" y="64" class="t t-s t-b k-enl" text-anchor="middle">inventario</text>
+<text x="450" y="90" class="t t-xs" text-anchor="middle">reservar</text>
+<text x="450" y="120" class="t t-s t-mono" text-anchor="middle">COMMIT ✓</text>
+<rect x="545" y="40" width="160" height="110" rx="10" class="c-apl"/>
+<text x="625" y="64" class="t t-s t-b k-apl" text-anchor="middle">pagos</text>
+<text x="625" y="90" class="t t-xs" text-anchor="middle">cobrar (con la pasarela)</text>
+<text x="625" y="120" class="t t-s t-mono" text-anchor="middle">COMMIT ✓</text>
+<rect x="720" y="40" width="160" height="110" rx="10" class="c-fis"/>
+<text x="800" y="64" class="t t-s t-b k-fis" text-anchor="middle">envios</text>
+<text x="800" y="90" class="t t-xs" text-anchor="middle">crear el envío</text>
+<text x="800" y="120" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">✕ falla</text>
+<rect x="420" y="172" width="410" height="98" rx="10" class="caja apagado"/>
+<text x="625" y="194" class="t t-s t-b" text-anchor="middle">Coordinador 2PC (XA)</text>
+<path d="M440 182L810 262" style="stroke:var(--warm);stroke-width:2"/>
+<text x="440" y="218" class="t t-xs">· bloquea filas mientras decide</text>
+<text x="440" y="236" class="t t-xs">· si se cae, todos esperan</text>
+<text x="440" y="254" class="t t-xs">· Pasarela Ejemplo no habla XA</text>
+<rect x="20" y="300" width="860" height="80" rx="10" class="caja"/>
+<text x="36" y="324" class="t t-s t-b">La salida: una saga</text>
+<text x="36" y="346" class="t t-s">Una secuencia de transacciones locales (reservar, cobrar, enviar), cada una con su compensación (liberar, reembolsar,</text>
+<text x="36" y="366" class="t t-s">cancelar). Durante un rato, la tienda está a medias; al final, siempre todo hecho o todo deshecho.</text>
+</svg></div><figcaption><b>Tres bases y ningún COMMIT común.</b> A la izquierda, el monolito: una sola base con tres tablas (stock, cobros, envíos) dentro de un recuadro <code>BEGIN … COMMIT</code>; si la tercera escritura falla, <code>ROLLBACK</code> deshace las tres. A la derecha, los servicios: tres bases separadas (<code>inventario</code>, <code>pagos</code>, <code>envios</code>), cada una con su propio <code>COMMIT</code> ya hecho, y la tercera con una cruz naranja. Entre ellas, un coordinador 2PC tachado, con tres notas: «bloquea filas mientras decide», «si se cae, todos esperan», «Pasarela Ejemplo no habla XA». Abajo, la salida que propone el capítulo: una saga, una secuencia de transacciones locales con una compensación para cada una.</figcaption></figure><div class="prose"><p>La salida que usan los sistemas distribuidos acepta lo que 2PC intentaba evitar: durante un rato, el sistema está <b>a medias</b>. El stock ya se reservó y el cobro todavía no; o el cobro ya salió y el envío falló. Lo que se garantiza no es que nadie vea el estado intermedio, sino que el sistema <b>siempre termina</b> en un estado coherente: o todo hecho, o todo deshecho. A eso se le llama <b>consistencia eventual</b> (<i>eventual consistency</i>), y el patrón que la organiza es la saga.</p></div></section>
+<section><h2>Saga orquestada y saga coreografiada</h2><div class="prose"><p>La palabra viene de un artículo de 1987. Hector García-Molina y Kenneth Salem, en Princeton, buscaban cómo manejar <b>transacciones de larga duración</b> (<i>long-lived transactions</i>) en una base de datos sin bloquearla horas: propusieron partir la transacción en una secuencia de transacciones cortas, T1, T2… Tn, cada una con una <b>transacción compensatoria</b> C1, C2… que deshace su efecto. La garantía de una <b>saga</b> (<i>saga</i>) es que se ejecuta T1… Tn completa o, si falla en el paso j, se ejecutan las compensaciones de los pasos ya hechos en orden inverso. Treinta años después, la misma idea resolvió el problema de las transacciones entre microservicios.</p><p>La saga del pedido 60234 tiene tres pasos, cada uno en su servicio y con su compensación:</p><div class="tbl"><table><thead><tr><th>Paso</th><th>Servicio</th><th>Acción</th><th>Compensación</th></tr></thead><tbody><tr><td>1</td><td><code>inventario</code></td><td>reservar la cafetera y la olla</td><td>liberar la reserva</td></tr><tr><td>2</td><td><code>pagos</code></td><td>cobrar 90,80 USD con Pasarela Ejemplo</td><td>reembolsar</td></tr><tr><td>3</td><td><code>envios</code></td><td>crear el envío a Quito</td><td>cancelar el envío</td></tr></tbody></table></div><p>Hay dos maneras de coordinarla. En la <b>saga orquestada</b> (<i>orchestrated saga</i>), un <b>orquestador</b> (<i>orchestrator</i>) sabe la receta completa: llama al paso 1, espera, llama al paso 2, espera, y así. Si un paso falla, el orquestador ejecuta las compensaciones de los pasos que ya se hicieron, en orden inverso. En el catálogo EIP, ese papel se llama <b>gestor de procesos</b> (<i>process manager</i>). En la tienda, el orquestador vive dentro de <code>pedidos</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">pasos = [("inventario.reservar", t.inventario.reservar, "inventario.liberar", t.inventario.liberar),</span>
+<span class="ln">         ("pagos.cobrar", t.pagos.cobrar, "pagos.reembolsar", t.pagos.reembolsar),</span>
+<span class="ln">         ("envios.crear", t.envios.crear, "envios.cancelar", t.envios.cancelar)]</span>
+<span class="ln">hechos = []</span>
+<span class="ln">for nombre, accion, nombre_comp, compensar in pasos:</span>
+<span class="ln">    try:</span>
+<span class="ln">        accion(pedido)</span>
+<span class="ln">    except PasoFallido:</span>
+<span class="ln">        for _, comp in reversed(hechos):</span>
+<span class="ln">            comp(pedido)</span>
+<span class="ln">        pedido.estado = "cancelado"</span>
+<span class="ln">        return</span>
+<span class="ln">    hechos.append((nombre_comp, compensar))</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="21-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 480" style="min-width:760px" role="img" aria-label="La saga orquestada del pedido 60234 cuando falla el envío. Cinco participantes: el orquestador dentro de pedidos, inventario, pagos, Pasarela Ejemplo y envios. Uno, el orquestador pide reservar a inventario: ok, el stock de la olla baja de 3 a 2. Dos, pide cobrar a pagos, que cobra en Pasarela Ejemplo: aprobado; el pedido pasa a pagado. Tres, pide crear a envios: falla, envios no responde. Desde aquí las flechas son naranjas: cuatro, reembolsar a pagos, que reembolsa en Pasarela Ejemplo, y el pago queda reembolsado; cinco, liberar a inventario, y el stock vuelve a 3. Seis, el pedido queda cancelado. Regla: las compensaciones van en orden inverso y solo para los pasos que se hicieron.">
+<defs>
+<marker id="f21d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f21d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="14" width="130" height="42" rx="8" class="c-red"/><text x="85" y="32" class="t t-s t-b k-red" text-anchor="middle">orquestador</text><text x="85" y="48" class="t t-xs t-m" text-anchor="middle">en pedidos</text>
+<rect x="180" y="14" width="110" height="42" rx="8" class="c-enl"/><text x="235" y="40" class="t t-s t-b k-enl" text-anchor="middle">inventario</text>
+<rect x="320" y="14" width="110" height="42" rx="8" class="c-apl"/><text x="375" y="40" class="t t-s t-b k-apl" text-anchor="middle">pagos</text>
+<rect x="460" y="14" width="130" height="42" rx="8" class="caja"/><text x="525" y="40" class="t t-s t-b" text-anchor="middle">Pasarela Ejemplo</text>
+<rect x="620" y="14" width="110" height="42" rx="8" class="c-fis"/><text x="675" y="40" class="t t-s t-b k-fis" text-anchor="middle">envios</text>
+<path d="M85 56V440M235 56V440M375 56V440M525 56V440M675 56V440" class="vida"/>
+<path d="M85 90H231" class="ln" marker-end="url(#f21d3-a)"/><text x="94" y="84" class="t t-xs">① reservar</text>
+<path d="M235 108H89" class="ln ln-d" marker-end="url(#f21d3-a)"/><text x="225" y="122" class="t t-xs k-enl" text-anchor="end">ok · olla 3 → 2</text>
+<path d="M85 150H371" class="ln" marker-end="url(#f21d3-a)"/><text x="94" y="144" class="t t-xs">② cobrar 90,80 USD</text>
+<path d="M375 160H521" class="ln" marker-end="url(#f21d3-a)"/><path d="M525 176H379" class="ln ln-d" marker-end="url(#f21d3-a)"/><text x="450" y="192" class="t t-xs k-apl" text-anchor="middle">aprobado</text>
+<path d="M375 200H89" class="ln ln-d" marker-end="url(#f21d3-a)"/><text x="365" y="214" class="t t-xs k-apl" text-anchor="end">ok · pedido: pagado</text>
+<path d="M85 248H671" class="ln" marker-end="url(#f21d3-a)"/><text x="94" y="242" class="t t-xs">③ crear el envío</text>
+<text x="690" y="262" class="t t-s t-b" style="fill:var(--warm)">✕ envios no responde</text>
+<path d="M85 300H371" class="ln" style="stroke:var(--warm);stroke-width:1.8" marker-end="url(#f21d3-w)"/><text x="94" y="294" class="t t-xs" style="fill:var(--warm)">④ reembolsar (compensación)</text>
+<path d="M375 312H521" class="ln" style="stroke:var(--warm)" marker-end="url(#f21d3-w)"/><text x="450" y="328" class="t t-xs" text-anchor="middle" style="fill:var(--warm)">pago: reembolsado</text>
+<path d="M85 362H231" class="ln" style="stroke:var(--warm);stroke-width:1.8" marker-end="url(#f21d3-w)"/><text x="94" y="356" class="t t-xs" style="fill:var(--warm)">⑤ liberar</text>
+<text x="240" y="378" class="t t-xs k-enl">olla 2 → 3</text>
+<rect x="20" y="400" width="200" height="30" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="120" y="420" class="t t-s t-b" text-anchor="middle">⑥ pedido: cancelado</text>
+<rect x="750" y="80" width="140" height="150" rx="8" class="caja"/>
+<text x="762" y="102" class="t t-xs t-m">IDA</text>
+<text x="762" y="122" class="t t-xs">reservar → cobrar</text>
+<text x="762" y="138" class="t t-xs">→ crear envío</text>
+<text x="762" y="170" class="t t-xs" style="fill:var(--warm)">VUELTA, AL REVÉS</text>
+<text x="762" y="190" class="t t-xs" style="fill:var(--warm)">reembolsar →</text>
+<text x="762" y="206" class="t t-xs" style="fill:var(--warm)">liberar</text>
+<text x="240" y="468" class="t t-xs t-m">Las compensaciones van en orden inverso y solo para los pasos que se hicieron.</text>
+</svg></div><figcaption><b>La saga orquestada del pedido 60234, cuando falla el envío.</b> Cinco participantes arriba: el orquestador (dentro de <code>pedidos</code>), <code>inventario</code>, <code>pagos</code>, Pasarela Ejemplo y <code>envios</code>. El tiempo corre hacia abajo. ① El orquestador pide <code>reservar</code> a inventario: ok, stock de la olla de 3 a 2. ② Pide <code>cobrar</code> a pagos, que cobra en Pasarela Ejemplo: aprobado; el pedido pasa a <code>pagado</code>. ③ Pide <code>crear</code> a envios: falla, «envios no responde» (cruz naranja). Desde aquí las flechas son naranjas y van hacia la izquierda: ④ <code>reembolsar</code> a pagos, que reembolsa en Pasarela Ejemplo (el pago queda <code>reembolsado</code>); ⑤ <code>liberar</code> a inventario (el stock vuelve a 3). ⑥ El pedido queda <code>cancelado</code>. A la derecha, la barra con la regla: las compensaciones van en orden inverso y solo para los pasos que se hicieron.</figcaption></figure><div class="prose"><p>En la <b>saga coreografiada</b> (<i>choreographed saga</i>) no hay director: cada servicio escucha eventos y publica los suyos, y la saga avanza sola, como una coreografía en la que cada bailarín sabe qué hacer cuando ve el paso del otro. <code>pedidos</code> publica <code>pedido.creado</code>; <code>inventario</code> lo escucha, reserva y publica <code>inventario.reservado</code>; <code>pagos</code> lo escucha, cobra y publica <code>pago.aprobado</code>; <code>envios</code> lo escucha, crea el envío y publica <code>envio.creado</code>; <code>pedidos</code> lo escucha y marca el pedido. Si <code>envios</code> falla, publica <code>envio.fallido</code>, y cada servicio que hizo algo lo escucha y compensa lo suyo: <code>pagos</code> reembolsa e <code>inventario</code> libera.</p></div><figure class="fig fig-esquema" id="21-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 460" style="min-width:760px" role="img" aria-label="La saga coreografiada: nadie manda, todos escuchan. En el centro, el intercambio tienda del broker. Alrededor, los cuatro servicios. El camino feliz, en verde y numerado: uno, pedidos publica pedido.creado; dos, inventario publica inventario.reservado; tres, pagos publica pago.aprobado; cuatro, envios publica envio.creado; cinco, pedidos marca el pedido. Las compensaciones, en naranja: inventario.sin-stock lleva a pedidos a cancelar; pago.rechazado lleva a inventario a liberar; envio.fallido lleva a pagos a reembolsar y a inventario a liberar. A un costado, las suscripciones de cada servicio.">
+<defs>
+<marker id="f21d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f21d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<path d="M300 200L360 160L420 200L360 240Z" class="d-inet"/>
+<text x="360" y="198" class="t t-s t-b t-mono" text-anchor="middle">tienda</text>
+<text x="360" y="214" class="t t-xs t-m" text-anchor="middle">broker</text>
+<rect x="290" y="30" width="140" height="44" rx="8" class="c-red"/><text x="360" y="57" class="t t-s t-b k-red" text-anchor="middle">pedidos</text>
+<rect x="40" y="178" width="140" height="44" rx="8" class="c-enl"/><text x="110" y="205" class="t t-s t-b k-enl" text-anchor="middle">inventario</text>
+<rect x="290" y="330" width="140" height="44" rx="8" class="c-apl"/><text x="360" y="357" class="t t-s t-b k-apl" text-anchor="middle">pagos</text>
+<rect x="540" y="178" width="140" height="44" rx="8" class="c-fis"/><text x="610" y="205" class="t t-s t-b k-fis" text-anchor="middle">envios</text>
+
+<path d="M346 74V156" style="stroke:var(--good);stroke-width:1.8;fill:none" marker-end="url(#f21d4-g)"/>
+<text x="340" y="112" class="t t-xs t-mono" text-anchor="end" style="fill:var(--good)">① pedido.creado</text>
+<path d="M180 192H306" style="stroke:var(--good);stroke-width:1.8;fill:none" marker-end="url(#f21d4-g)"/>
+<text x="186" y="174" class="t t-xs t-mono" style="fill:var(--good)">② inventario.reservado</text>
+<path d="M346 330V246" style="stroke:var(--good);stroke-width:1.8;fill:none" marker-end="url(#f21d4-g)"/>
+<text x="340" y="296" class="t t-xs t-mono" text-anchor="end" style="fill:var(--good)">③ pago.aprobado</text>
+<path d="M540 192H414" style="stroke:var(--good);stroke-width:1.8;fill:none" marker-end="url(#f21d4-g)"/>
+<text x="530" y="184" class="t t-xs t-mono" text-anchor="end" style="fill:var(--good)">④ envio.creado</text>
+<path d="M374 156V78" style="stroke:var(--good);stroke-width:1.8;fill:none" marker-end="url(#f21d4-g)"/>
+<text x="380" y="112" class="t t-xs t-mono" style="fill:var(--good)">⑤ pedidos lo escucha</text>
+
+<path d="M180 212H306" style="stroke:var(--warm);stroke-width:1.4;fill:none;stroke-dasharray:5 4" marker-end="url(#f21d4-w)"/>
+<text x="190" y="230" class="t t-xs t-mono" style="fill:var(--warm)">inventario.sin-stock</text>
+<path d="M374 330V246" style="stroke:var(--warm);stroke-width:1.4;fill:none;stroke-dasharray:5 4" marker-end="url(#f21d4-w)"/>
+<text x="380" y="296" class="t t-xs t-mono" style="fill:var(--warm)">pago.rechazado</text>
+<path d="M540 212H414" style="stroke:var(--warm);stroke-width:1.4;fill:none;stroke-dasharray:5 4" marker-end="url(#f21d4-w)"/>
+<text x="530" y="230" class="t t-xs t-mono" text-anchor="end" style="fill:var(--warm)">envio.fallido</text>
+<rect x="20" y="400" width="680" height="48" rx="8" class="caja"/>
+<text x="34" y="420" class="t t-xs" style="fill:var(--warm)">Compensaciones: pago.rechazado → inventario libera · envio.fallido → pagos reembolsa e inventario libera</text>
+<text x="34" y="438" class="t t-xs" style="fill:var(--warm)">inventario.sin-stock, pago.rechazado o envio.fallido → pedidos cancela el pedido</text>
+<rect x="720" y="30" width="170" height="300" rx="10" class="caja"/>
+<text x="732" y="52" class="t t-xs t-m">SUSCRIPCIONES</text>
+<text x="732" y="76" class="t t-xs t-b k-enl">inventario</text>
+<text x="732" y="92" class="t t-xs t-mono">pedido.creado</text>
+<text x="732" y="106" class="t t-xs t-mono">pago.rechazado</text>
+<text x="732" y="120" class="t t-xs t-mono">envio.fallido</text>
+<text x="732" y="146" class="t t-xs t-b k-apl">pagos</text>
+<text x="732" y="162" class="t t-xs t-mono">inventario.reservado</text>
+<text x="732" y="176" class="t t-xs t-mono">envio.fallido</text>
+<text x="732" y="202" class="t t-xs t-b k-fis">envios</text>
+<text x="732" y="218" class="t t-xs t-mono">pago.aprobado</text>
+<text x="732" y="244" class="t t-xs t-b k-red">pedidos</text>
+<text x="732" y="260" class="t t-xs t-mono">envio.creado</text>
+<text x="732" y="274" class="t t-xs t-mono">inventario.sin-stock</text>
+<text x="732" y="288" class="t t-xs t-mono">pago.rechazado</text>
+<text x="732" y="302" class="t t-xs t-mono">envio.fallido</text>
+</svg></div><figcaption><b>La saga coreografiada: nadie manda, todos escuchan.</b> En el centro, el intercambio <code>tienda</code> del broker. Alrededor, los cuatro servicios con sus colores. Las flechas verdes muestran el camino feliz, numerado: ① <code>pedidos</code> publica <code>pedido.creado</code>; ② <code>inventario</code> publica <code>inventario.reservado</code>; ③ <code>pagos</code> publica <code>pago.aprobado</code>; ④ <code>envios</code> publica <code>envio.creado</code>; ⑤ <code>pedidos</code> marca el pedido. Las flechas naranjas, punteadas, muestran las compensaciones: <code>inventario.sin-stock</code> lleva a <code>pedidos</code> a cancelar; <code>pago.rechazado</code> lleva a <code>inventario</code> a liberar; <code>envio.fallido</code> lleva a <code>pagos</code> a reembolsar y a <code>inventario</code> a liberar. A un costado, la lista de suscripciones de cada servicio, la misma de <code>saga.py</code>.</figcaption></figure><div class="prose"><p>Los dos estilos llegan al mismo estado final. Las pruebas del proyecto lo comprueban para las cuatro situaciones posibles: sin falla, sin stock, tarjeta rechazada y envíos caído. Lo que cambia es dónde vive la receta y qué se gana o se pierde:</p><div class="tbl"><table><thead><tr><th></th><th>Orquestada</th><th>Coreografiada</th></tr></thead><tbody><tr><td>Dónde está la receta</td><td>en un solo lugar, el orquestador</td><td>repartida entre los servicios</td></tr><tr><td>Ver en qué paso va un pedido</td><td>se pregunta al orquestador</td><td>hay que reconstruirlo desde los eventos</td></tr><tr><td>Agregar un paso</td><td>se cambia el orquestador</td><td>se suscribe un servicio nuevo, sin tocar a los demás</td></tr><tr><td>Riesgo</td><td>el orquestador concentra lógica y puede volverse un monolito</td><td>ciclos de eventos difíciles de seguir, y nadie ve el todo</td></tr><tr><td>Conviene</td><td>sagas largas, con muchas reglas y que alguien tiene que poder auditar</td><td>sagas cortas, de dos o tres pasos, entre servicios muy independientes</td></tr></tbody></table></div><p>Para sagas largas, muchos equipos no escriben el orquestador a mano, porque tiene que sobrevivir a sus propias caídas: guardar en una base en qué paso va cada saga y retomarla al reiniciar. Para eso existen motores de <b>flujos de trabajo durables</b> (<i>durable workflows</i>), como Temporal, Camunda o AWS Step Functions, que guardan el estado de cada paso y reintentan solos. Son ejemplos públicos; la saga que dibujan es la misma de la tabla.</p></div></section>
+<section><h2>Compensaciones: deshacer con otra acción</h2><div class="prose"><p>Una compensación no es un <code>ROLLBACK</code>. El <code>ROLLBACK</code> de una base hace como si la transacción nunca hubiera existido; una compensación es <b>otra acción</b>, de negocio, que deja el sistema en un estado equivalente al de antes, pero con la historia a la vista.</p></div><div class="analogia"><b>Imagínalo así</b><p>Si en una tienda física te cobran de más, la cajera no puede «des-cobrarte»: el cobro ya está en el sistema del banco y en tu estado de cuenta. Lo que hace es una devolución, que aparece como otra línea. Al final quedas con la misma plata, pero las dos líneas existen. Así son las compensaciones: no se borra el pasado, se agrega un hecho que lo contrarresta.</p></div><div class="prose"><p>Por eso, en la tienda, la compensación de cobrar no borra el pago: lo <b>reembolsa</b>, y el pago queda en estado <code>reembolsado</code>, uno de los estados que la tienda ya tenía. Renata ve en su tarjeta el cobro y la devolución, y la tienda conserva el registro de los dos para la contabilidad. Las compensaciones tienen cuatro reglas que salen de esa idea:</p><ul><li><b>Van en orden inverso</b> y solo para los pasos que se hicieron. Si falló el cobro, se libera el inventario y no se reembolsa nada, porque no hubo cobro: el pago queda <code>rechazado</code>.</li><li><b>No pueden fallar para siempre.</b> Una compensación que falla se reintenta hasta que funcione; si no hay forma, termina en manos de una persona. Una saga que no puede compensar deja el sistema a medias, que es justo lo que quería evitar.</li><li><b>Tienen que ser idempotentes</b>, porque se reintentan. En el proyecto, <code>liberar</code> dos veces no suma stock de más: la segunda vez ya no hay reserva que liberar. Y <code>reembolsar</code> solo reembolsa un pago <code>aprobado</code>, así que repetirlo no devuelve el dinero dos veces.</li><li><b>Algunas acciones no se pueden compensar.</b> Un correo enviado no se «des-envía»; un paquete que ya salió del depósito no vuelve con una llamada. Por eso esos pasos van <b>al final</b> de la saga, cuando ya no puede fallar nada que obligue a deshacerlos. Chris Richardson, que popularizó las sagas para microservicios, llama <b>paso pivote</b> (<i>pivot transaction</i>) al punto de no retorno: antes de él, todo se compensa; después, todo se reintenta hasta que funcione.</li></ul><p>Hay un costo que la saga no resuelve sola: la falta de <b>aislamiento</b>. Mientras la saga del pedido 60234 está a medias, otro proceso puede ver el stock ya reservado de un pedido que va a terminar cancelado, o leer un pago aprobado que en un segundo será reembolsado. La defensa habitual es un <b>bloqueo semántico</b> (<i>semantic lock</i>): el pedido queda en un estado que dice «en proceso» (en la tienda, <code>creado</code> hasta que la saga termina) y las demás operaciones lo respetan; por ejemplo, no se permite cancelarlo a mano mientras su saga corre.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La saga del pedido 60234 con cada paso que puede fallar</h3></div><p>Vas a correr la saga en sus dos estilos, sin falla y con cada uno de los tres pasos fallando, y comparar la bitácora y el estado final. Necesitas el proyecto con el entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap21_patrones_de_integracion.saga</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap21_patrones_de_integracion -v -k "saga or orquestada or compensaciones or liberar"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En el caso «Falla: envios», lee la bitácora orquestada de izquierda a derecha: qué pasos se hicieron y en qué orden se compensaron.</span></li><li><span>Compara el «estado final» de la orquestada y la coreografiada en cada uno de los cuatro casos.</span></li><li><span>En la coreografiada, mira en qué orden aparecen las dos compensaciones del caso «envios».</span></li></ol><p><b>Qué observar:</b> con el envío caído, la orquestada reembolsa y luego libera, en orden inverso, y el pedido termina <code>cancelado</code>, con el pago <code>reembolsado</code> y el stock de vuelta en 12 y 3. Los dos estilos llegan al mismo estado final en los cuatro casos; las pruebas seleccionadas lo comprueban (<code>6 passed</code>). En la coreografiada, el orden entre las dos compensaciones lo decide el orden en que cada servicio atiende su cola, no un director: por eso cada compensación tiene que funcionar sola, sin suponer que la otra ya ocurrió.</p></div><div class="lab" id="21-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una saga de pedido (reservar inventario, cobrar, enviar) con compensaciones cuando un paso falla</h3></div><p class="hint">Elige el estilo (orquestada o coreografiada) y qué paso falla (ninguno, inventario sin stock, tarjeta rechazada o envíos caído). Avanza paso a paso y mira las flechas entre los servicios, el estado del pedido, del pago, del envío y del stock en cada momento. Después marca «la compensación falla una vez» y mira cómo se reintenta, y «sin compensaciones» para ver en qué estado a medias queda la tienda. Las cifras son las de <code>saga.py</code>.</p><style>
+[id="21-lab-1"] .p21a-cas{display:flex;flex-wrap:wrap;gap:6px 18px;font:500 .86rem var(--f-display);margin:8px 0}
+[id="21-lab-1"] .p21a-cas label{display:flex;gap:6px;align-items:center}
+[id="21-lab-1"] .p21a-serv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr));gap:6px;margin:10px 0}
+[id="21-lab-1"] .p21a-s{border:1.5px solid var(--line);border-radius:8px;padding:6px;text-align:center;font:600 .8rem var(--f-mono);background:var(--card);transition:background .2s}
+[id="21-lab-1"] .p21a-s.activo{border-color:var(--accent);background:var(--accent-soft)}
+[id="21-lab-1"] .p21a-s.malo{border-color:var(--warm);background:var(--warm-soft)}
+[id="21-lab-1"] .p21a-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+[id="21-lab-1"] ol.p21a-pasos{margin:0;padding-left:22px;display:grid;gap:4px;font:500 .78rem/1.45 var(--f-mono)}
+[id="21-lab-1"] ol.p21a-pasos li{overflow-wrap:anywhere}
+[id="21-lab-1"] ol.p21a-pasos li.ok{color:var(--good)}
+[id="21-lab-1"] ol.p21a-pasos li.mal{color:var(--warm);font-weight:700}
+[id="21-lab-1"] ol.p21a-pasos li.comp{color:var(--warm)}
+[id="21-lab-1"] ol.p21a-pasos li.ev{color:var(--accent)}
+[id="21-lab-1"] ol.p21a-pasos li.pend{opacity:.35}
+[id="21-lab-1"] .p21a-caja{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="21-lab-1"] .p21a-caja h4{margin:0 0 6px;font:700 .85rem var(--f-display)}
+[id="21-lab-1"] .readout.texto{display:block;line-height:1.55;margin-top:10px}
+@media (prefers-reduced-motion: reduce){[id="21-lab-1"] .p21a-s{transition:none}}
+</style>
+<p class="hint">La saga del pedido 60234 de Renata: una «Cafetera modelo A» (<code>SKU-00040</code>) y una «Olla modelo E» (<code>SKU-00061</code>), 90,80 USD. El stock inicial (12 y 3) es inventado para la simulación. Mismos pasos y mismo estado final que <code>saga.py</code>.</p>
+<div class="btns" id="p21a-estilo" role="group" aria-label="Estilo de saga">
+  <button type="button" data-e="orq" aria-pressed="true">orquestada</button>
+  <button type="button" data-e="cor" aria-pressed="false">coreografiada</button>
+</div>
+<div class="ctls" style="margin-top:8px">
+  <label class="ctl" for="p21a-falla">Qué paso falla
+    <select id="p21a-falla">
+      <option value="ninguna">ninguno</option>
+      <option value="inventario">inventario: sin stock de la olla</option>
+      <option value="pagos">pagos: Pasarela Ejemplo rechaza la tarjeta</option>
+      <option value="envios" selected>envios: el servicio no responde</option>
+    </select>
+  </label>
+</div>
+<div class="p21a-cas">
+  <label><input type="checkbox" id="p21a-reint"> la primera compensación falla una vez</label>
+  <label><input type="checkbox" id="p21a-sincomp"> sin compensaciones</label>
+</div>
+<div class="btns">
+  <button type="button" id="p21a-paso">Paso</button>
+  <button type="button" id="p21a-todo">Hasta el final</button>
+  <button type="button" id="p21a-reini">Reiniciar</button>
+</div>
+<div class="p21a-serv" id="p21a-serv"></div>
+<div class="p21a-grid">
+  <div class="p21a-caja"><h4 id="p21a-tit">Bitácora</h4><ol class="p21a-pasos" id="p21a-pasos"></ol></div>
+  <div class="p21a-caja"><h4>Estado de la tienda</h4><table class="tbl" id="p21a-est"></table></div>
+</div>
+<div class="readout texto" id="p21a-out" aria-live="polite"></div></div></section>
+<section><h2>Outbox transaccional: guardar y publicar sin perder mensajes</h2><div class="prose"><p>Hay un problema escondido en todo lo anterior. Cuando <code>pedidos</code> crea el pedido 60234, tiene que hacer dos cosas: guardarlo en su base y publicar <code>pedido.creado</code> en el broker. Son dos sistemas, y otra vez no hay un <code>COMMIT</code> que abarque los dos. Es el problema de la <b>doble escritura</b> (<i>dual write</i>), y falla de dos maneras según el orden:</p><ul><li><b>Guardar y después publicar.</b> Si el proceso se cae después del <code>COMMIT</code> y antes de publicar, el pedido existe pero nadie se entera: inventario no reserva, pagos no cobra, Renata espera un correo que no llega.</li><li><b>Publicar y después guardar.</b> Si se cae después de publicar y antes del <code>COMMIT</code>, el evento salió pero el pedido no existe: inventario reserva stock y pagos intenta cobrar un pedido fantasma.</li></ul><p>Ningún orden es seguro, y un <code>try</code>/<code>except</code> no ayuda, porque una caída del proceso no pasa por ningún <code>except</code>. La salida es el <b>outbox transaccional</b> (<i>transactional outbox</i>): el evento no se publica directamente, sino que se <b>escribe en una tabla</b> <code>outbox</code> de la misma base, dentro de la misma transacción que el pedido. Como es una sola base, ahora sí hay un <code>COMMIT</code> que abarca las dos cosas: o quedan el pedido y su evento, o ninguno.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">conn.execute("BEGIN")</span>
+<span class="ln">conn.execute("INSERT INTO pedidos VALUES (?, ?, 'creado', ?)", (60234, 1042, "90.80"))</span>
+<span class="ln">conn.execute("INSERT INTO outbox (mensaje_id, tipo, cuerpo, creado_en) VALUES (?, ?, ?, ?)",</span>
+<span class="ln">             ("pedido-60234-creado", "pedido.creado", json.dumps(evento), ahora))</span>
+<span class="ln">conn.execute("COMMIT")</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Después, un proceso aparte, el <b>relevo</b> (<i>message relay</i>), lee las filas del outbox que no se publicaron, las publica en el broker en orden y las marca como publicadas. Si el relevo se cae después de publicar y antes de marcar, al reiniciar vuelve a publicar esa fila: un <b>duplicado</b>. El outbox cambia «a veces se pierde» por «a veces se repite», que es exactamente la entrega al menos una vez del capítulo 20, y por eso viene siempre acompañado del receptor idempotente de la sección siguiente.</p></div><figure class="fig fig-flujo" id="21-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="El outbox transaccional de punta a punta. Arriba, en gris, los dos caminos que fallan sin outbox: guardar y publicar deja un pedido sin evento; publicar y guardar deja un evento sin pedido. Abajo, el camino con outbox, con cuatro participantes: pedidos, su base SQLite con las tablas pedidos y outbox dentro de un mismo BEGIN y COMMIT, el relevo y el broker. Uno, pedidos inserta el pedido 60234 y su evento en la misma transacción. Dos, COMMIT: los dos o ninguno. Tres, el relevo lee lo pendiente. Cuatro, publica pedido.creado en el broker. Cinco, marca la fila con publicado_en. Una caída entre cuatro y cinco lleva a una nota: al reiniciar publica otra vez, duplicado, nunca perdido. Alternativa: un conector de CDC que lee el registro de la base.">
+<defs>
+<marker id="f21d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<symbol id="f21d5-rayo" viewBox="0 0 20 30"><path d="M12 0L2 17h7l-3 13 12-19h-7z" style="fill:var(--warm)"/></symbol>
+</defs>
+<text x="20" y="22" class="t t-xs t-m">SIN OUTBOX: DOS ESCRITURAS Y NINGÚN COMMIT COMÚN</text>
+<rect x="20" y="34" width="420" height="58" rx="8" class="caja"/>
+<text x="34" y="56" class="t t-s">COMMIT del pedido</text><use href="#f21d5-rayo" x="168" y="40" width="16" height="24"/><text x="194" y="56" class="t t-s t-m">publicar</text>
+<text x="34" y="80" class="t t-xs" style="fill:var(--warm)">pedido sin evento: nadie se entera</text>
+<rect x="460" y="34" width="420" height="58" rx="8" class="caja"/>
+<text x="474" y="56" class="t t-s">publicar</text><use href="#f21d5-rayo" x="534" y="40" width="16" height="24"/><text x="560" y="56" class="t t-s t-m">COMMIT del pedido</text>
+<text x="474" y="80" class="t t-xs" style="fill:var(--warm)">evento sin pedido: un pedido fantasma</text>
+<text x="20" y="126" class="t t-xs t-m">CON OUTBOX</text>
+<rect x="20" y="138" width="110" height="40" rx="8" class="c-red"/><text x="75" y="162" class="t t-s t-b k-red" text-anchor="middle">pedidos</text>
+<rect x="190" y="134" width="270" height="164" rx="10" class="caja"/>
+<text x="204" y="154" class="t t-xs t-m">BASE SQLITE DE pedidos</text>
+<rect x="204" y="162" width="242" height="104" rx="8" class="caja" style="stroke:var(--accent);stroke-dasharray:5 4"/>
+<text x="214" y="180" class="t t-xs t-mono k-red">BEGIN</text>
+<rect x="214" y="188" width="222" height="26" rx="5" class="c-red"/><text x="224" y="206" class="t t-xs t-mono">pedidos: 60234 · creado</text>
+<rect x="214" y="220" width="222" height="26" rx="5" class="d-inet"/><text x="224" y="238" class="t t-xs t-mono">outbox: pedido-60234-creado</text>
+<text x="214" y="260" class="t t-xs t-mono k-red">COMMIT · los dos o ninguno</text>
+<text x="204" y="288" class="t t-xs t-m">publicado_en: NULL → luego la fecha</text>
+<path d="M130 158H200" class="ln" marker-end="url(#f21d5-a)"/><text x="138" y="150" class="t t-xs">①②</text>
+<rect x="540" y="200" width="110" height="40" rx="8" class="caja"/><text x="595" y="224" class="t t-s t-b" text-anchor="middle">relevo</text>
+<path d="M540 214H464" class="ln" marker-end="url(#f21d5-a)"/><text x="470" y="206" class="t t-xs">③ SELECT pendientes</text>
+<path d="M464 232H536" class="ln ln-d" marker-end="url(#f21d5-a)"/>
+<rect x="760" y="200" width="120" height="40" rx="8" class="d-inet"/><text x="820" y="224" class="t t-s t-b k-inet" text-anchor="middle">broker</text>
+<path d="M650 214H756" class="ln" marker-end="url(#f21d5-a)"/><text x="660" y="206" class="t t-xs">④ pedido.creado</text>
+<use href="#f21d5-rayo" x="586" y="252" width="18" height="26"/>
+<path d="M595 280V300H464" class="ln" marker-end="url(#f21d5-a)"/><text x="610" y="294" class="t t-xs">⑤ UPDATE publicado_en</text>
+<rect x="540" y="318" width="340" height="52" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="554" y="340" class="t t-xs">Si se cae entre ④ y ⑤, al reiniciar la fila sigue</text>
+<text x="554" y="356" class="t t-xs">pendiente y se publica otra vez: duplicado, nunca perdido.</text>
+<rect x="20" y="390" width="860" height="62" rx="8" class="caja"/>
+<text x="34" y="412" class="t t-s"><tspan class="t-b">Otra forma de relevo:</tspan> un conector de CDC (por ejemplo, Debezium) lee el registro de transacciones</text>
+<text x="34" y="432" class="t t-s">de la base y publica cada INSERT en outbox, sin consultar la tabla.</text>
+</svg></div><figcaption><b>El outbox transaccional, de punta a punta.</b> Arriba, en gris, los dos caminos que fallan sin outbox, cada uno con un rayo naranja entre sus dos escrituras: «guardar y publicar» deja un pedido sin evento; «publicar y guardar» deja un evento sin pedido. Abajo, el camino con outbox, con cuatro participantes: <code>pedidos</code>, su base SQLite (con las tablas <code>pedidos</code> y <code>outbox</code> dentro de un mismo recuadro <code>BEGIN … COMMIT</code>), el relevo y el broker. ① <code>pedidos</code> inserta el pedido 60234 y su evento en la misma transacción. ② <code>COMMIT</code>: los dos o ninguno. ③ El relevo lee <code>SELECT … WHERE publicado_en IS NULL ORDER BY id</code>. ④ Publica <code>pedido.creado</code> en el broker. ⑤ Marca la fila con <code>publicado_en</code>. Un rayo entre ④ y ⑤ lleva a una nota: al reiniciar, publica otra vez; duplicado, nunca perdido. Abajo, una alternativa al relevo que consulta la tabla: un conector de CDC que lee el registro de la base.</figcaption></figure><div class="prose"><p>El relevo tiene dos formas. La más simple es el <b>publicador por consulta periódica</b> (<i>polling publisher</i>): cada segundo, un <code>SELECT</code> de lo pendiente, como en el proyecto. La otra es leer el <b>registro de cambios</b> de la base con <b>CDC</b> (<i>Change Data Capture</i>, captura de cambios de datos): cada <code>INSERT</code> en <code>outbox</code> aparece en el registro de transacciones, y un conector lo publica sin consultar la tabla. Debezium, el conector que Natalia usa en <a href="https://aaramirez.github.io/ingenieria-de-datos/02-fuentes-e-ingesta.html" target="_blank" rel="noopener">Ingeniería de datos, cap. 2 «Fuentes e ingesta»</a> para llevar las tablas al lago, trae un enrutador de eventos de outbox pensado para esto. En los dos casos, la tabla se limpia de tanto en tanto, borrando lo ya publicado.</p></div><div class="lab" id="21-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Guardar y publicar sin outbox y con outbox: corta el proceso entre los dos pasos</h3></div><p class="hint">Elige la estrategia (guardar y luego publicar, publicar y luego guardar, o con outbox) y en qué punto se cae el proceso. Mira qué queda en la base de pedidos, en la tabla outbox y en el broker, y qué recibe <code>notificaciones</code>. Con outbox, corta también el relevo entre publicar y marcar, reinícialo, y activa o desactiva el receptor idempotente para ver si Renata recibe uno o dos correos. Las cifras son las de <code>outbox.py</code> y <code>receptor.py</code>.</p><style>
+[id="21-lab-2"] .p21b-cas{display:flex;flex-wrap:wrap;gap:6px 18px;font:500 .86rem var(--f-display);margin:8px 0}
+[id="21-lab-2"] .p21b-cas label{display:flex;gap:6px;align-items:center}
+[id="21-lab-2"] .p21b-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px;margin-top:10px}
+[id="21-lab-2"] .p21b-caja{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="21-lab-2"] .p21b-caja h4{margin:0 0 6px;font:700 .8rem var(--f-mono);overflow-wrap:anywhere}
+[id="21-lab-2"] .p21b-caja.mal{border-color:var(--warm);background:var(--warm-soft)}
+[id="21-lab-2"] .p21b-caja.bien{border-color:var(--good)}
+[id="21-lab-2"] .p21b-fila{font:500 .74rem/1.45 var(--f-mono);border:1px solid var(--line);border-radius:5px;padding:3px 6px;margin-bottom:4px;overflow-wrap:anywhere;background:var(--paper)}
+[id="21-lab-2"] .p21b-vacio{font:500 .74rem var(--f-mono);color:var(--muted)}
+[id="21-lab-2"] ol.p21b-bit{margin:8px 0 0;padding-left:22px;font:500 .76rem/1.5 var(--f-mono)}
+[id="21-lab-2"] ol.p21b-bit li.caida{color:var(--warm);font-weight:700}
+[id="21-lab-2"] .readout.texto{display:block;line-height:1.55;margin-top:10px}
+</style>
+<p class="hint"><code>pedidos</code> crea el pedido 60234 (90,80 USD) y tiene que publicar <code>pedido.creado</code> para que <code>notificaciones</code> le mande a Renata el correo «Recibimos tu pedido». Simulación de <code>outbox.py</code> y <code>receptor.py</code>: la base de pedidos es SQLite y el broker, el del capítulo 20.</p>
+<div class="btns" id="p21b-estr" role="group" aria-label="Estrategia">
+  <button type="button" data-e="gp" aria-pressed="false">guardar y luego publicar</button>
+  <button type="button" data-e="pg" aria-pressed="false">publicar y luego guardar</button>
+  <button type="button" data-e="ob" aria-pressed="true">con outbox</button>
+</div>
+<div class="ctls" style="margin-top:8px">
+  <label class="ctl" for="p21b-caida">El proceso se cae
+    <select id="p21b-caida"></select>
+  </label>
+</div>
+<div class="p21b-cas"><label><input type="checkbox" id="p21b-idem" checked> receptor idempotente en notificaciones</label></div>
+<div class="p21b-grid">
+  <div class="p21b-caja" id="p21b-c-ped"><h4>base: tabla pedidos</h4><div id="p21b-ped"></div></div>
+  <div class="p21b-caja" id="p21b-c-out"><h4>base: tabla outbox</h4><div id="p21b-out-t"></div></div>
+  <div class="p21b-caja" id="p21b-c-bro"><h4>broker: notificaciones.eventos</h4><div id="p21b-bro"></div></div>
+  <div class="p21b-caja" id="p21b-c-cor"><h4>notificaciones: correos a Renata</h4><div id="p21b-cor"></div></div>
+</div>
+<ol class="p21b-bit" id="p21b-bit"></ol>
+<div class="readout texto" id="p21b-out" aria-live="polite"></div></div></section>
+<section><h2>Receptor idempotente</h2><div class="prose"><p>El último patrón cierra el círculo. En un sistema que entrega al menos una vez (el broker que reentrega, el relevo del outbox que repite, el grupo de Kafka que se rebalancea), todo consumidor recibe tarde o temprano un mensaje dos veces. Un <b>receptor idempotente</b> (<i>idempotent receiver</i>) es el que, al procesar dos veces el mismo mensaje, deja el mismo resultado que al procesarlo una.</p><p>Hay dos maneras de lograrlo. La primera es que la operación ya sea <b>idempotente por naturaleza</b>: «marcar el pedido 60234 como pagado» da lo mismo una vez que cinco; un <code>INSERT … ON CONFLICT DO NOTHING</code> por clave primaria también. Cuando se puede, es lo mejor, porque no necesita nada extra. La segunda, para operaciones que no lo son (enviar un correo, sumar puntos, descontar stock), es <b>recordar</b> qué mensajes se procesaron. En el proyecto, <code>notificaciones</code> tiene una tabla con el identificador de cada mensaje procesado, y la escribe en la <b>misma transacción</b> que su efecto:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">conn.execute("BEGIN")</span>
+<span class="ln">nuevo = conn.execute("INSERT OR IGNORE INTO mensajes_procesados VALUES (?, ?)",</span>
+<span class="ln">                     (mensaje["id"], ahora)).rowcount == 1</span>
+<span class="ln">if nuevo:</span>
+<span class="ln">    conn.execute("INSERT INTO correos (pedido_id, asunto) VALUES (?, ?)",</span>
+<span class="ln">                 (60234, "Recibimos tu pedido 60234"))</span>
+<span class="ln">conn.execute("COMMIT")</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Si el mensaje es nuevo, se inserta su identificador y se registra el correo, juntos. Si ya estaba, el <code>INSERT OR IGNORE</code> no inserta nada, el correo no se registra y el mensaje se confirma igual. La clave está en la palabra «misma»: si el identificador se guardara en una transacción y el correo en otra, una caída entre las dos volvería a abrir la ventana que se quería cerrar.</p></div><figure class="fig fig-flujo" id="21-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="El receptor idempotente recibe dos veces el mismo evento. Tres participantes: el broker, notificaciones y su base con las tablas mensajes_procesados y correos. Primera entrega: uno, llega pedido-60234-creado; dos, BEGIN e INSERT OR IGNORE del identificador, una fila; tres, INSERT del correo; cuatro, COMMIT y confirmación al broker. Segunda entrega, la del relevo que se repitió: cinco, llega el mismo pedido-60234-creado; seis, INSERT OR IGNORE, cero filas, ya procesado; siete, no se registra correo; ocho, COMMIT y confirmación. A la derecha, el contador de correos: 1 después de la primera entrega y 1 después de la segunda. Abajo, el receptor ingenuo para comparar: 2 correos.">
+<defs>
+<marker id="f21d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f21d6-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-tra)"/></marker>
+</defs>
+<rect x="20" y="14" width="120" height="40" rx="8" class="d-inet"/><text x="80" y="38" class="t t-s t-b k-inet" text-anchor="middle">broker</text>
+<rect x="220" y="14" width="150" height="40" rx="8" class="c-tra"/><text x="295" y="38" class="t t-s t-b k-tra" text-anchor="middle">notificaciones</text>
+<rect x="450" y="14" width="210" height="40" rx="8" class="caja"/><text x="555" y="31" class="t t-xs t-b" text-anchor="middle">su base</text><text x="555" y="46" class="t t-xs t-mono t-m" text-anchor="middle">mensajes_procesados · correos</text>
+<path d="M80 54V390M295 54V390M555 54V390" class="vida"/>
+<text x="700" y="80" class="t t-xs t-m">CORREOS A RENATA</text>
+<text x="20" y="80" class="t t-xs t-m">PRIMERA ENTREGA</text>
+<path d="M80 100H291" class="ln s-tra" style="stroke-width:1.8" marker-end="url(#f21d6-t)"/><text x="90" y="94" class="t t-xs">① pedido-60234-creado</text>
+<path d="M295 128H551" class="ln" marker-end="url(#f21d6-a)"/><text x="305" y="122" class="t t-xs">② BEGIN · INSERT OR IGNORE id → 1 fila</text>
+<path d="M295 156H551" class="ln" marker-end="url(#f21d6-a)"/><text x="305" y="150" class="t t-xs">③ INSERT correo «Recibimos tu pedido»</text>
+<path d="M295 184H551" class="ln" marker-end="url(#f21d6-a)"/><text x="305" y="178" class="t t-xs">④ COMMIT</text>
+<path d="M295 198H84" class="ln ln-d" marker-end="url(#f21d6-a)"/><text x="285" y="212" class="t t-xs" text-anchor="end">ack</text>
+<rect x="700" y="140" width="180" height="40" rx="8" class="c-tra"/><text x="790" y="165" class="t t-s t-b" text-anchor="middle">1 correo</text>
+<text x="20" y="242" class="t t-xs t-m">SEGUNDA ENTREGA (EL RELEVO REPITIÓ)</text>
+<path d="M80 262H291" class="ln s-tra" style="stroke-width:1.8" marker-end="url(#f21d6-t)"/><text x="90" y="256" class="t t-xs">⑤ pedido-60234-creado (otra vez)</text>
+<path d="M295 290H551" class="ln" style="stroke:var(--warm)" marker-end="url(#f21d6-a)"/><text x="305" y="284" class="t t-xs" style="fill:var(--warm)">⑥ INSERT OR IGNORE id → 0 filas</text>
+<text x="305" y="312" class="t t-xs" style="fill:var(--warm)">⑦ ya procesado: no se registra correo</text>
+<path d="M295 340H551" class="ln" marker-end="url(#f21d6-a)"/><text x="305" y="334" class="t t-xs">⑧ COMMIT</text>
+<path d="M295 354H84" class="ln ln-d" marker-end="url(#f21d6-a)"/><text x="285" y="368" class="t t-xs" text-anchor="end">ack</text>
+<rect x="700" y="296" width="180" height="40" rx="8" class="c-tra"/><text x="790" y="321" class="t t-s t-b" text-anchor="middle">sigue en 1 correo</text>
+<rect x="20" y="404" width="860" height="52" rx="8" class="caja"/>
+<text x="34" y="426" class="t t-s"><tspan class="t-b">Receptor ingenuo:</tspan> sin la tabla de procesados, las dos entregas mandan un correo cada una: <tspan style="fill:var(--warm)" class="t-b">2 correos</tspan>.</text>
+<text x="34" y="444" class="t t-xs t-m">El identificador y el efecto se escriben en la misma transacción: una caída entre los dos no puede separarlos.</text>
+</svg></div><figcaption><b>El receptor idempotente recibe dos veces el mismo evento.</b> Tres participantes: el broker, <code>notificaciones</code> y su base (con las tablas <code>mensajes_procesados</code> y <code>correos</code>). Primera entrega: ① llega <code>pedido-60234-creado</code>; ② <code>BEGIN</code>, <code>INSERT OR IGNORE</code> del identificador: 1 fila; ③ <code>INSERT</code> del correo; ④ <code>COMMIT</code> y confirmación al broker. Segunda entrega, la del relevo que se repitió: ⑤ llega el mismo <code>pedido-60234-creado</code>; ⑥ <code>INSERT OR IGNORE</code>: 0 filas, en naranja, «ya procesado»; ⑦ no se registra correo; ⑧ <code>COMMIT</code> y confirmación. A la derecha, el contador de correos: 1 después de la primera entrega, 1 después de la segunda. Abajo, el receptor ingenuo para comparar: 2 correos.</figcaption></figure><div class="prose"><p>Tres detalles de producción. El identificador tiene que venir del <b>productor</b> y viajar con el mensaje (el <code>id</code> del sobre), nunca generarse al recibir. La tabla de procesados crece, y se limpia con un criterio de tiempo: si ningún mensaje puede reentregarse después de siete días, los identificadores más viejos sobran. Y si el efecto está en otro sistema que no comparte la transacción (por ejemplo, el correo lo envía un proveedor externo), el receptor le pasa el mismo identificador como clave de idempotencia: es la cabecera <code>Idempotency-Key</code> del capítulo 16, y el problema vuelve a resolverse del otro lado.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El outbox que repite, el receptor que no duplica y la prueba roja</h3></div><p>Vas a correr el outbox con sus caídas, el receptor en sus dos versiones y una prueba que falla a propósito. Necesitas el proyecto con el entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap21_patrones_de_integracion.outbox</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap21_patrones_de_integracion.receptor</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap21_patrones_de_integracion/rojo_receptor.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la salida del outbox, mira qué queda (pedidos y mensajes) después de cada caída.</span></li><li><span>Compara las dos líneas del receptor.</span></li><li><span>Abre <code>cap21_patrones_de_integracion/rojo_receptor.py</code>, cambia <code>receptor.procesar_ingenuo</code> por <code>receptor.procesar</code>, guarda y corre otra vez la tercera línea. Al terminar, deshaz el cambio.</span></li></ol><p><b>Qué observar:</b> sin outbox, una caída deja un pedido sin evento (<code>{'pedidos': 1, 'mensajes': 0}</code>) o un evento sin pedido (<code>{'pedidos': 0, 'mensajes': 1}</code>); con outbox, una caída antes del <code>COMMIT</code> no deja nada, y el relevo que se cae entre publicar y marcar termina publicando dos veces (<code>'mensajes': 2</code>). El receptor ingenuo manda dos correos por esas dos entregas; el idempotente, uno. La prueba roja falla con <code>assert 2 == 1</code> y, con el cambio, pasa: el outbox y el receptor idempotente son dos mitades del mismo patrón.</p></div><div class="caso"><b>Un caso real</b><p>Las sagas orquestadas de larga duración se volvieron un producto. Uber publicó como código abierto Cadence, el motor de flujos de trabajo que usaba para coordinar procesos de muchos pasos entre servicios, y sus autores fundaron después Temporal, que hoy es uno de los motores de flujos durables más conocidos. La idea que venden es la del orquestador de este capítulo, con lo difícil resuelto: cada paso queda guardado, si el proceso se cae la saga sigue donde iba, los reintentos y los plazos se declaran en lugar de programarse, y las compensaciones se escriben como código normal. Del lado del outbox, Debezium documenta su enrutador de eventos de outbox como la forma recomendada de publicar eventos desde un servicio sin el problema de la doble escritura. En los dos casos, los productos no cambiaron el patrón: lo empaquetaron.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Saga, outbox transaccional y receptor idempotente.</b> El catálogo de Hohpe y Woolf le da nombre y dibujo a las piezas que se repiten: canales con un tipo de mensaje cada uno, un enrutador basado en contenido que no pierde lo que no reconoce, un traductor que impide que el formato de Pasarela Ejemplo se filtre hacia adentro y un agregador que correlaciona, completa y tolera duplicados. Entre servicios no hay un <code>COMMIT</code> global, y el compromiso en dos fases bloquea y acopla demasiado; la saga reemplaza la transacción por una secuencia de transacciones locales con sus compensaciones, orquestadas por un director que sabe la receta o coreografiadas por eventos, y llega al mismo estado final. Las compensaciones son acciones de negocio, en orden inverso, que se reintentan y son idempotentes, y lo que no se puede compensar va después del paso pivote. El outbox transaccional guarda el pedido y su evento en un solo <code>COMMIT</code> y deja a un relevo publicar, a cambio de algún duplicado, que el receptor idempotente absorbe con una tabla de mensajes procesados en la misma transacción que su efecto. En el capítulo siguiente, el foco pasa a los servicios que no fallan del todo, sino que se ponen lentos.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué hace un enrutador basado en contenido con un mensaje que no sabe a dónde mandar?</summary><p>Lo manda al canal de mensajes inválidos, donde alguien lo revisa. No lo descarta en silencio ni lo manda a un canal cualquiera.</p></details><details><summary>¿Qué tres decisiones necesita un agregador?</summary><p>Con qué identificador de correlación sabe que varios mensajes son del mismo conjunto, cuándo el conjunto está completo y qué hace con los duplicados y los que llegan tarde.</p></details><details><summary>¿Por qué no se usa el compromiso en dos fases entre los servicios de la tienda?</summary><p>Porque bloquea filas mientras el coordinador decide (y para siempre si se cae), exige que todos estén vivos a la vez, y participantes como Pasarela Ejemplo o una API HTTP no hablan XA.</p></details><details><summary>Si en la saga del pedido 60234 falla el cobro, ¿qué compensaciones se ejecutan?</summary><p>Solo la de inventario: se libera la reserva. El cobro no se hizo, así que no hay nada que reembolsar; el pago queda <code>rechazado</code> y el pedido, <code>cancelado</code>.</p></details><details><summary>¿Por qué el envío del correo de confirmación debería ir después del paso pivote?</summary><p>Porque un correo enviado no se puede compensar. Los pasos que no se pueden deshacer van al final, cuando ya no puede fallar nada que obligue a deshacerlos.</p></details><details><summary>¿Por qué el outbox necesita un receptor idempotente?</summary><p>Porque el relevo puede caerse después de publicar y antes de marcar la fila, y al reiniciar la publica otra vez. El outbox cambia «a veces se pierde» por «a veces se repite», y el receptor idempotente absorbe la repetición.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el patrón <i>Saga Execution Coordinator</i> y cómo guarda un orquestador el estado de cada saga para retomarla después de una caída?<small>Pista: busca «saga log» y «saga execution coordinator».</small></li><li>¿Qué son los niveles de aislamiento que faltan en una saga, y qué contramedidas propone el libro <i>Microservices Patterns</i> además del bloqueo semántico?<small>Pista: busca «saga countermeasures commutative updates pessimistic view».</small></li><li>¿Cómo lee Debezium el registro de transacciones de PostgreSQL o MySQL, y qué es el <i>write-ahead log</i>?<small>Pista: busca «PostgreSQL logical decoding» y «MySQL binlog».</small></li><li>¿Qué es el patrón <i>Inbox</i> y en qué se diferencia de la tabla de mensajes procesados?<small>Pista: busca «transactional inbox pattern».</small></li><li>¿Qué es el patrón «escucharse a sí mismo» (<i>listen to yourself</i>) como alternativa al outbox, y qué riesgo trae?<small>Pista: busca «listen to yourself pattern event-driven».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.enterpriseintegrationpatterns.com/" target="_blank" rel="noopener">Enterprise Integration Patterns <small>el sitio del catálogo de Hohpe y Woolf, con cada patrón, su problema y su ícono, en inglés</small></a><a class="vid" href="https://www.cs.cornell.edu/andru/cs711/2002fa/reading/sagas.pdf" target="_blank" rel="noopener">Sagas <small>el artículo original de García-Molina y Salem (1987), en inglés</small></a><a class="vid" href="https://microservices.io/patterns/data/saga.html" target="_blank" rel="noopener">Pattern: Saga <small>la descripción de Chris Richardson de las sagas orquestadas y coreografiadas entre microservicios, en inglés</small></a><a class="vid" href="https://microservices.io/patterns/data/transactional-outbox.html" target="_blank" rel="noopener">Pattern: Transactional outbox <small>el outbox, el relevo por consulta y el relevo por registro de cambios, en inglés</small></a><a class="vid" href="https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html" target="_blank" rel="noopener">Outbox Event Router <small>la documentación de Debezium para publicar el outbox con CDC, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="21-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const SERV=['pedidos','inventario','pagos','envios'];
+  let estilo='orq', guion=[], hecho=0, est;
+  function inicial(){
+    const f=$('#p21a-falla').value;
+    return {pedido:'creado',pago:'sin cobro',envio:'sin envío',s40:12,s61:f==='inventario'?0:3,activo:null,malo:null};
+  }
+  function armar(){
+    const f=$('#p21a-falla').value, reint=$('#p21a-reint').checked, sin=$('#p21a-sincomp').checked;
+    const g=[]; let primeraComp=true;
+    const P=(txt,cls,serv,fn,malo)=>g.push({txt,cls,serv,fn:fn||(()=>{}),malo});
+    const reservar=e=>{e.s40--;e.s61--;}, liberar=e=>{e.s40++;e.s61++;};
+    function comp(txt,serv,fn){
+      if(sin)return;
+      if(reint&&primeraComp){P(txt+': falla (tiempo agotado), se reintenta','comp',serv,null,serv);}
+      primeraComp=false;
+      P(txt+': compensación hecha','comp',serv,fn);
+    }
+    if(estilo==='orq'){
+      if(f==='inventario'){P('orquestador → inventario.reservar: falla (sin stock de SKU-00061)','mal','inventario',null,'inventario');P('pedido: cancelado','mal','pedidos',e=>{e.pedido='cancelado';});return g;}
+      P('orquestador → inventario.reservar: ok','ok','inventario',reservar);
+      if(f==='pagos'){P('orquestador → pagos.cobrar: falla (Pasarela Ejemplo rechazó la tarjeta)','mal','pagos',e=>{e.pago='rechazado';},'pagos');
+        comp('orquestador → inventario.liberar','inventario',liberar);P('pedido: cancelado','mal','pedidos',e=>{e.pedido='cancelado';});return g;}
+      P('orquestador → pagos.cobrar 90,80 USD: ok','ok','pagos',e=>{e.pago='aprobado';});
+      P('pedido: pagado','ok','pedidos',e=>{e.pedido='pagado';});
+      if(f==='envios'){P('orquestador → envios.crear: falla (envios no responde)','mal','envios',null,'envios');
+        comp('orquestador → pagos.reembolsar','pagos',e=>{e.pago='reembolsado';});
+        comp('orquestador → inventario.liberar','inventario',liberar);
+        P('pedido: cancelado','mal','pedidos',e=>{e.pedido='cancelado';});return g;}
+      P('orquestador → envios.crear: ok','ok','envios',e=>{e.envio='programado';});
+      P('pedido: envío programado','ok','pedidos');
+      return g;
+    }
+    P('pedidos publica pedido.creado','ev','pedidos');
+    if(f==='inventario'){P('inventario: sin stock → publica inventario.sin-stock','mal','inventario',null,'inventario');P('pedidos escucha inventario.sin-stock → pedido: cancelado','mal','pedidos',e=>{e.pedido='cancelado';});return g;}
+    P('inventario reserva → publica inventario.reservado','ev','inventario',reservar);
+    if(f==='pagos'){P('pagos: tarjeta rechazada → publica pago.rechazado','mal','pagos',e=>{e.pago='rechazado';},'pagos');
+      P('pedidos escucha pago.rechazado → pedido: cancelado','mal','pedidos',e=>{e.pedido='cancelado';});
+      comp('inventario escucha pago.rechazado → inventario.liberar','inventario',liberar);return g;}
+    P('pagos cobra → publica pago.aprobado','ev','pagos',e=>{e.pago='aprobado';});
+    if(f==='envios'){P('envios no puede crear el envío → publica envio.fallido','mal','envios',null,'envios');
+      P('pedidos escucha envio.fallido → pedido: cancelado','mal','pedidos',e=>{e.pedido='cancelado';});
+      comp('inventario escucha envio.fallido → inventario.liberar','inventario',liberar);
+      comp('pagos escucha envio.fallido → pagos.reembolsar','pagos',e=>{e.pago='reembolsado';});return g;}
+    P('envios crea el envío → publica envio.creado','ev','envios',e=>{e.envio='programado';});
+    P('pedidos escucha envio.creado → pedido: pagado y envío programado','ok','pedidos',e=>{e.pedido='pagado';});
+    return g;
+  }
+  function reiniciar(){est=inicial();guion=armar();hecho=0;pintar();}
+  function paso(){if(hecho>=guion.length)return false;const s=guion[hecho++];s.fn(est);est.activo=s.serv;est.malo=s.malo||null;pintar();return true;}
+  function pintar(){
+    $('#p21a-tit').textContent=estilo==='orq'?'Bitácora del orquestador':'Eventos en el broker';
+    $('#p21a-serv').innerHTML=SERV.map(s=>'<div class="p21a-s'+(est.malo===s?' malo':est.activo===s?' activo':'')+'">'+s+'</div>').join('');
+    $('#p21a-pasos').innerHTML=guion.map((s,i)=>'<li class="'+(i<hecho?s.cls:'pend')+'">'+(i<hecho?s.txt:'…')+'</li>').join('');
+    $('#p21a-est').innerHTML='<tr><th>pedido 60234</th><td>'+est.pedido+'</td></tr><tr><th>pago</th><td>'+est.pago+'</td></tr><tr><th>envío</th><td>'+est.envio+'</td></tr><tr><th>stock SKU-00040</th><td>'+est.s40+'</td></tr><tr><th>stock SKU-00061</th><td>'+est.s61+'</td></tr>';
+    let t='';
+    if(hecho<guion.length)t='Paso '+hecho+' de '+guion.length+'. Sigue con «Paso».';
+    else{
+      const f=$('#p21a-falla').value, sin=$('#p21a-sincomp').checked;
+      const reservado=f!=='inventario'&&(sin&&f!=='ninguna');
+      if(f==='ninguna')t='<b>Todo hecho:</b> pedido pagado, pago aprobado, envío programado y stock en 11 y 2.';
+      else if(sin&&f!=='inventario')t='<b>La tienda quedó a medias:</b> el pedido está cancelado, pero el stock sigue reservado ('+est.s40+' y '+est.s61+')'+(est.pago==='aprobado'?' y Renata pagó 90,80 USD por un pedido cancelado':'')+'. Sin compensaciones, la saga no garantiza nada.';
+      else t='<b>Todo deshecho:</b> pedido cancelado, pago '+est.pago+', stock de vuelta en '+est.s40+' y '+est.s61+'. '+(estilo==='orq'?'El orquestador compensó en orden inverso solo los pasos que se hicieron.':'Cada servicio compensó lo suyo al escuchar el evento de falla; nadie decidió el orden entre ellos.');
+      if(!reservado&&$('#p21a-reint').checked&&f!=='ninguna'&&f!=='inventario'&&!sin)t+=' La compensación que falló se reintentó: por eso tiene que ser idempotente.';
+      if(f==='inventario')t+=' Falló el primer paso: no había nada que compensar.';
+    }
+    $('#p21a-out').innerHTML=t;
+  }
+  $('#p21a-estilo').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;estilo=b.dataset.e;
+    $('#p21a-estilo').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));reiniciar();});
+  ['#p21a-falla','#p21a-reint','#p21a-sincomp'].forEach(s=>$(s).addEventListener('change',reiniciar));
+  $('#p21a-paso').addEventListener('click',paso);
+  $('#p21a-todo').addEventListener('click',()=>{while(paso());});
+  $('#p21a-reini').addEventListener('click',reiniciar);
+  reiniciar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="21-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  let estr='ob';
+  const OPC={
+    gp:[['no','no se cae'],['entre','después del COMMIT, antes de publicar']],
+    pg:[['no','no se cae'],['entre','después de publicar, antes del COMMIT']],
+    ob:[['no','no se cae'],['commit','antes del COMMIT del pedido y su evento'],['relevo','el relevo, después de publicar y antes de marcar']]
+  };
+  function opciones(){
+    const sel=$('#p21b-caida'), prev=sel.value;
+    sel.innerHTML=OPC[estr].map(o=>'<option value="'+o[0]+'">'+o[1]+'</option>').join('');
+    sel.value=OPC[estr].some(o=>o[0]===prev)?prev:(estr==='ob'?'relevo':'entre');
+  }
+  function simular(){
+    const c=$('#p21b-caida').value, idem=$('#p21b-idem').checked;
+    const s={pedido:false,outbox:null,mensajes:0,bit:[]};
+    const caida=t=>s.bit.push({t:'el proceso se cae '+t,caida:true});
+    if(estr==='gp'){
+      s.bit.push({t:'BEGIN; INSERT pedido 60234; COMMIT'});s.pedido=true;
+      if(c==='entre')caida('después del COMMIT, antes de publicar');
+      else{s.bit.push({t:'publicar pedido.creado'});s.mensajes=1;}
+    }else if(estr==='pg'){
+      s.bit.push({t:'publicar pedido.creado'});s.mensajes=1;
+      if(c==='entre')caida('después de publicar, antes del COMMIT: la base deshace la transacción abierta');
+      else{s.bit.push({t:'BEGIN; INSERT pedido 60234; COMMIT'});s.pedido=true;}
+    }else{
+      s.bit.push({t:'BEGIN; INSERT pedido 60234; INSERT outbox pedido-60234-creado'});
+      if(c==='commit'){caida('antes del COMMIT: ROLLBACK, no queda nada');}
+      else{
+        s.bit.push({t:'COMMIT: el pedido y su evento, juntos'});s.pedido=true;s.outbox='pendiente';
+        s.bit.push({t:'relevo: SELECT … WHERE publicado_en IS NULL → 1 fila'});
+        s.bit.push({t:'relevo: publicar pedido.creado'});s.mensajes=1;
+        if(c==='relevo'){caida('(el relevo) antes de marcar la fila');
+          s.bit.push({t:'el relevo reinicia: la fila sigue pendiente → publicar otra vez'});s.mensajes=2;}
+        s.bit.push({t:'relevo: UPDATE outbox SET publicado_en = …'});s.outbox='publicado';
+      }
+    }
+    // notificaciones procesa lo que hay en la cola
+    s.correos=0;
+    for(let i=0;i<s.mensajes;i++){
+      if(idem&&i>0){s.bit.push({t:'notificaciones: pedido-60234-creado ya está en mensajes_procesados → solo ack'});}
+      else{s.correos++;s.bit.push({t:'notificaciones: correo «Recibimos tu pedido 60234»'+(i>0?' (otra vez)':'')});}
+    }
+    return s;
+  }
+  function pintar(){
+    const s=simular(), idem=$('#p21b-idem').checked;
+    const fila=t=>'<div class="p21b-fila">'+t+'</div>', vacio=t=>'<span class="p21b-vacio">'+t+'</span>';
+    $('#p21b-ped').innerHTML=s.pedido?fila('60234 · 1042 · creado · 90.80'):vacio('sin filas');
+    $('#p21b-out-t').innerHTML=estr!=='ob'?vacio('no se usa'):(s.outbox?fila('pedido-60234-creado · '+(s.outbox==='publicado'?'publicado_en: 2026-12-02T10:15:00-05:00':'publicado_en: NULL')):vacio('sin filas'));
+    $('#p21b-bro').innerHTML=s.mensajes?Array.from({length:s.mensajes},(_,i)=>fila('pedido-60234-creado'+(i?' (duplicado)':''))).join(''):vacio('vacía');
+    $('#p21b-cor').innerHTML=s.correos?Array.from({length:s.correos},()=>fila('Recibimos tu pedido 60234')).join(''):vacio('ninguno');
+    $('#p21b-bit').innerHTML=s.bit.map(b=>'<li'+(b.caida?' class="caida"':'')+'>'+b.t+'</li>').join('');
+    const fantasma=!s.pedido&&s.mensajes>0, perdido=s.pedido&&s.mensajes===0, doble=s.correos>1;
+    $('#p21b-c-ped').className='p21b-caja'+(perdido?' mal':'');
+    $('#p21b-c-bro').className='p21b-caja'+(fantasma?' mal':'');
+    $('#p21b-c-cor').className='p21b-caja'+(doble||perdido||fantasma?' mal':(s.correos===1?' bien':''));
+    let t='<b>pedidos: '+(s.pedido?1:0)+' · mensajes publicados: '+s.mensajes+' · correos: '+s.correos+'.</b> ';
+    if(perdido)t+='Pedido sin evento: el pedido existe, pero nadie se enteró. Inventario no reserva y Renata no recibe el correo.';
+    else if(fantasma)t+='Evento sin pedido: notificaciones le escribe a Renata por un pedido que no existe en la base.';
+    else if(!s.pedido)t+='No quedó nada: la transacción se deshizo entera. Renata ve un error y puede reintentar; nada a medias.';
+    else if(doble)t+='El relevo publicó dos veces y el receptor ingenuo mandó dos correos. Activa el receptor idempotente.';
+    else if(s.mensajes>1&&idem)t+='El relevo publicó dos veces (duplicado, nunca perdido) y el receptor idempotente lo absorbió: un correo.';
+    else t+='Todo coherente: un pedido, un evento, un correo.';
+    if(estr!=='ob'&&$('#p21b-caida').value==='no')t+=' Sin caída funciona; el problema es que ningún orden aguanta una caída entre las dos escrituras.';
+    $('#p21b-out').innerHTML=t;
+  }
+  $('#p21b-estr').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;estr=b.dataset.e;
+    $('#p21b-estr').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));opciones();pintar();});
+  $('#p21b-caida').addEventListener('change',pintar);
+  $('#p21b-idem').addEventListener('change',pintar);
+  opciones();pintar();
+})();
+</script>
+</body>
+</html>

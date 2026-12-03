@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cachés y trabajos · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="caches-y-segundo-plano">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 10 DE 25</span><h1>Cachés y trabajos en segundo plano</h1><p class="lede">El catálogo de Tienda Ejemplo se consulta miles de veces por hora y cambia unas pocas veces al día; el correo de confirmación de un pedido tarda dos segundos en salir y a Renata no le importa si sale ahora o en un minuto. Este capítulo enseña a no repetir trabajo y a no hacer esperar a nadie: dónde guardar copias (en el navegador, en un CDN, en el proceso o en Redis), cómo escribir cuando hay caché, cómo invalidar sin provocar una estampida contra la base, y cómo pasar lo lento a una cola de tareas o a una tarea programada que no se ejecute dos veces cuando hay dos réplicas.</p></header>
+<section><h2>Dónde cachear: en el cliente, en un CDN, en el proceso y en Redis</h2><div class="prose"><p>El servicio de pedidos de Diego Paz ya tiene su base de datos, su capa de persistencia y su framework. Funciona. Pero el lunes de una promoción, el registro muestra algo que se repite: el Parlante modelo D (el producto 88) se pidió 4.000 veces en una hora, y las 4.000 veces el servicio fue a la base, armó la misma consulta, recibió la misma fila y devolvió el mismo JSON. El precio de ese parlante cambió una sola vez en toda la semana.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en la librería de un barrio. Cada vez que alguien pregunta «¿cuánto cuesta el diccionario?», el librero podría ir a la bodega, buscar la caja, leer la etiqueta y volver. Pero después de la tercera vez, anota el precio en un papelito pegado a la caja registradora. Responde al instante. El riesgo es evidente: si el precio cambia en la bodega y nadie cambia el papelito, el librero cobra mal. Toda caché es ese papelito: una copia rápida de un dato que vive en otro lugar, con la obligación de actualizarla o tirarla cuando el original cambia.</p></div><div class="prose"><p>Una <b>caché</b> (<i>cache</i>) es una copia de un dato guardada más cerca de quien lo pide, para no volver a calcularlo o a buscarlo. En un backend se cachea lo que se lee mucho y cambia poco: el catálogo, la configuración, el resultado de una consulta costosa. Cada vez que el dato pedido está en la caché es un <b>acierto</b> (<i>hit</i>); cada vez que no está, un <b>fallo</b> (<i>miss</i>). La <b>tasa de aciertos</b> (<i>hit ratio</i>), los aciertos divididos por el total de lecturas, dice cuánto rinde.</p><p>Lo primero que hay que decidir es dónde poner la copia. Hay cuatro lugares habituales, del usuario hacia la base:</p><ul><li><b>En el cliente.</b> El navegador o la app guardan las respuestas que el servidor marca como cacheables, con la cabecera <code>Cache-Control</code> que se vio en el <a href="02-http-a-fondo.html">capítulo 2</a> (<a href="https://www.rfc-editor.org/rfc/rfc9111" target="_blank" rel="noopener">RFC 9111</a>). Es la caché más rápida, porque la petición ni sale del dispositivo, y la más difícil de invalidar: una vez que el navegador tiene una copia con <code>max-age=3600</code>, el servidor no puede pedirle que la borre.</li><li><b>En un CDN.</b> Una <b>red de distribución de contenido</b> (<i>Content Delivery Network</i>, CDN), como Cloudflare, Akamai, Amazon CloudFront o Fastly, es una red de servidores repartidos por el mundo que guardan copias de las respuestas públicas cerca del usuario. Sirve para las fotos de los productos, los archivos de la aplicación y el catálogo público. Nunca para un pedido: lo que es de una persona va con <code>Cache-Control: private</code>.</li><li><b>En el proceso.</b> Un diccionario en la memoria del propio servicio, o el decorador <code>functools.lru_cache</code> de Python. No hay red de por medio, pero cada réplica tiene su copia: si el servicio corre en cuatro réplicas y el precio cambia, hay que avisarles a las cuatro. Sirve para datos pequeños que casi no cambian, como la configuración o la lista de ciudades.</li><li><b>En una caché compartida.</b> Un servidor aparte, a un salto de red, que todas las réplicas consultan. El más usado es <b>Redis</b>, un almacén de datos en memoria que Salvatore Sanfilippo publicó en 2009: guarda claves con valores (texto, listas, conjuntos, contadores) y responde en una fracción de milisegundo dentro de la misma red. Antes que él, en 2003, Brad Fitzpatrick había creado <b>Memcached</b> para el sitio LiveJournal, más simple y todavía muy usado. En 2024 Redis cambió su licencia a una no abierta, y la Linux Foundation lanzó <b>Valkey</b>, una bifurcación con la licencia anterior; en 2025, Redis 8 volvió a ofrecer una licencia abierta, la AGPLv3. Los comandos que usa este capítulo son los mismos en los tres.</li></ul></div><figure class="fig fig-esquema" id="10-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Dónde cachear, del usuario a la base de datos. Cinco cajas en fila: el navegador o la app con su caché HTTP, que obedece la cabecera Cache-Control; el CDN, una red de servidores cerca del usuario que guarda respuestas públicas como las fotos y el catálogo; la caché en el proceso del servicio de pedidos, un diccionario en su memoria que cada réplica tiene por separado; Redis, una caché compartida a un salto de red que ven todas las réplicas; y la base de datos, la fuente de la verdad. Debajo de cada una, qué conviene guardar ahí y quién puede borrarla. Una flecha indica que cuanto más a la izquierda, más rápido y más cerca del usuario, pero más difícil de invalidar.">
+<defs>
+<marker id="f10d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="14" y="40" width="160" height="96" rx="10" class="d-casa"/>
+<text x="94" y="66" class="t t-b k-casa" text-anchor="middle">Navegador o app</text>
+<text x="94" y="86" class="t t-s" text-anchor="middle">caché HTTP</text>
+<text x="94" y="106" class="t t-xs t-mono" text-anchor="middle">Cache-Control: max-age</text>
+<text x="94" y="124" class="t t-xs t-m" text-anchor="middle">EN EL DISPOSITIVO</text>
+<rect x="192" y="40" width="160" height="96" rx="10" class="d-inet"/>
+<text x="272" y="66" class="t t-b" text-anchor="middle">CDN</text>
+<text x="272" y="86" class="t t-s" text-anchor="middle">servidores de borde</text>
+<text x="272" y="106" class="t t-xs t-mono" text-anchor="middle">s-maxage, ETag</text>
+<text x="272" y="124" class="t t-xs t-m" text-anchor="middle">CERCA DEL USUARIO</text>
+<rect x="370" y="40" width="160" height="96" rx="10" class="c-red"/>
+<text x="450" y="66" class="t t-b k-red" text-anchor="middle">En el proceso</text>
+<text x="450" y="86" class="t t-s" text-anchor="middle">memoria del servicio</text>
+<text x="450" y="106" class="t t-xs t-mono" text-anchor="middle">lru_cache, dict</text>
+<text x="450" y="124" class="t t-xs t-m" text-anchor="middle">UNA POR RÉPLICA</text>
+<rect x="548" y="40" width="160" height="96" rx="10" class="c-tra"/>
+<text x="628" y="66" class="t t-b k-tra" text-anchor="middle">Redis</text>
+<text x="628" y="86" class="t t-s" text-anchor="middle">caché compartida</text>
+<text x="628" y="106" class="t t-xs t-mono" text-anchor="middle">GET / SET EX</text>
+<text x="628" y="124" class="t t-xs t-m" text-anchor="middle">A UN SALTO DE RED</text>
+<rect x="726" y="40" width="160" height="96" rx="10" class="d-sis"/>
+<text x="806" y="66" class="t t-b k-sis" text-anchor="middle">Base de datos</text>
+<text x="806" y="86" class="t t-s" text-anchor="middle">la fuente de la verdad</text>
+<text x="806" y="106" class="t t-xs t-mono" text-anchor="middle">SELECT … WHERE</text>
+<text x="806" y="124" class="t t-xs t-m" text-anchor="middle">LO MÁS LENTO</text>
+<path d="M174 88H190" class="ln" marker-end="url(#f10d1-a)"/>
+<path d="M352 88H368" class="ln" marker-end="url(#f10d1-a)"/>
+<path d="M530 88H546" class="ln" marker-end="url(#f10d1-a)"/>
+<path d="M708 88H724" class="ln" marker-end="url(#f10d1-a)"/>
+<text x="14" y="24" class="t t-s t-b">Una petición del catálogo recorre las capas hasta encontrar el dato; cada acierto ahorra las de la derecha.</text>
+<text x="20" y="168" class="t t-xs t-m">QUÉ GUARDA</text>
+<text x="94" y="188" class="t t-s" text-anchor="middle">imágenes, CSS, JS;</text>
+<text x="94" y="206" class="t t-s" text-anchor="middle">respuestas de una</text>
+<text x="94" y="224" class="t t-s" text-anchor="middle">persona (private)</text>
+<text x="272" y="188" class="t t-s" text-anchor="middle">fotos de productos,</text>
+<text x="272" y="206" class="t t-s" text-anchor="middle">catálogo público,</text>
+<text x="272" y="224" class="t t-s" text-anchor="middle">nunca un pedido</text>
+<text x="450" y="188" class="t t-s" text-anchor="middle">configuración, tablas</text>
+<text x="450" y="206" class="t t-s" text-anchor="middle">pequeñas que casi</text>
+<text x="450" y="224" class="t t-s" text-anchor="middle">no cambian</text>
+<text x="628" y="188" class="t t-s" text-anchor="middle">producto:88, sesiones,</text>
+<text x="628" y="206" class="t t-s" text-anchor="middle">contadores, candados</text>
+<text x="628" y="224" class="t t-s" text-anchor="middle">entre réplicas</text>
+<text x="806" y="188" class="t t-s" text-anchor="middle">todo; sus propias</text>
+<text x="806" y="206" class="t t-s" text-anchor="middle">páginas en memoria</text>
+<text x="806" y="224" class="t t-s" text-anchor="middle">(buffer pool)</text>
+<text x="20" y="262" class="t t-xs t-m">QUIÉN LA BORRA</text>
+<text x="94" y="282" class="t t-s" text-anchor="middle">nadie: vence sola</text>
+<text x="94" y="300" class="t t-s" text-anchor="middle">o se revalida</text>
+<text x="272" y="282" class="t t-s" text-anchor="middle">una purga por la</text>
+<text x="272" y="300" class="t t-s" text-anchor="middle">API del CDN</text>
+<text x="450" y="282" class="t t-s" text-anchor="middle">cada réplica, por</text>
+<text x="450" y="300" class="t t-s" text-anchor="middle">separado</text>
+<text x="628" y="282" class="t t-s" text-anchor="middle">el servicio: DEL</text>
+<text x="628" y="300" class="t t-s" text-anchor="middle">o un evento</text>
+<text x="806" y="282" class="t t-s" text-anchor="middle">el motor de la</text>
+<text x="806" y="300" class="t t-s" text-anchor="middle">base, solo</text>
+<path d="M860 340H40" class="ln" marker-end="url(#f10d1-a)"/>
+<text x="450" y="362" class="t t-s t-b" text-anchor="middle">hacia la izquierda: más rápido y más cerca del usuario, pero más difícil de invalidar</text>
+<text x="450" y="384" class="t t-s t-m" text-anchor="middle">Un precio nuevo tiene que llegar a todas las copias, o alguien verá el viejo hasta que venza.</text>
+</svg></div><figcaption><b>Dónde cachear, del usuario a la base de datos.</b> Cinco cajas en fila, de izquierda a derecha: el navegador o la app (caché HTTP, <code>Cache-Control: max-age</code>), el CDN (servidores de borde), la caché en el proceso (<code>lru_cache</code>, una por réplica), Redis (caché compartida, <code>GET</code> y <code>SET EX</code>) y la base de datos, la fuente de la verdad. Debajo de cada una, qué conviene guardar ahí (archivos estáticos, el catálogo público, la configuración, <code>producto:88</code> y los candados) y quién puede borrarla. La flecha de abajo resume el compromiso: cuanto más a la izquierda, más rápida y más cerca del usuario, pero más difícil de invalidar.</figcaption></figure><div class="prose"><p>Estas capas se suman: la foto del parlante puede estar en el navegador y en el CDN, su JSON en Redis y su fila en la memoria de la propia base, que tiene su caché de páginas (está en <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>). Cada acierto ahorra el trabajo de las capas de su derecha.</p><p>Una regla práctica para elegir: cachea lo más cerca del usuario que permita la <b>frescura</b> (<i>freshness</i>) que el dato necesita. El logo de la tienda puede quedarse un año en el navegador. El catálogo aguanta un minuto desactualizado sin que nadie se queje. El stock de una oferta relámpago, quizá unos pocos segundos. El saldo de un pago, nunca: se lee de la fuente.</p></div><div class="lab" id="10-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El tiempo de respuesta del catálogo con caché y sin caché, y la tasa de aciertos</h3></div><p class="hint">Mueve el tiempo de vida (TTL) de cada clave, lo que tarda la base y el número de productos del catálogo, y mira cómo cambian la tasa de aciertos, el tiempo medio y el percentil 95, minuto a minuto. Prueba un TTL de 0 (sin caché), luego 60 s con 100 productos, y después 10.000 productos con un TTL de 10 s. Fíjate en el primer minuto de cada caso y en el percentil 95.</p><style>
+[id="10-lab-1"] .b10c-svg{width:100%;height:auto;display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:10px 0}
+[id="10-lab-1"] .b10c-svg text{font:500 11px var(--f-mono);fill:var(--muted)}
+[id="10-lab-1"] .b10c-svg .b10c-tit{font:700 11px var(--f-display);fill:var(--ink)}
+[id="10-lab-1"] .b10c-eje{stroke:var(--line);stroke-width:1}
+[id="10-lab-1"] .b10c-sin{fill:var(--warm);opacity:.35}
+[id="10-lab-1"] .b10c-con{fill:var(--accent)}
+[id="10-lab-1"] .b10c-tasa{fill:none;stroke:var(--good);stroke-width:2.5}
+[id="10-lab-1"] .b10c-pto{fill:var(--good)}
+[id="10-lab-1"] .b10c-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 6px}
+[id="10-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Simulación con semilla fija: 3.000 visitas al catálogo de Tienda Ejemplo en 10 minutos (5 por segundo). Unos pocos productos se piden mucho y la mayoría casi nunca (una distribución de Zipf, como en casi todos los catálogos). La caché sigue <em>cache-aside</em>: si la clave no está o venció, se consulta la base y se guarda con su TTL.</p>
+<div class="ctls">
+  <label class="ctl" for="b10c-ttl">TTL de cada clave (s) <output id="b10c-ttl-o">60</output>
+    <input type="range" id="b10c-ttl" min="0" max="300" step="10" value="60">
+  </label>
+  <label class="ctl" for="b10c-lat">La base tarda (ms) <output id="b10c-lat-o">200</output>
+    <input type="range" id="b10c-lat" min="50" max="500" step="25" value="200">
+  </label>
+  <label class="ctl" for="b10c-n">Productos en el catálogo
+    <select id="b10c-n">
+      <option value="10">10</option>
+      <option value="100" selected>100</option>
+      <option value="1000">1.000</option>
+      <option value="10000">10.000</option>
+    </select>
+  </label>
+</div>
+<svg class="b10c-svg" id="b10c-svg" viewBox="0 0 640 260" role="img" aria-label="Barras por minuto: el tiempo medio de respuesta sin caché y con caché, y una línea con la tasa de aciertos de la caché."></svg>
+<div class="legend">
+  <span><i style="background:var(--warm);opacity:.5"></i>tiempo medio sin caché</span>
+  <span><i style="background:var(--accent)"></i>tiempo medio con caché</span>
+  <span><i style="background:var(--good)"></i>tasa de aciertos (eje derecho)</span>
+</div>
+<div class="readout texto" id="b10c-out" aria-live="polite"></div></div><div class="prose"><p>El laboratorio enseña dos cosas que conviene llevarse. La primera: una caché rinde cuando las lecturas se repiten. En casi todos los catálogos unos pocos productos se llevan la mayoría de las visitas (es la ley de Zipf), y por eso cachear los cien más vistos ahorra mucho más que cachear los diez mil. La segunda: el tiempo medio engaña. Aunque el 90 % de las visitas salga de la memoria, el <b>percentil 95</b> (<i>p95</i>), el tiempo por debajo del cual queda el 95 % de las peticiones, sigue siendo una consulta completa mientras más del 5 % vaya a la base. Por eso los equipos miran los percentiles, no el promedio.</p></div></section>
+<section><h2><i>Cache-aside</i>, <i>write-through</i> y <i>write-behind</i></h2><div class="prose"><p>Elegido el lugar, falta decidir quién escribe en la caché y cuándo. Hay tres estrategias clásicas, y la primera es, de lejos, la más usada.</p><p>En <b>cache-aside</b> (caché al lado), también llamada <i>lazy loading</i> (carga perezosa), la caché no sabe nada de la base. Es el código del servicio el que mira primero la caché y, si no encuentra el dato, va a la base y lo guarda para la próxima vez. En el proyecto, <code>catalogo.py</code> lo escribe en seis líneas:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def leer_cache_aside(cache, base, producto_id, ttl=60):</span>
+<span class="ln">    guardado = cache.get(f"producto:{producto_id}")</span>
+<span class="ln">    if guardado is not None:</span>
+<span class="ln">        return json.loads(guardado)            # acierto: la base ni se entera</span>
+<span class="ln">    producto = base.producto(producto_id)      # fallo: se consulta la base...</span>
+<span class="ln">    if producto is not None:</span>
+<span class="ln">        cache.set(f"producto:{producto_id}", json.dumps(producto), ex=ttl)   # ...y se guarda</span>
+<span class="ln">    return producto</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La <code>cache</code> del proyecto es una versión mínima de Redis en Python, <code>CacheTTL</code>, que vive dentro del proceso. No reemplaza a Redis, que es un servidor compartido por todas las réplicas, pero respeta la semántica de los comandos que se usan aquí, con los mismos nombres: <code>get</code> es <code>GET producto:88</code>, <code>set(…, ex=60)</code> es <code>SET producto:88 "…" EX 60</code> (guárdalo 60 segundos) y <code>delete</code> es <code>DEL</code>. Si tienes Redis o Valkey instalado, el README del capítulo dice cómo repetir lo mismo en <code>redis-cli</code>.</p></div><figure class="fig fig-flujo" id="10-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Cache-aside, paso a paso. Cuatro participantes: el cliente, el servicio de pedidos, Redis y la base de datos. Primera lectura, un fallo: uno, el cliente pide GET /api/v1/productos/88; dos, el servicio pide GET producto:88 a Redis; tres, Redis responde que no existe; cuatro, el servicio consulta la base; cinco, la base devuelve la fila en 200 milisegundos; seis, el servicio guarda SET producto:88 con EX 60; siete, responde 200 con X-Cache MISS. Segunda lectura, un acierto: ocho, el cliente pide lo mismo; nueve, GET producto:88; diez, Redis devuelve el valor; once, el servicio responde 200 con X-Cache HIT, sin tocar la base. A la derecha, las fases: el fallo cuesta la consulta completa más dos idas a Redis; el acierto, una ida a Redis.">
+<defs>
+<marker id="f10d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f10d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="14" width="120" height="40" rx="8" class="caja"/>
+<text x="80" y="39" class="t t-s t-b" text-anchor="middle">cliente</text>
+<rect x="190" y="14" width="160" height="40" rx="8" class="c-red"/>
+<text x="270" y="39" class="t t-s t-b k-red" text-anchor="middle">servicio de pedidos</text>
+<rect x="410" y="14" width="120" height="40" rx="8" class="c-tra"/>
+<text x="470" y="39" class="t t-s t-b k-tra" text-anchor="middle">Redis</text>
+<rect x="580" y="14" width="140" height="40" rx="8" class="d-sis"/>
+<text x="650" y="39" class="t t-s t-b k-sis" text-anchor="middle">base de datos</text>
+<path d="M80 54V450" class="vida"/>
+<path d="M270 54V450" class="vida"/>
+<path d="M470 54V450" class="vida"/>
+<path d="M650 54V450" class="vida"/>
+<path d="M80 86H266" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="88" y="80" class="t t-s t-mono">① GET /productos/88</text>
+<path d="M270 114H466" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="280" y="108" class="t t-s t-mono">② GET producto:88</text>
+<path d="M470 140H274" class="ln" style="stroke:var(--warm)" marker-end="url(#f10d2-w)"/>
+<text x="300" y="134" class="t t-s t-mono" style="fill:var(--warm)">③ (nil): fallo</text>
+<path d="M270 170H646" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="480" y="164" class="t t-s t-mono">④ SELECT … WHERE id = 88</text>
+<rect x="640" y="176" width="20" height="40" rx="3" class="d-sis"/>
+<text x="668" y="200" class="t t-s">200 ms</text>
+<path d="M646 226H274" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="480" y="220" class="t t-s t-mono">⑤ la fila</text>
+<path d="M270 254H466" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="280" y="248" class="t t-s t-mono">⑥ SET producto:88 … EX 60</text>
+<path d="M266 282H84" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="92" y="276" class="t t-s t-mono">⑦ 200 · X-Cache: MISS</text>
+<path d="M20 304H730" class="ln ln-d"/>
+<path d="M80 336H266" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="88" y="330" class="t t-s t-mono">⑧ GET /productos/88</text>
+<path d="M270 364H466" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="280" y="358" class="t t-s t-mono">⑨ GET producto:88</text>
+<path d="M470 392H274" class="ln" style="stroke:var(--good)" marker-end="url(#f10d2-g)"/>
+<text x="300" y="386" class="t t-s t-mono" style="fill:var(--good)">⑩ el valor: acierto</text>
+<path d="M266 420H84" class="ln" marker-end="url(#f10d2-a)"/>
+<text x="92" y="414" class="t t-s t-mono">⑪ 200 · X-Cache: HIT</text>
+<text x="560" y="420" class="t t-s t-m">la base ni se entera</text>
+<rect x="750" y="70" width="136" height="220" rx="8" class="caja"/>
+<text x="818" y="96" class="t t-s t-b" text-anchor="middle">Fallo (MISS)</text>
+<text x="818" y="118" class="t t-s" text-anchor="middle">2 idas a Redis</text>
+<text x="818" y="136" class="t t-s" text-anchor="middle">+ 1 consulta</text>
+<text x="818" y="160" class="t t-xs t-m" text-anchor="middle">≈ 201 MS EN LA</text>
+<text x="818" y="174" class="t t-xs t-m" text-anchor="middle">PRÁCTICA</text>
+<text x="818" y="210" class="t t-s" text-anchor="middle">el código decide</text>
+<text x="818" y="228" class="t t-s" text-anchor="middle">cuándo leer y</text>
+<text x="818" y="246" class="t t-s" text-anchor="middle">cuándo guardar:</text>
+<text x="818" y="264" class="t t-s" text-anchor="middle">la caché «al lado»</text>
+<rect x="750" y="320" width="136" height="110" rx="8" class="c-enl"/>
+<text x="818" y="346" class="t t-s t-b k-enl" text-anchor="middle">Acierto (HIT)</text>
+<text x="818" y="368" class="t t-s" text-anchor="middle">1 ida a Redis</text>
+<text x="818" y="392" class="t t-xs t-m" text-anchor="middle">≈ 0 MS EN LA</text>
+<text x="818" y="406" class="t t-xs t-m" text-anchor="middle">PRÁCTICA</text>
+</svg></div><figcaption><b>Cache-aside, paso a paso.</b> Cuatro participantes: el cliente, el servicio de pedidos, Redis y la base de datos. Arriba, la primera lectura, un fallo: ① el cliente pide <code>GET /api/v1/productos/88</code>; ② el servicio pide <code>GET producto:88</code>; ③ Redis responde que no existe (en naranja); ④ el servicio consulta la base, que tarda 200 ms; ⑤ recibe la fila; ⑥ la guarda con <code>SET producto:88 … EX 60</code>; ⑦ responde <code>200</code> con <code>X-Cache: MISS</code>. Debajo de la línea punteada, la segunda lectura, un acierto: ⑧ la misma petición; ⑨ <code>GET producto:88</code>; ⑩ Redis devuelve el valor (en verde); ⑪ el servicio responde <code>200</code> con <code>X-Cache: HIT</code>, sin tocar la base. A la derecha, el costo de cada camino.</figcaption></figure><div class="prose"><p>Las otras dos estrategias ponen la caché en el camino de las escrituras. En <b>write-through</b> (escritura a través), cada vez que el servicio cambia un dato lo escribe en la base y en la caché en la misma operación. La caché está siempre al día, y el primer lector después del cambio ya encuentra el valor nuevo. A cambio, cada escritura cuesta dos, y se llenan de datos que quizá nadie lea. En <b>write-behind</b> (escritura por detrás), también llamada <i>write-back</i>, el servicio escribe solo en la caché y un proceso aparte pasa los cambios a la base después, en lote. Es la escritura más rápida, y la más arriesgada: si la caché se cae antes de vaciar el lote, los cambios se pierden.</p></div><figure class="fig fig-comparacion" id="10-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="Tres estrategias para escribir cuando hay caché. Tres columnas. Cache-aside: el servicio escribe en la base y borra la clave; la próxima lectura la recarga; la caché puede estar vacía pero casi nunca miente; es la más usada. Write-through: el servicio escribe en la base y en la caché en la misma operación; la caché siempre está al día, pero cada escritura cuesta dos y se guardan datos que quizá nadie lea. Write-behind: el servicio escribe solo en la caché y un proceso pasa los cambios a la base después, en lote; es la escritura más rápida, pero si la caché se cae antes del vaciado, los cambios se pierden. Debajo, una fila con qué ve el lector justo después de cambiar el precio del Parlante modelo D de 79.90 a 74.90.">
+<defs>
+<marker id="f10d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="14" y="14" width="284" height="40" rx="8" class="c-enl"/>
+<text x="156" y="40" class="t t-b k-enl" text-anchor="middle">Cache-aside (al lado)</text>
+<rect x="308" y="14" width="284" height="40" rx="8" class="c-red"/>
+<text x="450" y="40" class="t t-b k-red" text-anchor="middle">Write-through (a través)</text>
+<rect x="602" y="14" width="284" height="40" rx="8" class="d-sis"/>
+<text x="744" y="40" class="t t-b k-sis" text-anchor="middle">Write-behind (por detrás)</text>
+<rect x="34" y="76" width="96" height="34" rx="6" class="caja"/>
+<text x="82" y="98" class="t t-s" text-anchor="middle">servicio</text>
+<rect x="190" y="70" width="90" height="28" rx="6" class="c-tra"/>
+<text x="235" y="89" class="t t-s k-tra" text-anchor="middle">caché</text>
+<rect x="190" y="112" width="90" height="28" rx="6" class="d-sis"/>
+<text x="235" y="131" class="t t-s k-sis" text-anchor="middle">base</text>
+<path d="M130 100L186 126" class="ln" marker-end="url(#f10d3-a)"/>
+<path d="M130 86L186 84" class="ln ln-d" marker-end="url(#f10d3-a)"/>
+<text x="140" y="74" class="t t-xs t-mono">DEL</text>
+<text x="128" y="146" class="t t-xs t-mono">UPDATE</text>
+<rect x="328" y="76" width="96" height="34" rx="6" class="caja"/>
+<text x="376" y="98" class="t t-s" text-anchor="middle">servicio</text>
+<rect x="484" y="70" width="90" height="28" rx="6" class="c-tra"/>
+<text x="529" y="89" class="t t-s k-tra" text-anchor="middle">caché</text>
+<rect x="484" y="112" width="90" height="28" rx="6" class="d-sis"/>
+<text x="529" y="131" class="t t-s k-sis" text-anchor="middle">base</text>
+<path d="M424 100L480 126" class="ln" marker-end="url(#f10d3-a)"/>
+<path d="M424 86L480 84" class="ln" marker-end="url(#f10d3-a)"/>
+<text x="434" y="74" class="t t-xs t-mono">SET</text>
+<text x="422" y="146" class="t t-xs t-mono">UPDATE</text>
+<rect x="622" y="76" width="96" height="34" rx="6" class="caja"/>
+<text x="670" y="98" class="t t-s" text-anchor="middle">servicio</text>
+<rect x="778" y="70" width="90" height="28" rx="6" class="c-tra"/>
+<text x="823" y="89" class="t t-s k-tra" text-anchor="middle">caché</text>
+<rect x="778" y="112" width="90" height="28" rx="6" class="d-sis"/>
+<text x="823" y="131" class="t t-s k-sis" text-anchor="middle">base</text>
+<path d="M718 88L774 84" class="ln" marker-end="url(#f10d3-a)"/>
+<path d="M823 98V108" class="ln ln-d" marker-end="url(#f10d3-a)"/>
+<text x="728" y="74" class="t t-xs t-mono">SET</text>
+<text x="700" y="148" class="t t-xs t-m">DESPUÉS, EN LOTE</text>
+<text x="30" y="180" class="t t-s">Escribe en la base y borra la clave.</text>
+<text x="30" y="198" class="t t-s">La próxima lectura la recarga.</text>
+<text x="324" y="180" class="t t-s">Escribe en la base y en la caché,</text>
+<text x="324" y="198" class="t t-s">en la misma operación.</text>
+<text x="618" y="180" class="t t-s">Escribe solo en la caché; otro</text>
+<text x="618" y="198" class="t t-s">proceso pasa los cambios a la base.</text>
+<text x="30" y="232" class="t t-s k-enl t-b">+ simple; la caché casi nunca miente</text>
+<text x="30" y="252" class="t t-s" style="fill:var(--warm)">− el primer lector paga la consulta</text>
+<text x="324" y="232" class="t t-s k-enl t-b">+ la caché siempre está al día</text>
+<text x="324" y="252" class="t t-s" style="fill:var(--warm)">− cada escritura cuesta dos;</text>
+<text x="324" y="270" class="t t-s" style="fill:var(--warm)">  guarda datos que nadie lee</text>
+<text x="618" y="232" class="t t-s k-enl t-b">+ la escritura más rápida</text>
+<text x="618" y="252" class="t t-s" style="fill:var(--warm)">− si la caché cae antes del lote,</text>
+<text x="618" y="270" class="t t-s" style="fill:var(--warm)">  el cambio se pierde</text>
+<path d="M14 300H886" class="ln"/>
+<text x="14" y="326" class="t t-xs t-m">JUSTO DESPUÉS DE CAMBIAR EL PRECIO DEL PRODUCTO 88 DE 79.90 A 74.90</text>
+<text x="30" y="354" class="t t-s t-mono">caché: (vacía)  base: 74.90</text>
+<text x="30" y="374" class="t t-s">el siguiente lee 74.90 de la base</text>
+<text x="324" y="354" class="t t-s t-mono">caché: 74.90  base: 74.90</text>
+<text x="324" y="374" class="t t-s">el siguiente lee 74.90 de la caché</text>
+<text x="618" y="354" class="t t-s t-mono">caché: 74.90  base: 79.90</text>
+<text x="618" y="374" class="t t-s">un reporte que lea la base ve 79.90</text>
+<text x="450" y="406" class="t t-s t-m" text-anchor="middle">En el proyecto: cambiar_precio_invalidando, cambiar_precio_write_through y EscrituraDiferida, en catalogo.py.</text>
+</svg></div><figcaption><b>Tres estrategias para escribir cuando hay caché.</b> Tres columnas: <i>cache-aside</i> (en verde), <i>write-through</i> (en azul) y <i>write-behind</i> (en naranja). En cada una, un pequeño esquema con el servicio, la caché y la base y las flechas de lo que se escribe (<code>DEL</code> y <code>UPDATE</code>; <code>SET</code> y <code>UPDATE</code>; solo <code>SET</code>, y la base «después, en lote»), con sus ventajas y desventajas. La última fila muestra qué ve el lector justo después de cambiar el precio del producto 88 de 79.90 a 74.90: con <i>cache-aside</i>, la caché vacía y la base en 74.90; con <i>write-through</i>, las dos en 74.90; con <i>write-behind</i>, la caché en 74.90 y la base todavía en 79.90.</figcaption></figure><div class="prose"><p>Con <i>cache-aside</i>, lo correcto al escribir es <b>borrar</b> la clave, no actualizarla: <code>cambiar_precio_invalidando()</code> hace el <code>UPDATE</code> en la base y luego <code>DEL producto:88</code>. Si en lugar de borrarla la actualizaras, dos escrituras simultáneas podrían terminar en distinto orden en la base y en la caché, y la caché quedaría con el precio equivocado hasta que venza. Borrar es más seguro: lo peor que puede pasar es que el siguiente lector pague una consulta.</p><p>El <i>cache-aside</i> lo escribe uno mismo con cualquier cliente de Redis (redis-py, Lettuce, ioredis). El <i>write-through</i> y el <i>write-behind</i> vienen hechos en cachés que se integran con la base, como Hazelcast o Apache Ignite.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La primera lectura va a la base; la segunda, no</h3></div><p>Vas a levantar el servicio del capítulo, pedir dos veces el Parlante modelo D y leer las cabeceras <code>X-Cache</code> y <code>X-Tiempo-Ms</code>. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado, como en el <a href="01-que-hace-un-servidor.html">capítulo 1</a>, y dos terminales abiertas en la carpeta del proyecto. En la primera, deja corriendo el servidor (puerto 8000, o el de la variable <code>PUERTO</code>):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap10_caches_y_segundo_plano.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -i http://127.0.0.1:8000/api/v1/productos/88</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i http://127.0.0.1:8000/api/v1/productos/88</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -i http://127.0.0.1:8000/api/v1/productos/88</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i http://127.0.0.1:8000/api/v1/productos/88</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara las cabeceras de las dos respuestas.</span></li><li><span>Mira lo que imprimió el servidor en la primera terminal.</span></li><li><span>Espera un minuto y repite el comando una vez más.</span></li></ol><p><b>Qué observar:</b> la primera respuesta trae <code>X-Cache: MISS</code> y <code>X-Tiempo-Ms: 201</code>: el servicio no encontró la clave, consultó la base (que el proyecto hace tardar 200 ms a propósito) y guardó el resultado. La segunda trae <code>X-Cache: HIT</code> y <code>X-Tiempo-Ms: 0</code>, con el mismo cuerpo. Pasado el minuto, la clave venció (su TTL era de 60 s) y vuelve a salir <code>MISS</code>. Los milisegundos pueden variar en uno o dos según la máquina. Las URL usan <code>127.0.0.1</code> y no <code>localhost</code> para que Windows no pruebe primero IPv6 y sume una espera que no es del servidor.</p></div></section>
+<section><h2>Invalidar: TTL, eventos y el problema de la estampida</h2><div class="prose"><p>Hay una frase que se repite en todos los equipos de backend: «En informática hay solo dos cosas difíciles: invalidar la caché y ponerles nombre a las cosas». Se le atribuye a Phil Karlton, que trabajó en Netscape, y Martin Fowler la recoge en su sitio. <b>Invalidar</b> (<i>invalidate</i>) es quitar de la caché una copia que ya no coincide con el original, y es difícil porque el original cambia en un lugar y las copias viven en otros.</p><p>Hay dos formas básicas, y casi siempre se usan juntas:</p><ul><li><b>Por tiempo.</b> Cada clave se guarda con un <b>tiempo de vida</b> (<i>time to live</i>, TTL), y al vencer desaparece sola. Es simple y no depende de que nadie se acuerde de nada. Su costo es la <b>ventana de inconsistencia</b>: durante el TTL, alguien puede ver el dato viejo. En el proyecto, si alguien cambia el precio directamente en la base sin tocar la caché, la prueba <code>test_sin_invalidar_la_cache_sirve_el_precio_viejo_hasta_que_vence</code> muestra que el viejo se sigue sirviendo hasta el segundo 60.</li><li><b>Por evento.</b> Quien cambia el dato avisa, y la clave se borra en ese momento. Puede ser el mismo servicio, con el <code>DEL</code> de <i>cache-aside</i>, o un mensaje que publica el servicio y escuchan todos los que tienen copias (la mensajería se ve en el <a href="20-mensajeria.html">capítulo 20</a>). Es más fresco y más frágil: si un camino de escritura olvida avisar, la copia vieja queda hasta que algo la borre.</li></ul><p>Lo habitual es combinar las dos: invalidar por evento cada vez que se puede y poner un TTL de todos modos, como red de seguridad. Si un aviso se pierde, el error dura un minuto y no para siempre.</p><p>El TTL trae su propio problema. Imagina que el Parlante modelo D se pide 200 veces por segundo y su clave vence. La siguiente petición no la encuentra y va a la base, que tarda 300 ms. Durante esos 300 ms siguen llegando peticiones, y ninguna encuentra la clave, porque la primera todavía no terminó de recargarla. Todas van a la base: 200 por segundo por 0,3 segundos son 60 consultas idénticas a la vez. Es la <b>estampida de la caché</b> (<i>cache stampede</i>), también llamada <i>dog-piling</i> o, en su forma general, el problema de la <b>manada atronadora</b> (<i>thundering herd</i>). Con una clave muy popular y una consulta lenta, puede tumbar la base justo cuando la caché debía protegerla.</p></div><figure class="fig fig-esquema" id="10-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="La estampida de la caché. Dos paneles con la misma línea de tiempo y la clave producto:88 que vence en t igual a cero. Arriba, sin protección: llegan peticiones cada 5 milisegundos, todas las que llegan durante los 300 milisegundos de la primera consulta encuentran la clave vacía y van a la base: 60 consultas que se amontonan sobre la base de datos (el dibujo muestra una de cada dos); recién en t igual a 300 la clave vuelve y las siguientes aciertan. Abajo, con candado: la primera petición toma el candado con SET NX y consulta la base; las demás esperan el valor nuevo; la base recibe una sola consulta.">
+<defs>
+<marker id="f10d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f10d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="20" y="26" class="t t-b">Sin protección: 200 peticiones por segundo, consulta de 300 ms</text>
+<path d="M80 120H860" class="ln"/>
+<path d="M80 40V176" class="ln ln-d"/>
+<text x="84" y="52" class="t t-xs t-m">VENCE producto:88</text>
+<path d="M500 60V176" class="ln ln-d"/>
+<text x="504" y="72" class="t t-xs t-m">VUELVE LA CLAVE</text>
+<g style="fill:var(--warm)">
+<circle cx="80" cy="120" r="3"/><circle cx="94" cy="120" r="3"/><circle cx="108" cy="120" r="3"/><circle cx="122" cy="120" r="3"/><circle cx="136" cy="120" r="3"/><circle cx="150" cy="120" r="3"/><circle cx="164" cy="120" r="3"/><circle cx="178" cy="120" r="3"/><circle cx="192" cy="120" r="3"/><circle cx="206" cy="120" r="3"/><circle cx="220" cy="120" r="3"/><circle cx="234" cy="120" r="3"/><circle cx="248" cy="120" r="3"/><circle cx="262" cy="120" r="3"/><circle cx="276" cy="120" r="3"/><circle cx="290" cy="120" r="3"/><circle cx="304" cy="120" r="3"/><circle cx="318" cy="120" r="3"/><circle cx="332" cy="120" r="3"/><circle cx="346" cy="120" r="3"/><circle cx="360" cy="120" r="3"/><circle cx="374" cy="120" r="3"/><circle cx="388" cy="120" r="3"/><circle cx="402" cy="120" r="3"/><circle cx="416" cy="120" r="3"/><circle cx="430" cy="120" r="3"/><circle cx="444" cy="120" r="3"/><circle cx="458" cy="120" r="3"/><circle cx="472" cy="120" r="3"/><circle cx="486" cy="120" r="3"/>
+</g>
+<g style="fill:var(--good)">
+<circle cx="500" cy="120" r="3"/><circle cx="514" cy="120" r="3"/><circle cx="528" cy="120" r="3"/><circle cx="542" cy="120" r="3"/><circle cx="556" cy="120" r="3"/><circle cx="570" cy="120" r="3"/><circle cx="584" cy="120" r="3"/><circle cx="598" cy="120" r="3"/><circle cx="612" cy="120" r="3"/><circle cx="626" cy="120" r="3"/><circle cx="640" cy="120" r="3"/><circle cx="654" cy="120" r="3"/><circle cx="668" cy="120" r="3"/><circle cx="682" cy="120" r="3"/><circle cx="696" cy="120" r="3"/>
+</g>
+<path d="M80 124L440 162M150 124L445 162M220 124L450 162M290 124L455 162M360 124L460 162M430 124L465 162M486 124L470 162" style="stroke:var(--warm);stroke-width:1.2;fill:none" marker-end="url(#f10d4-a)"/>
+<rect x="380" y="164" width="170" height="30" rx="7" class="d-sis"/>
+<text x="465" y="184" class="t t-s t-b k-sis" text-anchor="middle">base: 60 consultas a la vez</text>
+<text x="600" y="150" class="t t-s">las verdes aciertan:</text>
+<text x="600" y="166" class="t t-s">ya hay valor en la caché</text>
+<text x="80" y="140" class="t t-xs t-m">0 MS</text>
+<text x="504" y="140" class="t t-xs t-m">300 MS</text>
+<path d="M20 214H880" class="ln"/>
+<text x="20" y="242" class="t t-b">Con candado (SET candado:producto:88 1 NX EX 5)</text>
+<path d="M80 320H860" class="ln"/>
+<path d="M80 254V376" class="ln ln-d"/>
+<path d="M500 274V376" class="ln ln-d"/>
+<circle cx="80" cy="320" r="4" style="fill:var(--warm)"/>
+<g style="fill:var(--accent)">
+<circle cx="94" cy="320" r="3"/><circle cx="108" cy="320" r="3"/><circle cx="122" cy="320" r="3"/><circle cx="136" cy="320" r="3"/><circle cx="150" cy="320" r="3"/><circle cx="164" cy="320" r="3"/><circle cx="178" cy="320" r="3"/><circle cx="192" cy="320" r="3"/><circle cx="206" cy="320" r="3"/><circle cx="220" cy="320" r="3"/><circle cx="234" cy="320" r="3"/><circle cx="248" cy="320" r="3"/><circle cx="262" cy="320" r="3"/><circle cx="276" cy="320" r="3"/><circle cx="290" cy="320" r="3"/><circle cx="304" cy="320" r="3"/><circle cx="318" cy="320" r="3"/><circle cx="332" cy="320" r="3"/><circle cx="346" cy="320" r="3"/><circle cx="360" cy="320" r="3"/><circle cx="374" cy="320" r="3"/><circle cx="388" cy="320" r="3"/><circle cx="402" cy="320" r="3"/><circle cx="416" cy="320" r="3"/><circle cx="430" cy="320" r="3"/><circle cx="444" cy="320" r="3"/><circle cx="458" cy="320" r="3"/><circle cx="472" cy="320" r="3"/><circle cx="486" cy="320" r="3"/>
+</g>
+<g style="fill:var(--good)">
+<circle cx="500" cy="320" r="3"/><circle cx="514" cy="320" r="3"/><circle cx="528" cy="320" r="3"/><circle cx="542" cy="320" r="3"/><circle cx="556" cy="320" r="3"/><circle cx="570" cy="320" r="3"/><circle cx="584" cy="320" r="3"/><circle cx="598" cy="320" r="3"/><circle cx="612" cy="320" r="3"/><circle cx="626" cy="320" r="3"/><circle cx="640" cy="320" r="3"/><circle cx="654" cy="320" r="3"/><circle cx="668" cy="320" r="3"/><circle cx="682" cy="320" r="3"/><circle cx="696" cy="320" r="3"/>
+</g>
+<path d="M82 324L440 362" style="stroke:var(--warm);stroke-width:1.5;fill:none" marker-end="url(#f10d4-a)"/>
+<path d="M120 304C250 280 400 280 494 300" style="stroke:var(--accent);stroke-width:1.2;fill:none;stroke-dasharray:4 3" marker-end="url(#f10d4-b)"/>
+<text x="180" y="282" class="t t-s" style="fill:var(--accent)">las demás esperan el valor nuevo</text>
+<rect x="380" y="364" width="170" height="30" rx="7" class="d-sis"/>
+<text x="465" y="384" class="t t-s t-b k-sis" text-anchor="middle">base: 1 consulta</text>
+<text x="600" y="352" class="t t-s">la primera gana el candado</text>
+<text x="600" y="368" class="t t-s">y recarga la clave</text>
+</svg></div><figcaption><b>La estampida de la caché.</b> Dos paneles con la misma línea de tiempo y la clave <code>producto:88</code> que vence en t = 0. Arriba, sin protección: cada punto es una petición; las naranjas, que llegan durante los 300 ms de la primera consulta, encuentran la clave vacía y sus flechas se amontonan sobre la base («60 consultas a la vez»); desde los 300 ms vuelve la clave y las verdes aciertan. Abajo, con candado: la primera petición (naranja) gana el candado con <code>SET candado:producto:88 1 NX EX 5</code> y es la única que consulta la base; las azules esperan el valor nuevo, y la base recibe una consulta.</figcaption></figure><div class="prose"><p>Hay tres defensas conocidas:</p><ul><li><b>Un candado</b> (<i>lock</i>), también llamado coalescencia de peticiones. La primera petición que no encuentra la clave toma un candado y recarga; las demás esperan el valor nuevo, o sirven el viejo si todavía lo tienen. En Redis, el candado es una clave con <code>NX</code> (solo si no existe) y un TTL corto, para que se libere solo si quien lo tomó se cae: <code>SET candado:producto:88 1 NX EX 5</code>. Go tiene esta idea en el paquete <code>singleflight</code>, y el artículo de Facebook sobre su uso de Memcached (Nishtala y otros, NSDI 2013) la describe con el nombre de <i>leases</i>.</li><li><b>La recarga anticipada.</b> Alguien recarga la clave un poco antes de que venza, y nadie la encuentra vacía. Puede hacerlo una tarea periódica o la misma petición, con una probabilidad que crece al acercarse el vencimiento: es la <b>expiración temprana probabilística</b> que Vattani, Chierichetti y Lowenstein analizaron en un artículo de VLDB en 2015.</li><li><b>TTL con algo de azar.</b> Si mil claves se cargaron a la vez con el mismo TTL, vencerán a la vez. Sumarle a cada una unos segundos al azar reparte los vencimientos. Es la misma idea del <i>jitter</i> en los reintentos, que se ve en el <a href="22-resiliencia.html">capítulo 22</a>.</li></ul></div><div class="lab" id="10-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una estampida: vence la clave más popular y mira la base de datos</h3></div><p class="hint">Mueve las peticiones por segundo y lo que tarda la consulta, y elige la protección: ninguna, un candado o la recarga anticipada. Mira cuántas peticiones van a la base, el pico de consultas simultáneas y cuánto espera en promedio cada petición. Empieza con 200 peticiones por segundo y 300 ms, y duplica cada control por separado.</p><style>
+[id="10-lab-2"] .b10e-svg{width:100%;height:auto;display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:10px 0}
+[id="10-lab-2"] .b10e-svg text{font:500 11px var(--f-mono);fill:var(--muted)}
+[id="10-lab-2"] .b10e-svg .b10e-tit{font:700 11px var(--f-display);fill:var(--ink)}
+[id="10-lab-2"] .b10e-eje{stroke:var(--line);stroke-width:1}
+[id="10-lab-2"] .b10e-cola{fill:var(--warm);opacity:.85}
+[id="10-lab-2"] .b10e-ok{fill:var(--good)}
+[id="10-lab-2"] .b10e-espera{fill:var(--accent)}
+[id="10-lab-2"] .b10e-area{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1.5}
+[id="10-lab-2"] .b10e-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 6px}
+[id="10-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Simulación determinista, con las mismas reglas que <code>estampida.py</code>: las peticiones del Parlante modelo D llegan parejas durante un segundo, la clave <code>producto:88</code> vence en t = 0 y cada consulta a la base tarda lo que diga el control.</p>
+<div class="ctls">
+  <label class="ctl" for="b10e-rps">Peticiones por segundo <output id="b10e-rps-o">200</output>
+    <input type="range" id="b10e-rps" min="50" max="1000" step="50" value="200">
+  </label>
+  <label class="ctl" for="b10e-ms">La consulta a la base tarda (ms) <output id="b10e-ms-o">300</output>
+    <input type="range" id="b10e-ms" min="50" max="1000" step="50" value="300">
+  </label>
+</div>
+<span class="b10e-rot">Protección contra la estampida</span>
+<div class="btns" id="b10e-est" role="group" aria-label="Estrategia">
+  <button type="button" data-e="ninguna" aria-pressed="true">ninguna</button>
+  <button type="button" data-e="candado" aria-pressed="false">candado (SET NX)</button>
+  <button type="button" data-e="anticipado" aria-pressed="false">recarga anticipada</button>
+</div>
+<svg class="b10e-svg" id="b10e-svg" viewBox="0 0 640 250" role="img" aria-label="Línea de tiempo de un segundo: arriba, cada petición como un punto; abajo, cuántas consultas hay a la vez en la base de datos."></svg>
+<div class="legend">
+  <span><i style="background:var(--warm)"></i>fue a la base</span>
+  <span><i style="background:var(--accent)"></i>esperó el valor nuevo</span>
+  <span><i style="background:var(--good)"></i>acierto en la caché</span>
+</div>
+<div class="readout texto" id="b10e-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La estampida, simulada y con hilos de verdad</h3></div><p>Vas a correr la demo del capítulo, que repite la estampida del laboratorio con las mismas reglas y luego la provoca con 50 hilos reales contra la caché y la base lenta del proyecto. Necesitas el proyecto con su entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap10_caches_y_segundo_plano.demo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap10_caches_y_segundo_plano</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la salida de la demo, busca el bloque «Estampida simulada» y compara sus tres filas con lo que muestra el laboratorio con 200 peticiones por segundo y 300 ms.</span></li><li><span>Mira el bloque siguiente, «Estampida con 50 hilos de verdad».</span></li><li><span>Abre <code>cap10_caches_y_segundo_plano/estampida.py</code> y busca en <code>con_hilos</code> la línea con <code>nx=True</code>.</span></li></ol><p><b>Qué observar:</b> la simulación da 60 consultas, 60 simultáneas y una espera media de 90 ms sin protección; 1 consulta y 45,75 ms de espera media con candado; 1 consulta y 0 ms con recarga anticipada: las mismas cifras del laboratorio. Con hilos de verdad, los 50 hilos que arrancan a la vez frente a la caché vacía hacen 50 consultas; con el candado, una. La línea con <code>nx=True</code> es la que decide quién gana: <code>set</code> con <code>nx</code> devuelve <code>True</code> solo para el primero, como el <code>SET … NX</code> de Redis. Las pruebas deberían terminar con <code>17 passed</code>.</p></div></section>
+<section><h2>Colas de tareas: Sidekiq, Celery, BullMQ y sus equivalentes</h2><div class="prose"><p>Cachear evita repetir trabajo. La otra mitad del capítulo trata de no hacer esperar a nadie por un trabajo que no tiene que estar listo ya. Cuando Renata paga su pedido, el servicio tiene que hacer varias cosas: guardar el pedido, mandarle un correo de confirmación, avisarle a Natalia Herrera, del equipo de datos, que hubo una venta, generar la factura en PDF. Solo la primera tiene que pasar antes de responderle. Las demás pueden pasar un segundo o un minuto después, y si alguna falla, el pedido igual existe.</p></div><div class="analogia"><b>Imagínalo así</b><p>En una pizzería, quien atiende el teléfono no amasa la pizza mientras el cliente espera en la línea. Anota el pedido en un papel, lo cuelga en el riel de la cocina y le dice al cliente «en 30 minutos está». Los cocineros toman los papeles del riel en orden, uno por uno. Si hay mucho trabajo, se suman cocineros; si un horno se apaga, el papel vuelve al riel. El teléfono queda libre para la siguiente llamada.</p></div><div class="prose"><p>Una <b>cola de tareas</b> (<i>task queue</i> o <i>job queue</i>) es ese riel. El servicio <b>encola</b> (<i>enqueue</i>) una tarea, un mensaje con el nombre de la función y sus argumentos, y sigue con lo suyo. Uno o varios <b>trabajadores</b> (<i>workers</i>), procesos aparte, toman las tareas de la cola y las ejecutan. La cola vive fuera de los dos, normalmente en Redis, en RabbitMQ o en la propia base de datos, para que las tareas sobrevivan a un reinicio y para que muchos trabajadores en muchas máquinas puedan tomarlas.</p><p>Cada ecosistema tiene la suya, y se parecen mucho:</p><div class="tbl"><table><thead><tr><th>Lenguaje</th><th>Cola de tareas</th><th>Dónde guarda las tareas</th></tr></thead><tbody><tr><td>Ruby</td><td><b>Sidekiq</b> (Mike Perham, 2012), antes Resque</td><td>Redis</td></tr><tr><td>Python</td><td><b>Celery</b> (2009), RQ, Dramatiq, Huey</td><td>RabbitMQ o Redis (Celery), Redis (RQ)</td></tr><tr><td>JavaScript y TypeScript</td><td><b>BullMQ</b>, sucesora de Bull</td><td>Redis</td></tr><tr><td>Java</td><td>JobRunr, Quartz, o Spring con una cola de mensajes</td><td>una base de datos o un broker</td></tr><tr><td>C#</td><td>Hangfire</td><td>SQL Server, PostgreSQL o Redis</td></tr><tr><td>PHP</td><td>las colas de Laravel</td><td>Redis, una base de datos o Amazon SQS</td></tr><tr><td>Go</td><td>Asynq, River</td><td>Redis (Asynq), PostgreSQL (River)</td></tr><tr><td>Elixir</td><td>Oban</td><td>PostgreSQL</td></tr></tbody></table></div><p>En Celery, una tarea se declara con un decorador y se encola con <code>.delay()</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">@app.task(autoretry_for=(ConnectionError,), retry_backoff=True, max_retries=3)</span>
+<span class="ln">def enviar_confirmacion(pedido_id, para, total):</span>
+<span class="ln">    servidor_de_correo.enviar(para, f"Recibimos tu pedido {pedido_id}", ...)</span>
+<span class="ln"></span>
+<span class="ln">enviar_confirmacion.delay(60234, "renata.ortiz1042@ejemplo.com", "90.80")   # vuelve enseguida</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y en BullMQ, con TypeScript, la misma idea con otro nombre:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">const cola = new Queue('correos', { connection });</span>
+<span class="ln">await cola.add('enviar-confirmacion', { pedidoId: 60234, total: '90.80' },</span>
+<span class="ln">               { attempts: 3, backoff: { type: 'exponential', delay: 1000 } });</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El proyecto trae una versión mínima, <code>cola_tareas.py</code>, que vive en la memoria del proceso y lo dice. No sobrevive a un reinicio ni reparte tareas entre máquinas, pero respeta las cuatro reglas que comparten todas las colas de la tabla:</p><ul><li><code>encolar()</code> devuelve enseguida el número de la tarea: quien encola no espera.</li><li>Un trabajador toma la tarea y ejecuta la función registrada con ese nombre (el decorador <code>@cola.tarea("enviar-confirmacion")</code> hace lo que <code>@app.task</code> en Celery).</li><li>Si la función lanza una excepción, la tarea se <b>reintenta con espera exponencial</b> (<i>exponential backoff</i>): 1 s, 2 s, 4 s. Así un servidor de correo que se cayó un momento no recibe una lluvia de reintentos.</li><li>Después del último intento fallido, la tarea va a la <b>cola de muertos</b> (<i>dead letter queue</i>, DLQ), donde espera a que una persona la mire. Nunca se pierde en silencio.</li></ul><p>Hay una quinta regla que ninguna cola puede cumplir por ti: <b>la tarea tiene que poder ejecutarse dos veces sin daño</b>. Si el trabajador manda el correo y se cae antes de marcar la tarea como hecha, la cola la entrega de nuevo, y Renata recibe dos correos. Casi todas las colas garantizan «al menos una vez», no «exactamente una vez». Cómo se diseña una operación que se puede repetir sin efectos duplicados, la <b>idempotencia</b>, es el tema del <a href="16-idempotencia.html">capítulo 16</a>.</p></div></section>
+<section><h2>Tareas programadas y el cuidado con varias réplicas</h2><div class="prose"><p>Algunas tareas no las dispara una petición, sino el reloj: el reporte de ventas de cada día a las 02:00, la limpieza de las claves de idempotencia vencidas, el recordatorio a quien dejó un carrito abandonado. Son <b>tareas programadas</b> (<i>scheduled jobs</i>).</p><p>La herramienta clásica es <b>cron</b>, el planificador de Unix, que lee una tabla con una línea por tarea: <code>0 2 * * *</code> significa «a los 0 minutos de las 2, todos los días, todos los meses, cualquier día de la semana». Cada framework tiene su versión: Celery Beat, la anotación <code>@Scheduled</code> de Spring, el <code>schedule</code> de Laravel, los <code>node-cron</code> de Node, y en Kubernetes el objeto <code>CronJob</code>, que arranca un contenedor a la hora indicada (los contenedores y Kubernetes están en <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>).</p><p>El problema aparece al escalar. Mientras el servicio corría en una sola máquina, su cron mandaba el reporte una vez. Pero en el capítulo de arquitecturas distribuidas el servicio pasó a correr en varias réplicas, y cada réplica es una copia exacta, con su propio cron. A las 02:00 despiertan todas, y Diego recibe el reporte de ventas dos, tres o cuatro veces. Con un reporte es una molestia; con «cobrar las suscripciones del mes», es un desastre.</p></div><figure class="fig fig-esquema" id="10-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 340" style="min-width:760px" role="img" aria-label="Una tarea programada con dos réplicas. A la izquierda, sin coordinación: la réplica A y la réplica B tienen cada una su cron, a las 02:00 las dos despiertan y las dos mandan el reporte de ventas: Diego recibe dos correos iguales. A la derecha, con un turno en la base: las dos réplicas despiertan e intentan insertar la fila reporte-ventas-diarias, 2026-10-15T02:00 en la tabla turnos, que tiene esa pareja como clave única; la réplica A llega primero y la inserta, así que manda el reporte; a la réplica B la base le responde que la clave ya existe y no hace nada. Abajo, otras formas de lograr lo mismo: un candado con SET NX EX en Redis, elegir un líder, o un planificador externo como un CronJob de Kubernetes con concurrencyPolicy Forbid.">
+<defs>
+<marker id="f10d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<text x="20" y="26" class="t t-b">Sin coordinación</text>
+<rect x="20" y="44" width="150" height="56" rx="8" class="c-red"/>
+<text x="95" y="68" class="t t-s t-b k-red" text-anchor="middle">réplica A</text>
+<text x="95" y="88" class="t t-xs t-mono" text-anchor="middle">cron: 0 2 * * *</text>
+<rect x="20" y="124" width="150" height="56" rx="8" class="c-red"/>
+<text x="95" y="148" class="t t-s t-b k-red" text-anchor="middle">réplica B</text>
+<text x="95" y="168" class="t t-xs t-mono" text-anchor="middle">cron: 0 2 * * *</text>
+<rect x="250" y="84" width="150" height="56" rx="8" class="caja"/>
+<text x="325" y="108" class="t t-s t-b" text-anchor="middle">correo de Diego</text>
+<text x="325" y="128" class="t t-s" style="fill:var(--warm)" text-anchor="middle">2 reportes iguales</text>
+<path d="M170 72L246 104" class="ln" style="stroke:var(--warm)" marker-end="url(#f10d6-w)"/>
+<path d="M170 152L246 122" class="ln" style="stroke:var(--warm)" marker-end="url(#f10d6-w)"/>
+<path d="M440 20V220" class="ln ln-d"/>
+<text x="470" y="26" class="t t-b">Con un turno en la base</text>
+<rect x="470" y="44" width="150" height="56" rx="8" class="c-red"/>
+<text x="545" y="68" class="t t-s t-b k-red" text-anchor="middle">réplica A</text>
+<text x="545" y="88" class="t t-xs t-m" text-anchor="middle">INSERT… LLEGA PRIMERO</text>
+<rect x="470" y="124" width="150" height="56" rx="8" class="c-red"/>
+<text x="545" y="148" class="t t-s t-b k-red" text-anchor="middle">réplica B</text>
+<text x="545" y="168" class="t t-xs t-m" text-anchor="middle">INSERT… LLEGA DESPUÉS</text>
+<rect x="680" y="70" width="200" height="84" rx="8" class="d-sis"/>
+<text x="780" y="92" class="t t-s t-b k-sis" text-anchor="middle">tabla turnos</text>
+<text x="780" y="110" class="t t-xs t-mono" text-anchor="middle">PRIMARY KEY (tarea, ventana)</text>
+<text x="780" y="132" class="t t-xs t-mono" text-anchor="middle">reporte-ventas-diarias</text>
+<text x="780" y="146" class="t t-xs t-mono" text-anchor="middle">2026-10-15T02:00 · replica-a</text>
+<path d="M620 72L676 96" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f10d6-a)"/>
+<path d="M620 152L676 130" class="ln" marker-end="url(#f10d6-a)"/>
+<text x="640" y="200" class="t t-s" style="fill:var(--warm)">B: IntegrityError, no hace nada</text>
+<text x="640" y="56" class="t t-s" style="fill:var(--good)">A: ok, manda el reporte</text>
+<path d="M20 236H880" class="ln"/>
+<text x="20" y="262" class="t t-xs t-m">OTRAS FORMAS DE QUE CORRA UNA SOLA VEZ</text>
+<rect x="20" y="276" width="270" height="44" rx="8" class="caja"/>
+<text x="155" y="296" class="t t-s t-b" text-anchor="middle">un candado en Redis</text>
+<text x="155" y="312" class="t t-xs t-mono" text-anchor="middle">SET tarea:reporte 1 NX EX 600</text>
+<rect x="315" y="276" width="270" height="44" rx="8" class="caja"/>
+<text x="450" y="296" class="t t-s t-b" text-anchor="middle">elegir un líder</text>
+<text x="450" y="312" class="t t-xs t-m" text-anchor="middle">SOLO EL LÍDER CORRE EL CRON</text>
+<rect x="610" y="276" width="270" height="44" rx="8" class="caja"/>
+<text x="745" y="296" class="t t-s t-b" text-anchor="middle">un planificador externo</text>
+<text x="745" y="312" class="t t-xs t-mono" text-anchor="middle">CronJob · concurrencyPolicy: Forbid</text>
+</svg></div><figcaption><b>Una tarea programada con dos réplicas.</b> A la izquierda, sin coordinación: la réplica A y la réplica B, cada una con <code>cron: 0 2 * * *</code>, mandan a las 02:00 el mismo reporte, y el correo de Diego recibe dos (flechas naranjas). A la derecha, con un turno en la base: las dos intentan insertar la fila <code>reporte-ventas-diarias</code>, <code>2026-10-15T02:00</code> en la tabla <code>turnos</code>, cuya clave primaria es esa pareja; A llega primero y manda el reporte (en verde); B recibe <code>IntegrityError</code> y no hace nada. Abajo, otras tres formas de lograr lo mismo: un candado con <code>SET … NX EX</code> en Redis, elegir un líder, o un planificador externo como un <code>CronJob</code> con <code>concurrencyPolicy: Forbid</code>.</figcaption></figure><div class="prose"><p>Hay varias salidas, y todas se reducen a que alguien decida quién corre:</p><ul><li><b>Un turno en la base.</b> Cada réplica intenta insertar una fila con la tarea y su ventana de tiempo, en una tabla donde esa pareja es clave única. Solo la primera lo logra; las demás reciben un error de clave duplicada y no hacen nada. Es lo que hace <code>programadas.py</code>, con SQLite. En PostgreSQL, lo mismo se logra con <code>INSERT … ON CONFLICT DO NOTHING</code> o con un candado consultivo (<code>pg_try_advisory_lock</code>).</li><li><b>Un candado en Redis</b>, como el de la estampida, con un TTL un poco mayor que lo que dura la tarea: <code>SET tarea:reporte 1 NX EX 600</code>. Bibliotecas como ShedLock (Java) lo empaquetan.</li><li><b>Elegir un líder</b> (<i>leader election</i>): las réplicas acuerdan cuál de ellas es la líder, y solo esa corre el cron. Kubernetes ofrece un objeto <code>Lease</code> para eso.</li><li><b>Sacar el cron del servicio.</b> Un planificador externo, uno solo, dispara la tarea: un <code>CronJob</code> de Kubernetes con <code>concurrencyPolicy: Forbid</code>, que no arranca una ejecución si la anterior sigue corriendo, o el programador de tareas del proveedor de nube.</li></ul><p>Y como con las colas, la tarea programada debería ser idempotente de todos modos. Si la réplica que ganó el turno se cae a mitad del reporte, alguien tendrá que volver a correrlo, y es mejor que repetirlo no duplique nada.</p></div><div class="ml"><b>En la práctica</b><p>Las tareas programadas fallan en silencio: si el cron de las 02:00 no corrió, nadie recibe un error. Por eso se vigila la ausencia de una señal: servicios como Healthchecks.io o Cronitor reciben un aviso cada vez que la tarea termina y alertan si no llega a tiempo, y las herramientas de monitoreo hacen lo mismo con una métrica de «última ejecución exitosa».</p></div></section>
+<section><h2>Responder rápido y trabajar después: el correo de confirmación del pedido</h2><div class="prose"><p>Ahora todo junto. Cuando Renata crea un pedido nuevo, el servicio de Diego hace dos cosas: lo guarda y le manda un correo de confirmación. El servidor de correo simulado del proyecto, <code>correo.py</code>, tarda 2 segundos por mensaje, que es poco para un proveedor real con un mal día. Si el servicio manda el correo antes de responder, Renata mira un botón girando durante dos segundos por algo que ni siquiera va a leer en ese momento. Y si el servidor de correo está caído, el pedido falla, aunque el pedido en sí estaba perfecto.</p><p>La alternativa es <b>responder rápido y trabajar después</b>: guardar el pedido, dejar el correo en la cola y responder <code>201 Created</code> de inmediato. Un trabajador lo manda cuando puede, y si falla, lo reintenta.</p></div><figure class="fig fig-flujo" id="10-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 460" style="min-width:760px" role="img" aria-label="Responder rápido y trabajar después. Cinco participantes: Renata en la tienda, el servicio de pedidos, la cola de tareas, el trabajador y el servidor de correo. Uno, Renata envía POST /api/v1/pedidos. Dos, el servicio guarda el pedido 60234. Tres, encola la tarea enviar-confirmacion, lo que tarda milisegundos. Cuatro, responde 201 Created a Renata sin esperar el correo. Después, cinco, el trabajador toma la tarea; seis, la manda al servidor de correo, que tarda 2 segundos; si falla, siete, la tarea vuelve a la cola y se reintenta después de 1, 2 y 4 segundos; tras el último intento fallido va a la cola de muertos para que la mire una persona. A la derecha, las dos fases: lo que espera Renata, milisegundos, y lo que pasa sin ella, segundos.">
+<defs>
+<marker id="f10d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="14" y="14" width="120" height="40" rx="8" class="caja"/>
+<text x="74" y="39" class="t t-s t-b" text-anchor="middle">Renata</text>
+<rect x="164" y="14" width="140" height="40" rx="8" class="c-red"/>
+<text x="234" y="39" class="t t-s t-b k-red" text-anchor="middle">servicio de pedidos</text>
+<rect x="334" y="14" width="120" height="40" rx="8" class="c-tra"/>
+<text x="394" y="39" class="t t-s t-b k-tra" text-anchor="middle">cola de tareas</text>
+<rect x="484" y="14" width="120" height="40" rx="8" class="c-enl"/>
+<text x="544" y="39" class="t t-s t-b k-enl" text-anchor="middle">trabajador</text>
+<rect x="634" y="14" width="120" height="40" rx="8" class="d-sis"/>
+<text x="694" y="39" class="t t-s t-b k-sis" text-anchor="middle">servidor de correo</text>
+<path d="M74 54V440" class="vida"/>
+<path d="M234 54V440" class="vida"/>
+<path d="M394 54V440" class="vida"/>
+<path d="M544 54V440" class="vida"/>
+<path d="M694 54V440" class="vida"/>
+<path d="M74 86H230" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="82" y="80" class="t t-s t-mono">① POST /api/v1/pedidos</text>
+<rect x="224" y="94" width="20" height="26" rx="3" class="c-red"/>
+<text x="250" y="112" class="t t-s">② guarda el pedido 60234</text>
+<path d="M234 136H390" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="244" y="130" class="t t-s t-mono">③ encolar(…)</text>
+<path d="M230 164H78" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f10d5-a)"/>
+<text x="84" y="158" class="t t-s t-mono">④ 201 Created</text>
+<path d="M14 186H760" class="ln ln-d"/>
+<text x="20" y="204" class="t t-xs t-m">RENATA YA TIENE SU RESPUESTA; LO QUE SIGUE PASA SIN ELLA</text>
+<path d="M394 232H540" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="404" y="226" class="t t-s t-mono">⑤ toma la tarea</text>
+<path d="M544 262H690" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="554" y="256" class="t t-s t-mono">⑥ enviar(…)</text>
+<rect x="684" y="268" width="20" height="40" rx="3" class="d-sis"/>
+<text x="710" y="292" class="t t-s">2 s</text>
+<path d="M690 320H548" class="ln" style="stroke:var(--warm)" marker-end="url(#f10d5-w)"/>
+<text x="560" y="314" class="t t-s" style="fill:var(--warm)">ConnectionError</text>
+<path d="M540 346H398" class="ln" style="stroke:var(--warm)" marker-end="url(#f10d5-w)"/>
+<text x="404" y="340" class="t t-s t-mono" style="fill:var(--warm)">⑦ reintento en 1 s, 2 s, 4 s</text>
+<rect x="320" y="372" width="150" height="50" rx="8" class="caja"/>
+<text x="395" y="393" class="t t-s t-b" text-anchor="middle">cola de muertos</text>
+<text x="395" y="411" class="t t-xs t-m" text-anchor="middle">TRAS EL ÚLTIMO INTENTO</text>
+<path d="M394 352V368" class="ln" marker-end="url(#f10d5-a)"/>
+<rect x="774" y="70" width="112" height="104" rx="8" class="c-enl"/>
+<text x="830" y="96" class="t t-s t-b k-enl" text-anchor="middle">Lo que espera</text>
+<text x="830" y="114" class="t t-s t-b k-enl" text-anchor="middle">Renata</text>
+<text x="830" y="142" class="t t-s" text-anchor="middle">milisegundos</text>
+<rect x="774" y="216" width="112" height="140" rx="8" class="caja"/>
+<text x="830" y="242" class="t t-s t-b" text-anchor="middle">Lo que pasa</text>
+<text x="830" y="260" class="t t-s t-b" text-anchor="middle">sin ella</text>
+<text x="830" y="288" class="t t-s" text-anchor="middle">segundos, y</text>
+<text x="830" y="306" class="t t-s" text-anchor="middle">puede fallar</text>
+<text x="830" y="324" class="t t-s" text-anchor="middle">sin afectar</text>
+<text x="830" y="342" class="t t-s" text-anchor="middle">el pedido</text>
+</svg></div><figcaption><b>Responder rápido y trabajar después.</b> Cinco participantes: Renata, el servicio de pedidos, la cola de tareas, el trabajador y el servidor de correo. ① Renata envía <code>POST /api/v1/pedidos</code>. ② El servicio guarda el pedido 60234. ③ Encola la tarea con <code>encolar(…)</code>. ④ Responde <code>201 Created</code> (en verde), sin esperar el correo. Debajo de la línea punteada, lo que pasa sin ella: ⑤ el trabajador toma la tarea; ⑥ la manda al servidor de correo, que tarda 2 s; si responde <code>ConnectionError</code> (en naranja), ⑦ la tarea vuelve a la cola con reintentos en 1 s, 2 s y 4 s, y tras el último intento va a la cola de muertos. A la derecha, las dos fases: lo que espera Renata (milisegundos) y lo que pasa sin ella (segundos, y puede fallar sin afectar el pedido).</figcaption></figure><div class="prose"><p>El servidor del capítulo hace exactamente eso, y tiene un interruptor para comparar: con la variable <code>CORREO=sincrono</code>, manda el correo antes de responder. El cambio en el código es una línea:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">if correo_sincrono:</span>
+<span class="ln">    enviar_confirmacion(pedido_id, cliente["email"], total)       # Renata espera 2 s</span>
+<span class="ln">else:</span>
+<span class="ln">    cola.encolar("enviar-confirmacion", pedido_id=pedido_id,      # Renata no espera</span>
+<span class="ln">                 para=cliente["email"], total=total)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El proyecto simplifica un detalle. En un servicio de verdad, el pedido va a la base y la tarea a Redis o RabbitMQ, y entre una escritura y la otra el proceso se puede caer: si cae después de guardar el pedido, el correo nunca sale. El patrón que lo resuelve, la <b>bandeja de salida transaccional</b> (<i>transactional outbox</i>), guarda la tarea en la misma transacción que el pedido y la publica después; se ve en el <a href="21-patrones-de-integracion.html">capítulo 21</a>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El mismo pedido con el correo en la cola y con el correo antes de responder</h3></div><p>Vas a crear un pedido nuevo de Renata dos veces, una con el servidor en su modo normal y otra con <code>CORREO=sincrono</code>, y a medir cuánto tarda cada respuesta. Necesitas el proyecto con su entorno virtual activado y dos terminales en la carpeta <code>pedidos-ejemplo</code>. En la primera, levanta el servidor en su modo normal:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap10_caches_y_segundo_plano.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda, crea el pedido 60234 de Renata, una Cafetera modelo A y una Olla modelo E, y mide el tiempo:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s -o NUL -w "%{http_code} %{time_total}`n" -X POST http://127.0.0.1:8000/api/v1/pedidos -H "Content-Type: application/json" -d '{\"clienteId\": 1042, \"lineas\": [{\"productoId\": 40, \"cantidad\": 1}, {\"productoId\": 61, \"cantidad\": 1}]}'</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s -o /dev/null -w "%{http_code} %{time_total}\n" -X POST http://127.0.0.1:8000/api/v1/pedidos -H "Content-Type: application/json" -d '{"clienteId": 1042, "lineas": [{"productoId": 40, "cantidad": 1}, {"productoId": 61, "cantidad": 1}]}'</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota el código y el tiempo, y mira la primera terminal durante unos segundos.</span></li><li><span>Detén el servidor con Ctrl+C y vuelve a levantarlo en modo síncrono: en PowerShell, <code>$env:CORREO="sincrono"</code> y luego el mismo comando de antes; en macOS y Linux, <code>CORREO=sincrono python -m cap10_caches_y_segundo_plano.servidor</code>.</span></li><li><span>Repite el pedido desde la segunda terminal y compara los tiempos. Al terminar, en PowerShell, borra la variable con <code>Remove-Item Env:CORREO</code>.</span></li></ol><p><b>Qué observar:</b> en el modo normal, la respuesta es <code>201</code> en unas centésimas de segundo, y el servidor imprime <code>correo en la cola en 0 ms</code>; unos 2 segundos después aparece la línea <code>[correo] enviado a renata.ortiz1042@ejemplo.com: «Recibimos tu pedido 60234»</code>. En el modo síncrono, la misma respuesta tarda unos 2,2 s (<code>201 2.218114</code> en esta máquina) y el registro dice <code>correo enviado en 2001 ms</code>. El pedido es el mismo; lo único que cambió es quién espera al servidor de correo: Renata o el trabajador. El primer pedido nuevo es siempre el 60234 (90.80 USD), porque la numeración vuelve a empezar cada vez que reinicias el servidor.</p></div><div class="prose"><p>¿Qué conviene mandar a la cola? Lo que el usuario no necesita para seguir. El cobro con la Pasarela Ejemplo, normalmente sí lo necesita; el correo, la factura en PDF, el aviso al equipo de datos o el redimensionado de una foto, no. Cuando el resultado tarda pero el usuario sí lo espera, como un reporte grande, la API puede responder <code>202 Accepted</code> con una dirección para consultar cómo va: es el patrón del <a href="17-asincronas-y-webhooks.html">capítulo 17</a>.</p></div><div class="caso"><b>Un caso real</b><p>Las tiendas en línea grandes llevan esta idea al extremo en un Black Friday. Dentro de la petición pasa solo lo imprescindible para no vender dos veces el mismo producto: reservar el stock y aceptar el pago. Todo lo demás (correos, factura, aviso a la bodega, puntos de fidelidad, métricas) se encola, y si los trabajadores se atrasan, la cola crece unos minutos y se vacía cuando baja el tráfico, sin que ningún cliente vea un error. El catálogo se sirve casi entero desde el CDN y desde Redis, con los productos de la promoción recargados antes de que empiece, para que la estampida de las 00:00 no llegue a la base. Y los equipos lo ensayan con semanas de anticipación, simulando la carga esperada.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Cache-aside y trabajo diferido a una cola.</b> El problema era repetir trabajo y hacer esperar a la gente. Una caché guarda una copia de lo que se lee mucho y cambia poco, en el lugar más cercano al usuario que permita la frescura que el dato necesita: el navegador, un CDN, la memoria del proceso o una caché compartida como Redis. La estrategia más usada es <i>cache-aside</i>: el código mira la caché, si no está va a la base y la guarda con un TTL, y al escribir borra la clave. Invalidar combina el TTL como red de seguridad con los avisos por evento, y una clave muy popular necesita protección contra la estampida: un candado con <code>SET NX</code>, la recarga anticipada o algo de azar en el TTL. Lo que el usuario no necesita para seguir se encola: un trabajador lo hace después, con reintentos y cola de muertos, y la tarea tiene que poder repetirse sin daño. Y una tarea programada en varias réplicas necesita que alguien decida quién la corre. En el capítulo siguiente, el servicio aprende a saber quién le está hablando.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué el pedido de Renata nunca debería guardarse en un CDN, y qué cabecera lo impide?</summary><p>Porque un CDN es una caché compartida: lo que guarda se le puede servir a otra persona. Las respuestas de una sola persona van con <code>Cache-Control: private</code> (o <code>no-store</code> si no deben guardarse en ningún lado).</p></details><details><summary>Con <i>cache-aside</i>, ¿por qué al cambiar un precio se borra la clave en lugar de actualizarla?</summary><p>Porque dos escrituras simultáneas podrían terminar en distinto orden en la base y en la caché, y la caché quedaría con el valor equivocado hasta que venza. Borrar es más seguro: lo peor que pasa es que el siguiente lector pague una consulta.</p></details><details><summary>¿Cuál es el riesgo de <i>write-behind</i> que no tienen las otras dos estrategias?</summary><p>Que los cambios viven un tiempo solo en la caché: si la caché se cae antes de pasarlos a la base, se pierden. Además, mientras tanto la base tiene el valor viejo.</p></details><details><summary>Con 200 peticiones por segundo y una consulta de 300 ms, ¿cuántas consultas provoca la estampida sin protección, y cuántas con un candado?</summary><p>60 sin protección (todas las que llegan durante los 300 ms de la primera consulta) y 1 con candado, a cambio de que las demás esperen el valor nuevo.</p></details><details><summary>¿Por qué una tarea de la cola tiene que poder ejecutarse dos veces sin daño?</summary><p>Porque casi todas las colas garantizan entregarla al menos una vez, no exactamente una vez: si el trabajador la hace y se cae antes de confirmarla, la cola se la entrega a otro.</p></details><details><summary>¿Qué pasa con un cron de las 02:00 cuando el servicio corre en tres réplicas, y cómo se evita?</summary><p>Corre tres veces, una por réplica. Se evita con un turno o un candado compartido (una fila con clave única en la base, <code>SET … NX</code> en Redis), eligiendo un líder o sacando el cron a un planificador externo único.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué política usa Redis para decidir qué claves borrar cuando se llena la memoria, y qué diferencia hay entre LRU y LFU?<small>Pista: busca «Redis maxmemory-policy allkeys-lru allkeys-lfu».</small></li><li>¿Qué hacen las directivas <code>stale-while-revalidate</code> y <code>stale-if-error</code> de <code>Cache-Control</code>, y en qué se parecen a la recarga anticipada?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc5861" target="_blank" rel="noopener">RFC 5861</a>».</small></li><li>¿Qué es el hashing consistente y por qué lo usan los clientes de Memcached para repartir las claves entre varios servidores?<small>Pista: busca «consistent hashing Karger 1997».</small></li><li>¿Qué garantías de persistencia ofrecen las opciones RDB y AOF de Redis, y qué se pierde si el servidor se apaga de golpe?<small>Pista: busca «Redis persistence RDB AOF».</small></li><li>¿Qué significan los cinco campos de una línea de cron y qué pasa con una tarea de las 02:30 el día que se cambia la hora por el horario de verano?<small>Pista: busca «crontab format» y «cron daylight saving time».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://docs.aws.amazon.com/whitepapers/latest/database-caching-strategies-using-redis/caching-patterns.html" target="_blank" rel="noopener">Caching patterns <small>el capítulo del documento técnico de AWS sobre <i>cache-aside</i>, <i>write-through</i> y el TTL con Redis, en inglés</small></a><a class="vid" href="https://redis.io/docs/latest/commands/set/" target="_blank" rel="noopener">SET <small>la documentación oficial del comando de Redis, con sus opciones <code>EX</code>, <code>NX</code> y el patrón de candado, en inglés</small></a><a class="vid" href="https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala" target="_blank" rel="noopener">Scaling Memcache at Facebook <small>el artículo de NSDI 2013 sobre la caché más grande del mundo en su momento, con los <i>leases</i> contra la estampida y la invalidación por eventos, en inglés</small></a><a class="vid" href="https://www.vldb.org/pvldb/vol8/p886-vattani.pdf" target="_blank" rel="noopener">Optimal Probabilistic Cache Stampede Prevention <small>el artículo de Vattani, Chierichetti y Lowenstein (VLDB 2015) sobre la expiración temprana probabilística, en inglés</small></a><a class="vid" href="https://developer.mozilla.org/es/docs/Web/HTTP/Guides/Caching" target="_blank" rel="noopener">Caché HTTP <small>la guía de MDN sobre <code>Cache-Control</code>, la frescura y la revalidación en navegadores y CDN, en español</small></a><a class="vid" href="https://docs.celeryq.dev/en/stable/" target="_blank" rel="noopener">Celery <small>la documentación de la cola de tareas de Python, con tareas, reintentos y Celery Beat para las tareas programadas, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="10-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  const VISITAS=3000, DURACION=600, LEER_CACHE=1; // ms que tarda un acierto
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function visitas(n){
+    const acum=[];let s=0;for(let k=1;k<=n;k++){s+=1/k;acum.push(s);}
+    const rnd=mulberry32(2026),out=[];
+    for(let i=0;i<VISITAS;i++){
+      const u=rnd()*s;let lo=0,hi=n-1;
+      while(lo<hi){const m=(lo+hi)>>1;if(acum[m]<u)lo=m+1;else hi=m;}
+      out.push(lo);
+    }
+    return out;
+  }
+  const memo={};
+  function el(n,a,txt){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(txt!==undefined)e.textContent=txt;return e;}
+  function fmt(n,d){return n.toLocaleString('es',{minimumFractionDigits:d,maximumFractionDigits:d});}
+  function pintar(){
+    const ttl=+$('#b10c-ttl').value, lat=+$('#b10c-lat').value, n=+$('#b10c-n').value;
+    $('#b10c-ttl-o').textContent=ttl===0?'0 (sin caché)':ttl; $('#b10c-lat-o').textContent=lat;
+    const vs=memo[n]||(memo[n]=visitas(n));
+    const vence={}; let aciertos=0,consultas=0; const tiempos=[];
+    const porMin=Array.from({length:10},()=>({t:0,n:0,a:0}));
+    vs.forEach((p,i)=>{
+      const t=i*DURACION/VISITAS; let ms;
+      if(ttl>0&&vence[p]!==undefined&&t<vence[p]){aciertos++;ms=LEER_CACHE;}
+      else{consultas++;ms=lat+LEER_CACHE;if(ttl>0)vence[p]=t+ttl;}
+      tiempos.push(ms);
+      const m=porMin[Math.min(9,Math.floor(t/60))];m.t+=ms;m.n++;if(ms===LEER_CACHE)m.a++;
+    });
+    const media=tiempos.reduce((s,v)=>s+v,0)/VISITAS;
+    const ord=tiempos.slice().sort((a,b)=>a-b),p95=ord[Math.floor(.95*VISITAS)];
+    const tasa=aciertos/VISITAS;
+    const svg=$('#b10c-svg');svg.innerHTML='';
+    const x0=50,x1=590,top=34,bot=220,maxY=lat+LEER_CACHE;
+    svg.appendChild(el('text',{x:x0,y:18,class:'b10c-tit'},'Tiempo medio de respuesta por minuto (ms)'));
+    svg.appendChild(el('line',{x1:x0,y1:bot,x2:x1,y2:bot,class:'b10c-eje'}));
+    svg.appendChild(el('line',{x1:x0,y1:top,x2:x0,y2:bot,class:'b10c-eje'}));
+    svg.appendChild(el('line',{x1:x1,y1:top,x2:x1,y2:bot,class:'b10c-eje'}));
+    svg.appendChild(el('text',{x:x0-6,y:top+4,'text-anchor':'end'},maxY));
+    svg.appendChild(el('text',{x:x0-6,y:bot+4,'text-anchor':'end'},'0'));
+    svg.appendChild(el('text',{x:x1+6,y:top+4},'100 %'));
+    svg.appendChild(el('text',{x:x1+6,y:bot+4},'0 %'));
+    const ancho=(x1-x0)/10;let d='';
+    porMin.forEach((m,i)=>{
+      const bx=x0+i*ancho+6,bw=ancho-12,med=m.t/m.n;
+      svg.appendChild(el('rect',{x:bx,y:top,width:bw,height:bot-top,class:'b10c-sin'}));
+      const h=(bot-top)*med/maxY;
+      svg.appendChild(el('rect',{x:bx+bw*.2,y:bot-h,width:bw*.6,height:Math.max(h,1),class:'b10c-con'}));
+      const ty=bot-(bot-top)*m.a/m.n,tx=bx+bw/2;
+      d+=(i?' L':'M')+tx.toFixed(1)+' '+ty.toFixed(1);
+      svg.appendChild(el('text',{x:tx,y:bot+16,'text-anchor':'middle'},'min '+(i+1)));
+    });
+    svg.appendChild(el('path',{d,class:'b10c-tasa'}));
+    porMin.forEach((m,i)=>{svg.appendChild(el('circle',{cx:x0+i*ancho+ancho/2,cy:bot-(bot-top)*m.a/m.n,r:3,class:'b10c-pto'}));});
+    svg.appendChild(el('text',{x:x0,y:250},'Las barras claras son lo que tardaría todo sin caché: '+maxY+' ms por visita.'));
+    let txt='Tasa de aciertos <b>'+fmt(tasa*100,1)+' %</b> · tiempo medio <b>'+fmt(media,1)+' ms</b> (sin caché: '+maxY+' ms) · percentil 95: <b>'+p95+' ms</b> · consultas a la base: <b>'+fmt(consultas,0)+'</b> de 3.000. ';
+    if(ttl===0)txt+='Sin caché, cada visita paga la consulta completa y la base recibe las 3.000.';
+    else if(tasa>.9)txt+='Casi todo sale de la memoria. Fíjate en el percentil 95: mientras más de un 5 % de las visitas vaya a la base, el «peor caso habitual» sigue siendo una consulta completa.';
+    else if(tasa>.5)txt+='La caché ayuda, pero los productos poco pedidos vencen antes de volver a pedirse: cada uno paga su consulta. Sube el TTL o achica el catálogo y mira la tasa.';
+    else txt+='Con tantos productos y un TTL tan corto, casi nada se repite antes de vencer: la caché ocupa memoria y ahorra poco. Una caché rinde cuando las lecturas se repiten.';
+    txt+=' El primer minuto siempre es el peor: la caché empieza vacía («en frío»).';
+    $('#b10c-out').innerHTML=txt;
+  }
+  ['#b10c-ttl','#b10c-lat'].forEach(s=>$(s).addEventListener('input',pintar));
+  $('#b10c-n').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="10-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  let estrategia='ninguna';
+  // Mismas reglas que simular() en cap10_caches_y_segundo_plano/estampida.py
+  function simular(rps,consulta,est){
+    const intervalo=1000/rps, llegadas=[];
+    for(let i=0;i<rps;i++)llegadas.push(i*intervalo);
+    const consultas=[], esperas=[], tipo=[];
+    let lista=null;
+    for(const t of llegadas){
+      if(est==='anticipado'){
+        if(!consultas.length)consultas.push([t-consulta,t]);
+        esperas.push(0);tipo.push('ok');
+      }else if(lista!==null&&t>=lista){esperas.push(0);tipo.push('ok');}
+      else if(est==='candado'&&consultas.length){esperas.push(lista-t);tipo.push('espera');}
+      else{consultas.push([t,t+consulta]);esperas.push(consulta);tipo.push('base');lista=lista===null?t+consulta:Math.min(lista,t+consulta);}
+    }
+    let pico=0;
+    for(const [x] of consultas){let n=0;for(const [a,b] of consultas)if(a<=x&&x<b)n++;pico=Math.max(pico,n);}
+    const media=Math.round(esperas.reduce((s,v)=>s+v,0)/esperas.length*100)/100;
+    return {llegadas,tipo,consultas,pico,media,max:Math.max(...esperas)};
+  }
+  function el(n,a,txt){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(txt!==undefined)e.textContent=txt;return e;}
+  function fmt(n){return String(n).replace('.',',');}
+  function pintar(){
+    const rps=+$('#b10e-rps').value, ms=+$('#b10e-ms').value;
+    $('#b10e-rps-o').textContent=rps; $('#b10e-ms-o').textContent=ms;
+    const r=simular(rps,ms,estrategia);
+    const svg=$('#b10e-svg'); svg.innerHTML='';
+    const x0=44,x1=620,X=t=>x0+(x1-x0)*t/1000;
+    svg.appendChild(el('text',{x:x0,y:16,class:'b10e-tit'},'Peticiones: cada punto es una, en el momento en que llega'));
+    r.llegadas.forEach((t,i)=>{
+      const c={base:'b10e-cola',espera:'b10e-espera',ok:'b10e-ok'}[r.tipo[i]];
+      svg.appendChild(el('circle',{cx:X(t).toFixed(1),cy:30+(i%8)*8,r:2.6,class:c}));
+    });
+    // consultas simultáneas
+    const top=110,bot=215,maxY=Math.max(10,Math.ceil(r.pico/10)*10);
+    svg.appendChild(el('text',{x:x0,y:top-8,class:'b10e-tit'},'Consultas a la vez en la base de datos'));
+    svg.appendChild(el('line',{x1:x0,y1:bot,x2:x1,y2:bot,class:'b10e-eje'}));
+    svg.appendChild(el('line',{x1:x0,y1:top,x2:x0,y2:bot,class:'b10e-eje'}));
+    svg.appendChild(el('text',{x:x0-6,y:top+4,'text-anchor':'end'},maxY));
+    svg.appendChild(el('text',{x:x0-6,y:bot+4,'text-anchor':'end'},'0'));
+    const puntos=[];
+    for(let t=0;t<=1000;t+=2){let n=0;for(const [a,b] of r.consultas)if(a<=t&&t<b)n++;puntos.push([X(t),bot-(bot-top)*n/maxY]);}
+    let d='M'+X(0)+' '+bot;puntos.forEach(p=>{d+=' L'+p[0].toFixed(1)+' '+p[1].toFixed(1);});d+=' L'+X(1000)+' '+bot+' Z';
+    svg.appendChild(el('path',{d,class:'b10e-area'}));
+    for(let t=0;t<=1000;t+=200){svg.appendChild(el('text',{x:X(t),y:bot+16,'text-anchor':'middle'},t+' ms'));}
+    svg.appendChild(el('text',{x:x1,y:244,'text-anchor':'end'},'la clave vence en t = 0'));
+    let txt='<b>'+r.consultas.length+'</b> consultas a la base · pico de <b>'+r.pico+'</b> simultáneas · espera media <b>'+fmt(r.media)+' ms</b> (máxima '+fmt(r.max)+' ms) · '+rps+' peticiones en total. ';
+    if(estrategia==='ninguna')txt+='Todas las peticiones que llegan durante los '+ms+' ms de la primera consulta encuentran la clave vacía y van a la base: '+rps+' por segundo × '+(ms/1000).toString().replace('.',',')+' s = '+r.consultas.length+'. Duplica el tráfico o la lentitud de la consulta y la estampida se duplica.';
+    else if(estrategia==='candado')txt+='Solo la primera gana el candado (<code>SET candado:producto:88 1 NX EX 5</code>) y consulta la base; las demás esperan el valor nuevo. La base recibe una consulta, a cambio de que algunas peticiones esperen.';
+    else txt+='Una petición recargó la clave antes de que venciera; nadie la encontró vacía y nadie esperó. Es la idea de la recarga anticipada (o la expiración temprana probabilística): renovar un poco antes del final.';
+    $('#b10e-out').innerHTML=txt;
+  }
+  $('#b10e-est').addEventListener('click',ev=>{
+    const b=ev.target.closest('button');if(!b)return;
+    estrategia=b.dataset.e;
+    $('#b10e-est').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));
+    pintar();
+  });
+  $('#b10e-rps').addEventListener('input',pintar);
+  $('#b10e-ms').addEventListener('input',pintar);
+  pintar();
+})();
+</script>
+</body>
+</html>

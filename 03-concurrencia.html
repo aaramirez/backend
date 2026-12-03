@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Modelos de concurrencia · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="concurrencia">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 03 DE 25</span><h1>Modelos de ejecución y de concurrencia</h1><p class="lede">El servidor del capítulo 1 atendía de uno en uno, y con dos clientes ya se notaba. Una tienda en línea recibe cientos de peticiones a la vez, y casi todas pasan la mayor parte del tiempo esperando: a la base de datos, a la pasarela de pagos, a la red. Este capítulo recorre las maneras que inventó la industria para atender a muchos a la vez: un proceso por petición, un hilo por petición, el event loop, async y await, las goroutines de Go, los actores de Erlang y las funciones serverless con su arranque en frío. Cada modelo se mide en esta máquina o se simula, y la pregunta que los ordena es siempre la misma: ¿la carga es de muchas esperas cortas o de mucho cálculo?</p></header>
+<section><h2>Concurrencia y paralelismo: no son lo mismo</h2><div class="prose"><p>El viernes por la noche, Tienda Ejemplo lanza una promoción y el servicio de pedidos recibe cientos de peticiones por segundo. Diego Paz mira el registro y ve algo curioso: el servidor está casi sin usar la CPU y, sin embargo, las peticiones se acumulan. La razón es la que el capítulo 1 dejó a la vista con dos clientes: el servidor atiende de uno en uno, y cada petición pasa casi todo su tiempo <b>esperando</b>. Espera a que la base de datos devuelva el pedido, a que Pasarela Ejemplo apruebe el pago, a que el cliente termine de mandar el cuerpo. Mientras espera, no hace nada, y nadie más puede usarlo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un cocinero que prepara un desayuno: pone el agua para el café, mientras hierve tuesta el pan, mientras se tuesta bate los huevos. Es una sola persona, con dos manos, y no hace dos cosas en el mismo instante, pero tiene tres platos en curso porque aprovecha cada espera para avanzar con otro. Eso es <b>concurrencia</b>. Si llegan dos cocineros y cada uno hace un desayuno completo, en la misma cocina y al mismo tiempo, eso es <b>paralelismo</b>. Se pueden combinar: dos cocineros que, cada uno, alternan tres platos.</p></div><div class="prose"><p>La <b>concurrencia</b> (<i>concurrency</i>) es tener varias tareas en curso a la vez, que avanzan intercaladas: es una manera de <b>organizar</b> el trabajo. El <b>paralelismo</b> (<i>parallelism</i>) es ejecutar varias tareas en el mismo instante, en varios núcleos de CPU: es una manera de <b>ejecutarlo</b>. Rob Pike, uno de los creadores de Go, lo resumió en una charla de 2012 con un título que se volvió frase: «La concurrencia no es paralelismo». Un servidor de un solo núcleo puede tener mil peticiones en curso sin ningún paralelismo.</p></div><figure class="fig fig-comparacion" id="03-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Concurrencia y paralelismo, en una línea de tiempo. Tres peticiones, A, B y C, cada una calcula un momento, espera tres a la base de datos y calcula otro momento. Secuencial: A completa, después B, después C, quince unidades de tiempo, con el núcleo ocioso en cada espera. Concurrente con un núcleo: mientras A espera, el núcleo calcula B y luego C; las tres terminan en siete unidades con el mismo núcleo. Paralelo con dos núcleos: dos carriles calculan a la vez y todo termina en seis unidades. Regla: con esperas, gana la concurrencia; con cálculo, solo el paralelismo ayuda.">
+<path d="M170 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="170" y="32" class="t t-xs t-m" text-anchor="middle">0</text>
+<path d="M216 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="216" y="32" class="t t-xs t-m" text-anchor="middle">1</text>
+<path d="M262 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="262" y="32" class="t t-xs t-m" text-anchor="middle">2</text>
+<path d="M308 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="308" y="32" class="t t-xs t-m" text-anchor="middle">3</text>
+<path d="M354 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="354" y="32" class="t t-xs t-m" text-anchor="middle">4</text>
+<path d="M400 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="400" y="32" class="t t-xs t-m" text-anchor="middle">5</text>
+<path d="M446 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="446" y="32" class="t t-xs t-m" text-anchor="middle">6</text>
+<path d="M492 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="492" y="32" class="t t-xs t-m" text-anchor="middle">7</text>
+<path d="M538 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="538" y="32" class="t t-xs t-m" text-anchor="middle">8</text>
+<path d="M584 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="584" y="32" class="t t-xs t-m" text-anchor="middle">9</text>
+<path d="M630 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="630" y="32" class="t t-xs t-m" text-anchor="middle">10</text>
+<path d="M676 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="676" y="32" class="t t-xs t-m" text-anchor="middle">11</text>
+<path d="M722 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="722" y="32" class="t t-xs t-m" text-anchor="middle">12</text>
+<path d="M768 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="768" y="32" class="t t-xs t-m" text-anchor="middle">13</text>
+<path d="M814 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="814" y="32" class="t t-xs t-m" text-anchor="middle">14</text>
+<path d="M860 40V330" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="860" y="32" class="t t-xs t-m" text-anchor="middle">15</text>
+<text x="20" y="32" class="t t-xs t-m">TIEMPO →</text>
+<text x="20" y="72" class="t t-s t-b">secuencial</text><text x="20" y="88" class="t t-xs t-m">UN NÚCLEO</text>
+<rect x="170" y="60" width="44" height="26" rx="4" class="c-apl"/><text x="192.0" y="77" class="t t-s t-b" text-anchor="middle">A</text>
+<rect x="216" y="66" width="136" height="14" rx="3" class="c-apl" style="fill:none;stroke-dasharray:4 3"/>
+<rect x="354" y="60" width="44" height="26" rx="4" class="c-apl"/><text x="376.0" y="77" class="t t-s t-b" text-anchor="middle">A</text>
+<rect x="400" y="60" width="44" height="26" rx="4" class="c-tra"/><text x="422.0" y="77" class="t t-s t-b" text-anchor="middle">B</text>
+<rect x="446" y="66" width="136" height="14" rx="3" class="c-tra" style="fill:none;stroke-dasharray:4 3"/>
+<rect x="584" y="60" width="44" height="26" rx="4" class="c-tra"/><text x="606.0" y="77" class="t t-s t-b" text-anchor="middle">B</text>
+<rect x="630" y="60" width="44" height="26" rx="4" class="c-enl"/><text x="652.0" y="77" class="t t-s t-b" text-anchor="middle">C</text>
+<rect x="676" y="66" width="136" height="14" rx="3" class="c-enl" style="fill:none;stroke-dasharray:4 3"/>
+<rect x="814" y="60" width="44" height="26" rx="4" class="c-enl"/><text x="836.0" y="77" class="t t-s t-b" text-anchor="middle">C</text>
+<text x="866" y="78" class="t t-s t-b">15</text>
+<text x="20" y="152" class="t t-s t-b">concurrente</text><text x="20" y="168" class="t t-xs t-m">UN NÚCLEO</text>
+<rect x="170" y="140" width="44" height="26" rx="4" class="c-apl"/><text x="192.0" y="157" class="t t-s t-b" text-anchor="middle">A</text>
+<rect x="216" y="140" width="44" height="26" rx="4" class="c-tra"/><text x="238.0" y="157" class="t t-s t-b" text-anchor="middle">B</text>
+<rect x="262" y="140" width="44" height="26" rx="4" class="c-enl"/><text x="284.0" y="157" class="t t-s t-b" text-anchor="middle">C</text>
+<rect x="354" y="140" width="44" height="26" rx="4" class="c-apl"/><text x="376.0" y="157" class="t t-s t-b" text-anchor="middle">A</text>
+<rect x="400" y="140" width="44" height="26" rx="4" class="c-tra"/><text x="422.0" y="157" class="t t-s t-b" text-anchor="middle">B</text>
+<rect x="446" y="140" width="44" height="26" rx="4" class="c-enl"/><text x="468.0" y="157" class="t t-s t-b" text-anchor="middle">C</text>
+<rect x="216" y="172" width="136" height="14" rx="3" class="c-apl" style="fill:none;stroke-dasharray:4 3"/>
+<rect x="262" y="188" width="136" height="14" rx="3" class="c-tra" style="fill:none;stroke-dasharray:4 3"/>
+<rect x="308" y="204" width="136" height="14" rx="3" class="c-enl" style="fill:none;stroke-dasharray:4 3"/>
+<text x="498" y="158" class="t t-s t-b" style="fill:var(--good)">7</text>
+<text x="522" y="158" class="t t-s t-m">las esperas se solapan</text>
+<text x="20" y="262" class="t t-s t-b">paralelo</text><text x="20" y="278" class="t t-xs t-m">DOS NÚCLEOS</text>
+<rect x="170" y="250" width="44" height="26" rx="4" class="c-apl"/><text x="192.0" y="267" class="t t-s t-b" text-anchor="middle">A</text>
+<rect x="216" y="250" width="44" height="26" rx="4" class="c-enl"/><text x="238.0" y="267" class="t t-s t-b" text-anchor="middle">C</text>
+<rect x="354" y="250" width="44" height="26" rx="4" class="c-apl"/><text x="376.0" y="267" class="t t-s t-b" text-anchor="middle">A</text>
+<rect x="400" y="250" width="44" height="26" rx="4" class="c-enl"/><text x="422.0" y="267" class="t t-s t-b" text-anchor="middle">C</text>
+<rect x="170" y="284" width="44" height="26" rx="4" class="c-tra"/><text x="192.0" y="301" class="t t-s t-b" text-anchor="middle">B</text>
+<rect x="354" y="284" width="44" height="26" rx="4" class="c-tra"/><text x="376.0" y="301" class="t t-s t-b" text-anchor="middle">B</text>
+<text x="452" y="268" class="t t-s t-b" style="fill:var(--good)">6</text>
+<text x="476" y="268" class="t t-s t-m">dos carriles calculan a la vez</text>
+<text x="164" y="268" class="t t-xs t-m" text-anchor="end">N1</text><text x="164" y="302" class="t t-xs t-m" text-anchor="end">N2</text>
+<rect x="20" y="350" width="860" height="66" rx="8" class="caja"/>
+<rect x="36" y="364" width="30" height="16" rx="3" class="c-apl"/><text x="74" y="377" class="t t-s">calcula (usa el núcleo)</text>
+<rect x="250" y="367" width="30" height="10" rx="3" class="c-apl" style="fill:none;stroke-dasharray:4 3"/><text x="288" y="377" class="t t-s">espera a la base de datos (el núcleo queda libre)</text>
+<text x="36" y="402" class="t t-s t-b">Con esperas, gana la concurrencia: el mismo núcleo atiende a otros mientras uno espera. Con cálculo, solo el paralelismo ayuda.</text>
+</svg></div><figcaption><b>Concurrencia y paralelismo, en una línea de tiempo.</b> Tres filas con el tiempo hacia la derecha y tres peticiones de colores (A, B y C), cada una con tramos sólidos (calcula) y tramos punteados (espera a la base de datos). Arriba, «secuencial»: A completa, después B, después C; el núcleo queda ocioso en cada espera. En el medio, «concurrente, un núcleo»: mientras A espera, el núcleo calcula B, y mientras B espera, C; las tres terminan mucho antes con el mismo núcleo. Abajo, «paralelo, dos núcleos»: dos carriles, A y C en uno, B en el otro, calculando a la vez. A la derecha, la regla: con esperas, gana la concurrencia; con cálculo, solo el paralelismo ayuda.</figcaption></figure><div class="prose"><p>La distinción importa porque la carga de un servidor tiene dos sabores muy distintos. Una carga <b>de entrada y salida</b> (<i>I/O-bound</i>) pasa la mayor parte del tiempo esperando: consultar el pedido 59521 en la base de datos son unos milisegundos de CPU y decenas de milisegundos de espera. Para ella, lo que sirve es concurrencia: aprovechar cada espera para atender a otro. Una carga <b>de cálculo</b> (<i>CPU-bound</i>) usa la CPU todo el tiempo: generar el informe de ventas del mes, redimensionar las fotos de los productos, calcular un <i>hash</i> de contraseña. Para ella, la concurrencia no ayuda nada; solo el paralelismo, más núcleos trabajando a la vez. La mayoría de los servicios web, el de pedidos incluido, son del primer tipo. Por eso casi todos los modelos de este capítulo son, en el fondo, maneras de no desperdiciar las esperas.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Esperas y cálculo, medidos en tu máquina</h3></div><p>Vas a medir la misma cantidad de trabajo con cuatro modelos: en secuencia, con hilos, con procesos y con <code>asyncio</code>. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado (la descarga y la instalación están en la primera práctica del capítulo 1). Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap03_concurrencia.medir</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee la primera línea: tu versión de Python, cuántos núcleos lógicos tiene tu máquina y si el GIL está activo.</span></li><li><span>Compara, en el bloque de las esperas, la fila secuencial con las otras dos.</span></li><li><span>Compara, en el bloque del cálculo, los hilos con los procesos.</span></li></ol><p><b>Qué observar:</b> en la máquina del autor (Windows 11, 12 núcleos lógicos, Python 3.13), las 20 esperas de 0,1 segundos tardan 2,01 s en secuencia, 0,11 s con 20 hilos y 0,10 s con <code>asyncio</code> en un solo hilo: con esperas, la concurrencia lo resuelve todo, y no hace falta paralelismo. Las 20 tareas de cálculo tardan 2,48 s en secuencia, 2,36 s con hilos (casi igual) y 0,66 s con 12 procesos. Los hilos no ayudaron porque en Python, con el GIL activo, un solo hilo ejecuta código de Python a la vez; los procesos sí, porque cada uno tiene su propio intérprete y su propio núcleo. Tus números serán otros, pero la forma se repite.</p></div></section>
+<section><h2>Un proceso por petición: CGI y prefork</h2><div class="prose"><p>La primera respuesta de la web al problema de atender a muchos fue la más directa: un proceso distinto para cada petición. Con <b>CGI</b> (<i>Common Gateway Interface</i>, interfaz común de pasarela), de 1993, el servidor web lanzaba un programa nuevo en cada visita, le pasaba la petición y devolvía lo que el programa imprimía. Cada petición quedaba aislada en su propio proceso: si uno fallaba, los demás ni se enteraban. El precio era crear y destruir un proceso cada vez, y no poder recordar nada entre una petición y la siguiente. La historia completa de CGI, con su script en Perl y en C, está en <a href="https://aaramirez.github.io/aplicaciones-web/02-cgi.html" target="_blank" rel="noopener">Aplicaciones web, capítulo 2</a>.</p><p>La mejora natural fue el <b>prefork</b> (bifurcar de antemano): el servidor crea un grupo fijo de procesos al arrancar, cada uno con el programa ya cargado, y le entrega cada conexión a uno libre. El módulo de multiprocesamiento <i>prefork</i> de Apache trabaja así, y también Gunicorn con sus <i>workers</i> síncronos en Python y PHP-FPM en PHP. Cada proceso atiende una petición a la vez, de principio a fin, y el código no tiene que preocuparse por la concurrencia: dentro de su proceso, es el único.</p><p>El modelo tiene dos virtudes que lo mantienen vivo. La primera es el <b>aislamiento</b>: un proceso que se cuelga, pierde memoria o falla de mala manera no arrastra a los demás, y el proceso padre lo reemplaza. La segunda es el <b>paralelismo real</b>: cada proceso puede correr en su propio núcleo, también en Python, donde los hilos no lo logran. Su defecto es la memoria. Cada proceso es un intérprete completo con sus bibliotecas: en esta máquina, un proceso de Python con <code>http.server</code> ocupa unos 20 MB. Dieciséis procesos son 320 MB, y con dieciséis procesos solo hay dieciséis peticiones en curso: la diecisiete espera, aunque las dieciséis primeras estén todas esperando a la base de datos sin usar la CPU.</p></div><figure class="fig fig-comparacion" id="03-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Los modelos de concurrencia, lado a lado, en seis columnas. Procesos prefork: un proceso grande por petición, con memoria separada; pocos a la vez. Pool de hilos: un proceso con muchos hilos, cada uno con su pila, que comparten la memoria. Event loop: un solo hilo con una cola de eventos y muchas peticiones en espera. Hilos virtuales y goroutines: miles de tareas livianas que un planificador reparte sobre unos pocos hilos del sistema operativo. Actores: procesos livianos aislados, cada uno con su buzón, que solo se hablan por mensajes. Serverless: una instancia efímera por evento. Debajo, para cada uno: memoria por petición en curso, si usa varios núcleos y qué pasa con una petición que calcula mucho.">
+<text x="20" y="22" class="t t-xs t-m">¿QUÉ ATIENDE CADA PETICIÓN?</text>
+<rect x="20" y="34" width="135" height="40" rx="6" class="c-apl"/><text x="87" y="52" class="t t-s t-b k-apl" text-anchor="middle">procesos</text><text x="87" y="67" class="t t-xs t-m" text-anchor="middle">PREFORK</text>
+<rect x="166" y="34" width="135" height="40" rx="6" class="c-apl"/><text x="233" y="52" class="t t-s t-b k-apl" text-anchor="middle">pool de hilos</text><text x="233" y="67" class="t t-xs t-m" text-anchor="middle">SERVLETS, TOMCAT</text>
+<rect x="312" y="34" width="135" height="40" rx="6" class="c-apl"/><text x="379" y="52" class="t t-s t-b k-apl" text-anchor="middle">event loop</text><text x="379" y="67" class="t t-xs t-m" text-anchor="middle">NODE, NGINX, ASYNCIO</text>
+<rect x="458" y="34" width="135" height="40" rx="6" class="c-apl"/><text x="525" y="52" class="t t-s t-b k-apl" text-anchor="middle">hilos virtuales</text><text x="525" y="67" class="t t-xs t-m" text-anchor="middle">JAVA 21, GO</text>
+<rect x="604" y="34" width="135" height="40" rx="6" class="c-apl"/><text x="671" y="52" class="t t-s t-b k-apl" text-anchor="middle">actores</text><text x="671" y="67" class="t t-xs t-m" text-anchor="middle">ERLANG, ELIXIR, AKKA</text>
+<rect x="750" y="34" width="135" height="40" rx="6" class="c-apl"/><text x="817" y="52" class="t t-s t-b k-apl" text-anchor="middle">serverless</text><text x="817" y="67" class="t t-xs t-m" text-anchor="middle">LAMBDA, FUNCTIONS</text>
+
+<rect x="28" y="90" width="56" height="60" rx="5" class="c-tra"/><text x="56" y="124" class="t t-xs" text-anchor="middle">proc.</text>
+<rect x="92" y="90" width="56" height="60" rx="5" class="c-tra"/><text x="120" y="124" class="t t-xs" text-anchor="middle">proc.</text>
+<rect x="28" y="158" width="56" height="60" rx="5" class="c-tra"/><text x="56" y="192" class="t t-xs" text-anchor="middle">proc.</text>
+<rect x="92" y="158" width="56" height="60" rx="5" class="c-tra"/><text x="120" y="192" class="t t-xs" text-anchor="middle">proc.</text>
+<text x="87" y="238" class="t t-s" text-anchor="middle">uno por petición,</text><text x="87" y="254" class="t t-s" text-anchor="middle">memoria separada</text>
+
+<rect x="172" y="90" width="123" height="128" rx="6" class="c-tra"/>
+<text x="233" y="106" class="t t-xs k-tra" text-anchor="middle">UN PROCESO</text>
+<path d="M186 116V208M200 116V208M214 116V208M228 116V208M242 116V208M256 116V208M270 116V208M284 116V208" class="ln" style="stroke:var(--c-apl);stroke-width:2.4"/>
+<text x="233" y="238" class="t t-s" text-anchor="middle">un hilo por petición,</text><text x="233" y="254" class="t t-s" text-anchor="middle">memoria compartida</text>
+
+<circle cx="379" cy="140" r="34" class="c-tra"/><text x="379" y="137" class="t t-xs k-tra" text-anchor="middle">UN HILO</text><text x="379" y="151" class="t t-xs" text-anchor="middle">↻ bucle</text>
+<g class="t t-xs"><circle cx="330" cy="196" r="5" class="caja"/><circle cx="344" cy="200" r="5" class="caja"/><circle cx="358" cy="203" r="5" class="caja"/><circle cx="372" cy="205" r="5" class="caja"/><circle cx="386" cy="205" r="5" class="caja"/><circle cx="400" cy="203" r="5" class="caja"/><circle cx="414" cy="200" r="5" class="caja"/><circle cx="428" cy="196" r="5" class="caja"/></g>
+<text x="379" y="238" class="t t-s" text-anchor="middle">muchas peticiones</text><text x="379" y="254" class="t t-s" text-anchor="middle">esperando, un hilo</text>
+
+<g><circle cx="476" cy="98" r="4" class="c-enl"/><circle cx="488" cy="104" r="4" class="c-enl"/><circle cx="500" cy="96" r="4" class="c-enl"/><circle cx="512" cy="104" r="4" class="c-enl"/><circle cx="524" cy="96" r="4" class="c-enl"/><circle cx="536" cy="104" r="4" class="c-enl"/><circle cx="548" cy="96" r="4" class="c-enl"/><circle cx="560" cy="104" r="4" class="c-enl"/><circle cx="572" cy="98" r="4" class="c-enl"/><circle cx="482" cy="114" r="4" class="c-enl"/><circle cx="506" cy="116" r="4" class="c-enl"/><circle cx="530" cy="114" r="4" class="c-enl"/><circle cx="554" cy="116" r="4" class="c-enl"/><circle cx="578" cy="112" r="4" class="c-enl"/></g>
+<rect x="466" y="126" width="120" height="22" rx="4" class="caja"/><text x="526" y="141" class="t t-xs" text-anchor="middle">PLANIFICADOR</text>
+<rect x="470" y="156" width="24" height="56" rx="3" class="c-tra"/><rect x="500" y="156" width="24" height="56" rx="3" class="c-tra"/><rect x="530" y="156" width="24" height="56" rx="3" class="c-tra"/><rect x="560" y="156" width="24" height="56" rx="3" class="c-tra"/>
+<text x="525" y="238" class="t t-s" text-anchor="middle">miles de tareas sobre</text><text x="525" y="254" class="t t-s" text-anchor="middle">un hilo por núcleo</text>
+
+<rect x="612" y="92" width="54" height="40" rx="5" class="c-tra"/><rect x="618" y="120" width="42" height="7" rx="2" class="caja"/>
+<rect x="676" y="92" width="54" height="40" rx="5" class="c-tra"/><rect x="682" y="120" width="42" height="7" rx="2" class="caja"/>
+<rect x="644" y="166" width="54" height="40" rx="5" class="c-tra"/><rect x="650" y="194" width="42" height="7" rx="2" class="caja"/>
+<path d="M650 134L664 162M706 134L690 162M668 112H674" class="ln ln-d"/>
+<text x="671" y="238" class="t t-s" text-anchor="middle">aislados, con buzón;</text><text x="671" y="254" class="t t-s" text-anchor="middle">solo mensajes</text>
+
+<rect x="760" y="92" width="115" height="30" rx="5" class="c-tra" style="stroke-dasharray:4 3"/><text x="817" y="112" class="t t-xs" text-anchor="middle">instancia</text>
+<rect x="760" y="130" width="115" height="30" rx="5" class="c-tra" style="stroke-dasharray:4 3"/><text x="817" y="150" class="t t-xs" text-anchor="middle">instancia</text>
+<rect x="760" y="168" width="115" height="30" rx="5" class="c-tra apagado" style="stroke-dasharray:4 3"/><text x="817" y="188" class="t t-xs t-m" text-anchor="middle">apagada</text>
+<text x="817" y="238" class="t t-s" text-anchor="middle">una por evento,</text><text x="817" y="254" class="t t-s" text-anchor="middle">las crea la plataforma</text>
+<path d="M20 272H885" class="ln ln-d"/>
+<text x="20" y="294" class="t t-xs t-m">MEMORIA POR PETICIÓN EN CURSO</text>
+<text x="87" y="314" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">alta (MB)</text>
+<text x="233" y="314" class="t t-s t-b" text-anchor="middle">media (~1 MB)</text>
+<text x="379" y="314" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">mínima (KB)</text>
+<text x="525" y="314" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">mínima (KB)</text>
+<text x="671" y="314" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">baja (KB)</text>
+<text x="817" y="314" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">una instancia</text>
+<text x="20" y="342" class="t t-xs t-m">¿USA VARIOS NÚCLEOS?</text>
+<text x="87" y="362" class="t t-s" text-anchor="middle">sí</text>
+<text x="233" y="362" class="t t-s" text-anchor="middle">sí (en Python, no al calcular)</text>
+<text x="379" y="362" class="t t-s" text-anchor="middle">no: uno por loop</text>
+<text x="525" y="362" class="t t-s" text-anchor="middle">sí</text>
+<text x="671" y="362" class="t t-s" text-anchor="middle">sí</text>
+<text x="817" y="362" class="t t-s" text-anchor="middle">sí (cada instancia)</text>
+<text x="20" y="390" class="t t-xs t-m">UNA PETICIÓN QUE CALCULA MUCHO</text>
+<text x="87" y="410" class="t t-s" text-anchor="middle">ocupa su proceso</text>
+<text x="233" y="410" class="t t-s" text-anchor="middle">ocupa su hilo</text>
+<text x="379" y="410" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">frena a todas</text>
+<text x="525" y="410" class="t t-s" text-anchor="middle">ocupa un hilo real</text>
+<text x="671" y="410" class="t t-s" text-anchor="middle">frena a su actor</text>
+<text x="817" y="410" class="t t-s" text-anchor="middle">se paga por tiempo</text>
+<text x="20" y="450" class="t t-s t-m">Los servidores reales los combinan: varios procesos, cada uno con su event loop o su pool de hilos.</text>
+</svg></div><figcaption><b>Los modelos de concurrencia, lado a lado.</b> Seis columnas con la misma pregunta: ¿qué atiende cada petición? Procesos (prefork): un proceso grande por petición, con su memoria separada; pocos a la vez. Pool de hilos: un proceso con muchos hilos, cada uno con su pila, compartiendo la memoria. Event loop: un solo hilo con una cola de eventos y muchas peticiones en espera, cada una apenas un registro. Hilos virtuales y goroutines: miles de tareas livianas repartidas por un planificador sobre unos pocos hilos del sistema operativo, uno por núcleo. Actores: procesos livianos aislados, cada uno con su buzón, que solo se hablan por mensajes. Serverless: una instancia efímera por evento, que la plataforma crea y apaga. Debajo de cada columna, tres marcas: memoria por petición, si usa varios núcleos y qué pasa si una petición calcula mucho.</figcaption></figure></section>
+<section><h2>Un hilo por petición: servlets, pools de hilos e hilos virtuales de Java</h2><div class="prose"><p>Un <b>hilo</b> (<i>thread</i>) es una línea de ejecución dentro de un proceso: varios hilos comparten la misma memoria y el mismo programa, y el sistema operativo los reparte entre los núcleos. Crear un hilo es mucho más barato que crear un proceso, y por eso la siguiente generación de servidores atendió <b>un hilo por petición</b>. Los <i>servlets</i> de Java, de 1997, y los servidores que los ejecutan, como Tomcat y Jetty, se hicieron sobre esa idea. Para no crear y destruir un hilo en cada petición, mantienen un <b>pool de hilos</b> (<i>thread pool</i>), un grupo fijo que se reutiliza. Tomcat trae por defecto un máximo de 200.</p><p>El hilo tiene dos costos. El primero es la <b>pila</b> (<i>stack</i>), la memoria donde guarda sus llamadas en curso: un hilo de Java reserva por defecto 1 MB en sistemas de 64 bits, aunque no siempre lo use entero. El segundo es el <b>cambio de contexto</b> (<i>context switch</i>): cuando hay más hilos listos que núcleos, el sistema operativo los alterna, y cada cambio guarda y restaura su estado. Con cientos de hilos va bien. Con diez mil, el costo de alternarlos y la memoria de sus pilas empiezan a dominar. En 1999, Dan Kegel escribió un texto que le puso nombre al desafío de atender diez mil conexiones simultáneas en una sola máquina: el <b>problema C10K</b> (<i>C10K problem</i>). Buena parte de lo que sigue en este capítulo nació de ahí.</p><p>Los hilos tienen otra trampa: comparten memoria, y dos hilos que cambian el mismo dato a la vez lo pueden dejar inconsistente. Es una <b>condición de carrera</b> (<i>race condition</i>), que se evita con <b>cerrojos</b> (<i>locks</i>) y otras herramientas que se explican en <a href="https://aaramirez.github.io/sistemas-operativos/temario.html" target="_blank" rel="noopener">Sistemas operativos</a>. En un servicio web, lo compartido suele vivir en la base de datos, así que el problema aparece sobre todo en cachés en memoria y contadores.</p><p>En Python hay una particularidad. El intérprete más usado, CPython, tiene un <b>cerrojo global del intérprete</b> (<i>Global Interpreter Lock</i>, GIL), que deja que un solo hilo ejecute código de Python a la vez. Los hilos sirven perfectamente para esperar (mientras uno espera a la red, suelta el GIL y otro corre), pero no para calcular en paralelo: es lo que mostró la práctica anterior. El PEP 703 abrió el camino para quitarlo: Python 3.13 trajo una compilación experimental sin GIL (<i>free-threaded</i>), y en Python 3.14 esa compilación pasó a ser oficialmente soportada, aunque la versión por defecto sigue con GIL.</p><p>Java, por su parte, eligió otro camino para el problema C10K: los <b>hilos virtuales</b> (<i>virtual threads</i>), que llegaron de forma definitiva en Java 21, en septiembre de 2023 (JEP 444, fruto del proyecto Loom). Un hilo virtual se programa igual que un hilo normal, con código que se bloquea esperando, pero no es un hilo del sistema operativo: la propia máquina virtual de Java lo monta sobre unos pocos hilos reales y, cuando el hilo virtual se bloquea esperando a la red, lo desmonta y usa el hilo real para otro. Se pueden tener millones. El código se sigue escribiendo «de uno en uno», que es lo más fácil de leer, y la concurrencia la pone la plataforma:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">try (var ejecutor = Executors.newVirtualThreadPerTaskExecutor()) {</span>
+<span class="ln">    for (var pedido : pedidosDeLaPromocion) {</span>
+<span class="ln">        ejecutor.submit(() -&gt; cobrar(pedido));   // un hilo virtual por pedido</span>
+<span class="ln">    }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div></section>
+<section><h2>El event loop: Node y el costo de bloquearlo (el event loop por dentro está en JavaScript)</h2><div class="prose"><p>La otra respuesta al problema C10K fue radical: en lugar de muchos hilos que esperan, <b>un solo hilo que nunca espera</b>. El <b>event loop</b> (bucle de eventos) es un bucle que le pregunta al sistema operativo «¿qué está listo?»: qué conexión trajo datos, qué consulta a la base de datos volvió, qué temporizador venció. Atiende eso, sin bloquearse, y vuelve a preguntar. Cada operación de entrada y salida se lanza y se deja en manos del sistema operativo, con una función que se ejecutará cuando termine (un <i>callback</i>, o una promesa). Mientras tanto, el hilo atiende a otro. Los sistemas operativos ofrecen la pieza clave para eso: <code>epoll</code> en Linux, <code>kqueue</code> en macOS y BSD, e IOCP en Windows, que avisan de miles de conexiones a la vez.</p><p>Nginx, de 2004, usó este modelo para servir archivos y hacer de proxy con muy poca memoria por conexión. <b>Node.js</b>, que Ryan Dahl presentó en 2009, lo llevó al código de las aplicaciones: JavaScript en el servidor, con un event loop (apoyado en la biblioteca libuv) y una regla que todo programador de Node aprende rápido: <b>no bloquees el event loop</b>. Como hay un solo hilo, cualquier cosa que lo ocupe mucho tiempo detiene a todos. Un cálculo de 500 ms dentro de un manejador no frena solo esa petición: frena a las mil que estaban en curso, durante esos 500 ms. Cómo funciona el event loop de JavaScript por dentro, con su pila, su cola de tareas y sus microtareas, está en el curso de <a href="https://aaramirez.github.io/javascript/temario.html" target="_blank" rel="noopener">JavaScript</a>. Aquí interesa su consecuencia para el servidor.</p></div><figure class="fig fig-flujo" id="03-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Una llamada bloqueante detiene el event loop. Dos carriles con el tiempo de 0 a 1.200 milisegundos. Arriba, en el hilo del loop: latidos cada 100 milisegundos hasta los 300; a los 350 llega el informe y su llamada bloqueante de 500 milisegundos ocupa el hilo; no hay latidos hasta los 850: un hueco de 550 milisegundos. Abajo, con asyncio.to_thread: la llamada corre en un hilo aparte y los latidos siguen cada 100 milisegundos. A la derecha, lo medido en la máquina del autor: 549 y 115 milisegundos.">
+<defs><marker id="f03d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<path d="M150.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="150.0" y="32" class="t t-xs t-m" text-anchor="middle">0 ms</text>
+<path d="M208.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<path d="M266.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="266.0" y="32" class="t t-xs t-m" text-anchor="middle">200 ms</text>
+<path d="M324.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<path d="M382.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="382.0" y="32" class="t t-xs t-m" text-anchor="middle">400 ms</text>
+<path d="M440.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<path d="M498.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="498.0" y="32" class="t t-xs t-m" text-anchor="middle">600 ms</text>
+<path d="M556.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<path d="M614.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="614.0" y="32" class="t t-xs t-m" text-anchor="middle">800 ms</text>
+<path d="M672.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<path d="M730.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="730.0" y="32" class="t t-xs t-m" text-anchor="middle">1.000 ms</text>
+<path d="M788.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<path d="M846.0 40V300" class="ln" style="stroke:var(--line);stroke-width:1"/>
+<text x="846.0" y="32" class="t t-xs t-m" text-anchor="middle">1.200 ms</text>
+<text x="20" y="76" class="t t-s t-b">en el hilo</text><text x="20" y="92" class="t t-s t-b">del loop</text>
+<path d="M150 80H846.0" class="ln"/>
+<rect x="147.0" y="70" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="205.0" y="70" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="263.0" y="70" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="321.0" y="70" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="640.0" y="70" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="669.0" y="70" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="727.0" y="70" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="785.0" y="70" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="353.0" y="66" width="290.0" height="28" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="498.0" y="84" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">llamada bloqueante, 500 ms</text>
+<path d="M324.0 114H643.0" class="ln" style="stroke:var(--warm)" marker-start="url(#f03d3-a)" marker-end="url(#f03d3-a)"/>
+<text x="483.5" y="132" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">hueco de 550 ms: nadie es atendido</text>
+<text x="20" y="196" class="t t-s t-b">con</text><text x="20" y="212" class="t t-s t-mono">to_thread</text>
+<path d="M150 200H846.0" class="ln"/>
+<rect x="147.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="205.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="263.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="321.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="379.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="437.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="495.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="553.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="611.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="669.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="727.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<rect x="785.0" y="190" width="6" height="20" rx="2" class="c-apl"/>
+<path d="M353.0 240H846.0" class="ln ln-d"/>
+<text x="142" y="244" class="t t-xs t-m" text-anchor="end">OTRO HILO</text>
+<rect x="353.0" y="230" width="290.0" height="20" rx="4" class="caja"/>
+<text x="498.0" y="244" class="t t-s t-m" text-anchor="middle">la misma llamada, aparte</text>
+<path d="M353.0 212V228" class="ln" marker-end="url(#f03d3-a)"/>
+<text x="846.0" y="180" class="t t-s" text-anchor="end" style="fill:var(--good)">los latidos siguen cada 100 ms</text>
+<rect x="20" y="320" width="860" height="66" rx="8" class="caja"/>
+<rect x="36" y="336" width="6" height="16" rx="2" class="c-apl"/><text x="50" y="349" class="t t-s">latido: una petición corta atendida</text>
+<text x="36" y="374" class="t t-s">Medido en la máquina del autor: hueco más largo de <tspan class="t-b" style="fill:var(--warm)">549 ms</tspan> en el hilo del loop y de <tspan class="t-b" style="fill:var(--good)">115 ms</tspan> con asyncio.to_thread.</text>
+</svg></div><figcaption><b>Una llamada bloqueante detiene el event loop.</b> Dos carriles con el tiempo hacia la derecha, de 0 a 1.200 ms. Arriba, «en el hilo del loop»: latidos cortos cada 100 ms (las peticiones rápidas), hasta que a los 350 ms llega el informe y hace una llamada bloqueante de 500 ms, dibujada como un bloque naranja; durante ese bloque no hay ningún latido, y el siguiente aparece recién a los 850 ms: un hueco de 550 ms. Abajo, «con asyncio.to_thread»: el mismo informe corre en un hilo aparte (un carril secundario gris) y los latidos siguen cada 100 ms sin interrupción. A la derecha, los dos números medidos en la máquina del autor: 549 ms y 115 ms.</figcaption></figure><div class="prose"><p>Eso no quiere decir que un servicio con event loop no pueda calcular. Quiere decir que el cálculo largo, o la llamada a una biblioteca que se bloquea (un <i>driver</i> de base de datos que no es asíncrono, por ejemplo), tiene que salir del hilo principal: a un hilo aparte, a un proceso aparte o a una cola de trabajos que atiende otro servicio (el capítulo 10 trata los trabajos en segundo plano). En Node, eso se hace con los <i>worker threads</i> o con procesos; en Python, con <code>asyncio.to_thread</code> para las llamadas que esperan, y con un <code>ProcessPoolExecutor</code> para el cálculo puro, por el GIL.</p></div><div class="lab" id="03-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una tarea lenta que bloquea el event loop, y la misma tarea fuera del hilo principal</h3></div><p class="hint">Mueve cuándo llega el informe y cuánto tarda su llamada bloqueante, y mira la línea de tiempo del event loop: los latidos de las peticiones rápidas, el hueco que deja la llamada cuando corre en el hilo del loop y lo que pasa cuando la mandas a un hilo aparte. La lectura muestra el hueco más largo y cuántas peticiones rápidas tuvieron que esperar. Los tiempos son simulados; los de la práctica, medidos.</p><style>
+[id="03-lab-2"] .l3b-linea{position:relative;height:96px;border:1px solid var(--line);border-radius:8px;background:var(--card);overflow:hidden}
+[id="03-lab-2"] .l3b-linea .eje{position:absolute;left:0;right:0;top:34px;border-top:1.5px solid var(--muted)}
+[id="03-lab-2"] .l3b-linea .eje2{position:absolute;left:0;right:0;top:76px;border-top:1.5px dashed var(--line)}
+[id="03-lab-2"] .l3b-linea i{position:absolute;display:block}
+[id="03-lab-2"] .l3b-linea i.tic{top:22px;width:5px;height:24px;margin-left:-2px;border-radius:2px;background:var(--accent)}
+[id="03-lab-2"] .l3b-linea i.tic.tarde{background:var(--warm)}
+[id="03-lab-2"] .l3b-linea i.bloq{top:18px;height:32px;border-radius:4px;background:var(--warm-soft);border:1.5px solid var(--warm)}
+[id="03-lab-2"] .l3b-linea i.aparte{top:68px;height:16px;border-radius:4px;background:var(--paper);border:1.5px solid var(--muted)}
+[id="03-lab-2"] .l3b-linea i.hueco{top:56px;height:0;border-top:2px solid var(--warm)}
+[id="03-lab-2"] .l3b-lbl{position:absolute;font:600 .68rem var(--f-display);color:var(--muted);letter-spacing:.04em}
+[id="03-lab-2"] .l3b-esc{display:flex;justify-content:space-between;font:400 .7rem var(--f-mono);color:var(--muted)}
+[id="03-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="btns" role="group" aria-label="Dónde corre la llamada bloqueante">
+  <button type="button" id="l3b-loop" aria-pressed="true">En el hilo del event loop</button>
+  <button type="button" id="l3b-hilo" aria-pressed="false">En un hilo aparte (asyncio.to_thread)</button>
+</div>
+<div class="ctls">
+  <label class="ctl">Llega el informe a los <output id="l3b-s-o">350 ms</output>
+    <input type="range" id="l3b-s" min="0" max="800" step="50" value="350"></label>
+  <label class="ctl">Su llamada bloqueante dura <output id="l3b-d-o">500 ms</output>
+    <input type="range" id="l3b-d" min="100" max="1000" step="50" value="500"></label>
+</div>
+<div class="l3b-linea" id="l3b-lin" role="img"></div>
+<div class="l3b-esc"><span>0</span><span>500 ms</span><span>1.000 ms</span><span>1.500 ms</span></div>
+<div class="readout texto" id="l3b-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Bloquea el event loop y mídelo</h3></div><p>Vas a medir el hueco que deja una llamada bloqueante de 500 ms dentro de un event loop de <code>asyncio</code>, y el que deja cuando la misma llamada corre con <code>asyncio.to_thread</code>. Necesitas el proyecto con su entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap03_concurrencia.event_loop_bloqueado</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap03_concurrencia.event_loop_bloqueado</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara las dos líneas de cada corrida.</span></li><li><span>Abre <code>cap03_concurrencia/event_loop_bloqueado.py</code> y busca la única diferencia entre las dos versiones, en la función <code>informe()</code>.</span></li><li><span>Compara la primera cifra con la del laboratorio, con el informe a los 350 ms y la llamada de 500 ms.</span></li></ol><p><b>Qué observar:</b> en la máquina del autor, el hueco más largo entre dos latidos es de 549 ms cuando la llamada corre en el hilo del loop y de 115 ms con <code>asyncio.to_thread</code>. El primero es el que predice el laboratorio, 550 ms: el último latido fue a los 300 ms y el siguiente no pudo llegar hasta que la llamada terminó, a los 850. El segundo es apenas el latido normal de 100 ms, más unos 15 ms de la resolución del reloj de Windows. La única diferencia en el código es una línea: <code>llamada_bloqueante()</code> contra <code>await asyncio.to_thread(llamada_bloqueante)</code>. Entre corridas, la primera cifra varía unos milisegundos.</p></div></section>
+<section><h2><code>async</code> y <code>await</code> en Python, C# y Rust</h2><div class="prose"><p>Programar un event loop con <i>callbacks</i> es incómodo: cada operación que espera parte el código en dos, la parte de antes y la función que corre después, y con cinco esperas seguidas el código se vuelve una escalera de funciones anidadas. Las palabras <b><code>async</code></b> y <b><code>await</code></b> resolvieron eso. Una función marcada con <code>async</code> es una <b>corrutina</b> (<i>coroutine</i>): una función que se puede pausar a la mitad y retomar después. Dentro de ella, <code>await</code> dice «aquí espero; mientras tanto, que el event loop atienda otra cosa». El código se lee de arriba hacia abajo, como si fuera secuencial, y por debajo es un event loop.</p><p>C# fue el que popularizó la sintaxis, en su versión 5.0, de 2012. Python la adoptó en la versión 3.5, de 2015 (PEP 492), sobre el módulo <code>asyncio</code>, que había llegado en la 3.4. JavaScript la tiene desde 2017 y Rust desde la versión 1.39, de noviembre de 2019. El mismo caso, buscar un pedido y su pago, en los tres:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">async def ver_pedido(pedido_id: int) -&gt; dict:</span>
+<span class="ln">    pedido = await repositorio.buscar(pedido_id)       # espera a la base de datos</span>
+<span class="ln">    pago = await pasarela.consultar(pedido["pagoId"])  # espera a Pasarela Ejemplo</span>
+<span class="ln">    return {**pedido, "pago": pago}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">async Task&lt;Pedido&gt; VerPedido(int pedidoId) {</span>
+<span class="ln">    var pedido = await repositorio.Buscar(pedidoId);</span>
+<span class="ln">    var pago = await pasarela.Consultar(pedido.PagoId);</span>
+<span class="ln">    return pedido with { Pago = pago };</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">async fn ver_pedido(pedido_id: u64) -&gt; Result&lt;Pedido, Error&gt; {</span>
+<span class="ln">    let pedido = repositorio.buscar(pedido_id).await?;</span>
+<span class="ln">    let pago = pasarela.consultar(pedido.pago_id).await?;</span>
+<span class="ln">    Ok(Pedido { pago: Some(pago), ..pedido })</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Se leen casi igual, y por debajo difieren: C# reparte las continuaciones en un pool de hilos, <code>asyncio</code> corre en un solo hilo, y en Rust el event loop lo pone una biblioteca, el <i>runtime</i> (la más usada es Tokio, que usa varios hilos). La idea común: muchas tareas que esperan, pocos hilos que trabajan.</p><p><code>async</code> tiene un costo que se conoce como el problema de las <b>funciones de colores</b> (<i>function coloring</i>), por un artículo de Bob Nystrom de 2015: una función <code>async</code> solo se puede esperar desde otra función <code>async</code>, así que la marca se contagia hacia arriba por todo el programa, y una función normal que se bloquea, llamada desde una <code>async</code>, congela el loop sin avisar. Es exactamente el error de la práctica anterior, y es fácil cometerlo con una biblioteca que no es asíncrona. Por eso los frameworks asíncronos de Python, como FastAPI, documentan qué pasa si un manejador se declara con <code>def</code> en lugar de <code>async def</code>: lo corren en un hilo aparte para que no bloquee. El capítulo 8 vuelve sobre eso con el mismo endpoint en varios frameworks.</p></div></section>
+<section><h2>Goroutines y canales en Go</h2><div class="prose"><p>Go, que Google presentó en 2009, metió la concurrencia en el lenguaje. Una <b>goroutine</b> es una función que corre de forma concurrente, y se lanza anteponiendo la palabra <code>go</code> a una llamada. Es muy liviana: empieza con una pila de 2 KB que crece si hace falta, y un programa puede tener cientos de miles. El <i>runtime</i> de Go las reparte sobre unos pocos hilos del sistema operativo, normalmente uno por núcleo, con un planificador propio: es un modelo <b>M:N</b>, M goroutines sobre N hilos, la misma idea de los hilos virtuales de Java. Cuando una goroutine se bloquea esperando a la red, el planificador pone otra en su lugar. El programador escribe código bloqueante, simple de leer, y obtiene concurrencia y paralelismo a la vez.</p><p>Para que las goroutines se coordinen, Go ofrece los <b>canales</b> (<i>channels</i>): tubos con tipo por los que una goroutine manda valores y otra los recibe, esperando si hace falta. La idea viene de los <b>procesos secuenciales comunicantes</b> (<i>Communicating Sequential Processes</i>, CSP) que Tony Hoare publicó en 1978, y Go la resume en un proverbio: «no te comuniques compartiendo memoria; comparte memoria comunicándote». En lugar de que dos goroutines toquen la misma variable con un cerrojo, una le pasa el dato a la otra por un canal.</p></div><figure class="fig fig-arquitectura" id="03-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="Goroutines sobre hilos, y un canal. Abajo, cuatro núcleos de CPU; encima, cuatro hilos del sistema operativo, uno por núcleo; encima, el planificador de Go, que reparte decenas de goroutines entre los cuatro hilos. Algunas goroutines están atenuadas con la etiqueta esperando la red: no ocupan ningún hilo. A la derecha, un canal pedidos del que tres goroutines cobradoras toman pedidos y dejan resultados en otro canal, resultados, que lee una goroutine final. Arriba, el proverbio: no te comuniques compartiendo memoria; comparte memoria comunicándote.">
+<defs>
+<marker id="f03d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="26" class="t t-s t-b">«No te comuniques compartiendo memoria; comparte memoria comunicándote.»</text>
+<text x="20" y="62" class="t t-xs t-m">GOROUTINES (MILES)</text>
+<g>
+<circle cx="40" cy="84" r="8" class="c-enl"/><circle cx="66" cy="84" r="8" class="c-enl"/><circle cx="92" cy="84" r="8" class="c-enl"/><circle cx="118" cy="84" r="8" class="c-enl"/><circle cx="144" cy="84" r="8" class="c-enl"/><circle cx="170" cy="84" r="8" class="c-enl"/><circle cx="196" cy="84" r="8" class="c-enl"/><circle cx="222" cy="84" r="8" class="c-enl"/><circle cx="248" cy="84" r="8" class="c-enl"/><circle cx="274" cy="84" r="8" class="c-enl"/><circle cx="300" cy="84" r="8" class="c-enl"/><circle cx="326" cy="84" r="8" class="c-enl"/><circle cx="352" cy="84" r="8" class="c-enl"/><circle cx="378" cy="84" r="8" class="c-enl"/><circle cx="404" cy="84" r="8" class="c-enl"/><circle cx="430" cy="84" r="8" class="c-enl"/>
+<circle cx="40" cy="110" r="8" class="c-enl apagado"/><circle cx="66" cy="110" r="8" class="c-enl apagado"/><circle cx="92" cy="110" r="8" class="c-enl apagado"/><circle cx="118" cy="110" r="8" class="c-enl apagado"/><circle cx="144" cy="110" r="8" class="c-enl apagado"/><circle cx="170" cy="110" r="8" class="c-enl apagado"/><circle cx="196" cy="110" r="8" class="c-enl apagado"/><circle cx="222" cy="110" r="8" class="c-enl apagado"/>
+</g>
+<text x="240" y="114" class="t t-s t-m">esperando la red: no ocupan ningún hilo</text>
+<rect x="20" y="136" width="430" height="34" rx="6" class="caja"/>
+<text x="235" y="158" class="t t-s t-b" text-anchor="middle">planificador del runtime de Go (M goroutines sobre N hilos)</text>
+<path d="M75 170V190M185 170V190M295 170V190M405 170V190" class="ln" marker-end="url(#f03d4-a)"/>
+<rect x="30" y="194" width="90" height="60" rx="6" class="c-tra"/><text x="75" y="220" class="t t-s k-tra" text-anchor="middle">hilo 1</text><circle cx="75" cy="238" r="7" class="c-enl"/>
+<rect x="140" y="194" width="90" height="60" rx="6" class="c-tra"/><text x="185" y="220" class="t t-s k-tra" text-anchor="middle">hilo 2</text><circle cx="185" cy="238" r="7" class="c-enl"/>
+<rect x="250" y="194" width="90" height="60" rx="6" class="c-tra"/><text x="295" y="220" class="t t-s k-tra" text-anchor="middle">hilo 3</text><circle cx="295" cy="238" r="7" class="c-enl"/>
+<rect x="360" y="194" width="90" height="60" rx="6" class="c-tra"/><text x="405" y="220" class="t t-s k-tra" text-anchor="middle">hilo 4</text><circle cx="405" cy="238" r="7" class="c-enl"/>
+<text x="20" y="276" class="t t-xs t-m">HILOS DEL SISTEMA OPERATIVO (UNO POR NÚCLEO)</text>
+<rect x="30" y="286" width="90" height="34" rx="6" class="c-red"/><text x="75" y="308" class="t t-s k-red" text-anchor="middle">núcleo 1</text>
+<rect x="140" y="286" width="90" height="34" rx="6" class="c-red"/><text x="185" y="308" class="t t-s k-red" text-anchor="middle">núcleo 2</text>
+<rect x="250" y="286" width="90" height="34" rx="6" class="c-red"/><text x="295" y="308" class="t t-s k-red" text-anchor="middle">núcleo 3</text>
+<rect x="360" y="286" width="90" height="34" rx="6" class="c-red"/><text x="405" y="308" class="t t-s k-red" text-anchor="middle">núcleo 4</text>
+<text x="500" y="62" class="t t-xs t-m">UN CANAL REPARTE EL TRABAJO ENTRE TRES «COBRADORAS»</text>
+<rect x="500" y="76" width="380" height="34" rx="17" class="d-sis"/>
+<text x="520" y="98" class="t t-s t-mono k-sis">pedidos  ←  59521 · 60234 · …</text>
+<path d="M560 110L560 150M690 110L690 150M820 110L820 150" class="ln" marker-end="url(#f03d4-a)"/>
+<circle cx="560" cy="170" r="18" class="c-enl"/><text x="560" y="174" class="t t-xs" text-anchor="middle">go</text>
+<circle cx="690" cy="170" r="18" class="c-enl"/><text x="690" y="174" class="t t-xs" text-anchor="middle">go</text>
+<circle cx="820" cy="170" r="18" class="c-enl"/><text x="820" y="174" class="t t-xs" text-anchor="middle">go</text>
+<path d="M560 188L560 232M690 188L690 232M820 188L820 232" class="ln" marker-end="url(#f03d4-a)"/>
+<rect x="500" y="236" width="380" height="34" rx="17" class="d-sis"/>
+<text x="520" y="258" class="t t-s t-mono k-sis">resultados  →</text>
+<path d="M690 270V300" class="ln" marker-end="url(#f03d4-a)"/>
+<circle cx="690" cy="320" r="18" class="c-enl"/><text x="690" y="324" class="t t-xs" text-anchor="middle">go</text>
+<text x="716" y="324" class="t t-s">lee los resultados</text>
+<rect x="20" y="360" width="860" height="72" rx="8" class="caja"/>
+<text x="36" y="384" class="t t-s t-b">Una goroutine empieza con 2 KB de pila; un programa puede tener cientos de miles.</text>
+<text x="36" y="404" class="t t-s">Cuando una se bloquea esperando a la red, el planificador pone otra en su hilo.</text>
+<text x="36" y="422" class="t t-s t-m">Los canales vienen de CSP (Hoare, 1978): en lugar de un cerrojo sobre una variable, una goroutine le pasa el dato a otra.</text>
+</svg></div><figcaption><b>Goroutines sobre hilos, y un canal.</b> Abajo, cuatro núcleos de CPU. Encima, cuatro hilos del sistema operativo, uno por núcleo. Encima, el planificador de Go, una franja que reparte decenas de goroutines (círculos pequeños) entre los cuatro hilos; algunas aparecen atenuadas: están esperando a la red y no ocupan ningún hilo. A la derecha, un canal dibujado como un tubo: tres goroutines «cobradoras» toman pedidos del tubo <code>pedidos</code> y dejan resultados en el tubo <code>resultados</code>, que lee una goroutine final. Arriba, el proverbio: comparte memoria comunicándote.</figcaption></figure><div class="prose"><p>El ejemplo clásico es un grupo de trabajadores que reparten una cola: tres goroutines cobran los pedidos de la promoción, tomándolos de un canal.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">func cobrador(pedidos &lt;-chan int, resultados chan&lt;- string) {</span>
+<span class="ln">    for id := range pedidos {        // espera el siguiente pedido</span>
+<span class="ln">        resultados &lt;- cobrar(id)     // mientras espera, la goroutine duerme</span>
+<span class="ln">    }</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">pedidos, resultados := make(chan int), make(chan string)</span>
+<span class="ln">for i := 0; i &lt; 3; i++ {</span>
+<span class="ln">    go cobrador(pedidos, resultados) // podrían ser tres mil</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En Python, lo más parecido son las tareas de <code>asyncio</code> con una <code>asyncio.Queue</code> como canal: la misma estructura, pero en un solo hilo y con <code>await</code> en cada espera. Go la tiene en el lenguaje, con paralelismo real y sin colores en las funciones; Python la tiene en una biblioteca. El lenguaje se aprende en su curso, <a href="https://aaramirez.github.io/go/temario.html" target="_blank" rel="noopener">Go</a>; para este capítulo, lo importante es dónde queda Go en el mapa: código que parece secuencial, tareas livianas por miles y todos los núcleos trabajando. Es una de las razones por las que tanta infraestructura de servidores, de Docker y Kubernetes en adelante, está escrita en Go.</p></div><div class="lab" id="03-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Simulador de carga: sube los usuarios y compara la latencia y la memoria de cada modelo</h3></div><p class="hint">Elige cuántas peticiones llegan a la vez, cuánto espera cada una a la base de datos, cuánto calcula y cuántos núcleos hay, y compara cinco modelos: procesos (prefork), pool de hilos, event loop, hilos virtuales y serverless. Mira la latencia típica (p50), la de los peores casos (p95) y la memoria de cada uno. Es un modelo simplificado y simulado; el programa <code>simulador.py</code> del proyecto usa las mismas fórmulas y da las mismas cifras.</p><style>
+[id="03-lab-1"] .l3a-tabla{display:grid;gap:10px}
+[id="03-lab-1"] .l3a-fila{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:6px 10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+[id="03-lab-1"] .l3a-fila.mejor{border-color:var(--good)}
+[id="03-lab-1"] .l3a-nom{font:600 .85rem var(--f-display)}
+[id="03-lab-1"] .l3a-nom small{display:block;font:400 .72rem var(--f-body);color:var(--muted)}
+[id="03-lab-1"] .l3a-barras{display:grid;gap:4px;min-width:0}
+[id="03-lab-1"] .l3a-b{display:grid;grid-template-columns:62px minmax(0,1fr) 78px;gap:6px;align-items:center;font:400 .74rem var(--f-mono);color:var(--muted)}
+[id="03-lab-1"] .l3a-pista{position:relative;height:12px;background:var(--paper);border:1px solid var(--line);border-radius:3px;overflow:hidden}
+[id="03-lab-1"] .l3a-pista i{position:absolute;top:0;bottom:0;left:0;display:block}
+[id="03-lab-1"] .l3a-pista i.p95{background:var(--accent-soft)}
+[id="03-lab-1"] .l3a-pista i.p50{background:var(--accent)}
+[id="03-lab-1"] .l3a-pista i.mem{background:var(--c-tra)}
+[id="03-lab-1"] .l3a-b output{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+[id="03-lab-1"] .l3a-sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px}
+[id="03-lab-1"] .readout.texto{display:block;line-height:1.55}
+@media (max-width:520px){[id="03-lab-1"] .l3a-fila{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="ctls">
+  <label class="ctl">Peticiones a la vez <output id="l3a-u-o">100</output>
+    <input type="range" id="l3a-u" min="0" max="8" step="1" value="2"></label>
+  <label class="ctl">Espera a la base de datos <output id="l3a-w-o">50 ms</output>
+    <input type="range" id="l3a-w" min="0" max="300" step="10" value="50"></label>
+  <label class="ctl">Cálculo por petición <output id="l3a-c-o">5 ms</output>
+    <input type="range" id="l3a-c" min="0" max="50" step="0.5" value="5"></label>
+  <label class="ctl">Núcleos <output id="l3a-k-o">4</output>
+    <input type="range" id="l3a-k" min="1" max="16" step="1" value="4"></label>
+</div>
+<div class="legend"><span><i class="l3a-sw" style="background:var(--accent)"></i>p50: la mitad termina antes</span><span><i class="l3a-sw" style="background:var(--accent-soft)"></i>hasta p95</span><span><i class="l3a-sw" style="background:var(--c-tra)"></i>memoria (escala logarítmica)</span></div>
+<div class="l3a-tabla" id="l3a-tabla"></div>
+<div class="readout texto" id="l3a-out" aria-live="polite"></div></div><div class="prose"><p>Con los valores por defecto (100 peticiones, 50 ms de espera, 5 ms de cálculo, 4 núcleos), el prefork de 16 procesos atiende por tandas y su peor caso llega a 490 ms; el pool de hilos y los hilos virtuales terminan todas en 175 ms; el event loop, que calcula en un solo núcleo, llega a 550 ms, pero con 21 MB de memoria. <code>python -m cap03_concurrencia.simulador</code> imprime la misma tabla, y el <code>README.md</code> de la carpeta explica de dónde sale cada supuesto de memoria.</p></div></section>
+<section><h2>Actores: Erlang, Elixir y Akka</h2><div class="prose"><p>El modelo de <b>actores</b> (<i>actor model</i>), que Carl Hewitt propuso en 1973, lleva el aislamiento al extremo. Un <b>actor</b> es una unidad con su propio estado privado y un <b>buzón</b> (<i>mailbox</i>). Nadie toca el estado de un actor desde afuera: se le mandan mensajes, y él los procesa de a uno, en orden, cambiando su estado o mandando mensajes a otros actores. Como cada actor procesa un solo mensaje a la vez y su estado no se comparte, no hacen falta cerrojos: las condiciones de carrera desaparecen por diseño.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en una oficina donde cada empleado tiene una bandeja de entrada y un cajón con llave. Nadie abre el cajón de otro: si necesitas que Contabilidad registre un pago, le dejas una nota en su bandeja. Contabilidad lee las notas de a una, en orden, y actualiza su propio cajón. Si un empleado se enferma, su jefe de área lo reemplaza y el reemplazo sigue con las notas pendientes. Cada empleado es un actor, la bandeja es el buzón y el jefe de área es el supervisor.</p></div><div class="prose"><p><b>Erlang</b>, creado en Ericsson a partir de 1986 por Joe Armstrong, Robert Virding y Mike Williams para las centrales telefónicas, y liberado como código abierto en 1998, es el ejemplo más conocido. Sus procesos son actores muy livianos que la máquina virtual BEAM reparte entre los núcleos, y se crean por millones. Erlang agregó la idea que lo hizo famoso: <b>«que se caiga»</b> (<i>let it crash</i>). En lugar de anticipar cada error dentro de cada actor, se deja que el actor falle, y un <b>supervisor</b> (<i>supervisor</i>), otro actor cuyo único trabajo es vigilar, lo reinicia en un estado conocido. Las bibliotecas de Erlang, llamadas OTP, organizan los actores en árboles de supervisión. <b>Elixir</b>, que José Valim presentó en 2012, corre sobre la misma máquina virtual con una sintaxis más moderna, y su framework Phoenix lo trajo al desarrollo web. En la JVM, <b>Akka</b> llevó los actores a Scala y Java desde 2009; en 2022 cambió a una licencia comercial, y la comunidad siguió una copia de código abierto bajo la fundación Apache, llamada Pekko.</p></div><figure class="fig fig-esquema" id="03-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="Un actor por pedido, con su buzón y su supervisor. En el centro, el actor del pedido 59521 con su estado privado y su buzón. A la izquierda, tres remitentes mandan mensajes a la vez: el servicio de pagos manda pagar, el de envíos manda enviar, y llega un entregar fuera de orden. El buzón los ordena y el actor los procesa de a uno. Arriba, el supervisor vigila al actor. Abajo, la historia: creado, pagado, el mensaje entregar falla porque no se puede entregar lo que no se envió y el supervisor restablece el último estado bueno, enviado, entregado. Regla: nadie toca el estado de otro; solo mensajes.">
+<defs>
+<marker id="f03d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f03d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="40" width="170" height="40" rx="8" class="caja"/><text x="105" y="65" class="t t-s t-b" text-anchor="middle">servicio de pagos</text>
+<rect x="20" y="100" width="170" height="40" rx="8" class="caja"/><text x="105" y="125" class="t t-s t-b" text-anchor="middle">servicio de envíos</text>
+<rect x="20" y="160" width="170" height="40" rx="8" class="caja" style="stroke:var(--warm)"/><text x="105" y="185" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">mensaje fuera de orden</text>
+<path d="M190 60C240 60 250 110 296 118" class="ln" marker-end="url(#f03d5-a)"/><text x="236" y="54" class="t t-s t-mono">pagar</text>
+<path d="M190 120H296" class="ln" marker-end="url(#f03d5-a)"/><text x="214" y="114" class="t t-s t-mono">enviar</text>
+<path d="M190 180C240 180 250 132 296 124" class="ln" style="stroke:var(--warm)" marker-end="url(#f03d5-w)"/><text x="206" y="200" class="t t-s t-mono" style="fill:var(--warm)">entregar</text>
+<rect x="300" y="96" width="200" height="50" rx="6" class="d-sis"/>
+<text x="310" y="112" class="t t-xs k-sis">BUZÓN (EN ORDEN DE LLEGADA)</text>
+<rect x="310" y="120" width="40" height="18" rx="2" class="caja"/><text x="330" y="133" class="t t-xs" text-anchor="middle">pagar</text>
+<rect x="356" y="120" width="44" height="18" rx="2" class="caja" style="stroke:var(--warm)"/><text x="378" y="133" class="t t-xs" text-anchor="middle">entreg.</text>
+<rect x="406" y="120" width="40" height="18" rx="2" class="caja"/><text x="426" y="133" class="t t-xs" text-anchor="middle">enviar</text>
+<rect x="452" y="120" width="40" height="18" rx="2" class="caja"/><text x="472" y="133" class="t t-xs" text-anchor="middle">entreg.</text>
+<path d="M500 121H546" class="ln" marker-end="url(#f03d5-a)"/>
+<rect x="550" y="80" width="200" height="86" rx="10" class="c-apl"/>
+<text x="650" y="104" class="t t-s t-b k-apl" text-anchor="middle">actor del pedido 59521</text>
+<rect x="590" y="116" width="120" height="34" rx="6" class="caja"/>
+<text x="650" y="132" class="t t-xs t-m" text-anchor="middle">ESTADO PRIVADO</text>
+<text x="650" y="145" class="t t-s t-mono" text-anchor="middle">"creado"</text>
+<rect x="770" y="20" width="110" height="40" rx="8" class="caja"/><text x="825" y="45" class="t t-s t-b" text-anchor="middle">supervisor</text>
+<path d="M800 60C790 80 760 90 750 96" class="ln ln-d"/>
+<text x="770" y="80" class="t t-xs t-m">VIGILA Y REINICIA</text>
+<text x="20" y="252" class="t t-xs t-m">LA HISTORIA DEL ACTOR, MENSAJE POR MENSAJE</text>
+<rect x="20" y="264" width="110" height="40" rx="8" class="caja"/><text x="75" y="289" class="t t-s t-mono" text-anchor="middle">creado</text>
+<path d="M130 284H158" class="ln" marker-end="url(#f03d5-a)"/><text x="144" y="276" class="t t-xs" text-anchor="middle">pagar</text>
+<rect x="162" y="264" width="110" height="40" rx="8" class="caja" style="stroke:var(--good)"/><text x="217" y="289" class="t t-s t-mono" text-anchor="middle">pagado</text>
+<path d="M272 284H300" class="ln" style="stroke:var(--warm)" marker-end="url(#f03d5-w)"/>
+<rect x="304" y="258" width="220" height="52" rx="8" class="caja" style="stroke:var(--warm);fill:var(--warm-soft)"/>
+<text x="414" y="279" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">«entregar» falla</text>
+<text x="414" y="297" class="t t-xs" text-anchor="middle">EL SUPERVISOR LO DEJA EN «PAGADO»</text>
+<path d="M524 284H552" class="ln" marker-end="url(#f03d5-a)"/><text x="538" y="276" class="t t-xs" text-anchor="middle">enviar</text>
+<rect x="556" y="264" width="110" height="40" rx="8" class="caja" style="stroke:var(--good)"/><text x="611" y="289" class="t t-s t-mono" text-anchor="middle">enviado</text>
+<path d="M666 284H694" class="ln" marker-end="url(#f03d5-a)"/><text x="680" y="276" class="t t-xs" text-anchor="middle">entregar</text>
+<rect x="698" y="264" width="130" height="40" rx="8" class="caja" style="stroke:var(--good)"/><text x="763" y="289" class="t t-s t-mono" text-anchor="middle">entregado</text>
+<rect x="20" y="334" width="860" height="96" rx="8" class="caja"/>
+<text x="36" y="358" class="t t-s t-b">Nadie toca el estado de otro: solo mensajes. El actor procesa uno a la vez, así que no hacen falta cerrojos.</text>
+<text x="36" y="378" class="t t-s">«Que se caiga» (let it crash): el actor no se defiende de todo; si falla, su supervisor lo reinicia en un estado conocido.</text>
+<text x="36" y="398" class="t t-s t-mono">supervisor: pedido 59521: no se puede «entregar» desde «pagado»; sigue en «pagado»</text>
+<text x="36" y="416" class="t t-s t-mono">pedido 59521: creado -&gt; pagado -&gt; enviado -&gt; entregado</text>
+</svg></div><figcaption><b>Un actor por pedido, con su buzón y su supervisor.</b> En el centro, el actor del pedido 59521, una caja con un candado: su estado privado (<code>creado</code>) y su buzón, una fila de sobres. A la izquierda, tres remitentes que mandan mensajes a la vez: el servicio de pagos (<code>pagar</code>), el de envíos (<code>enviar</code>) y un mensaje fuera de orden (<code>entregar</code>). El buzón los ordena y el actor los procesa de a uno. Arriba, el supervisor, unido al actor con una línea punteada. Abajo, la historia: <code>creado</code> → <code>pagado</code> → (el mensaje <code>entregar</code> falla: no se puede entregar algo que no se envió; el supervisor restablece el último estado bueno) → <code>enviado</code> → <code>entregado</code>. A la derecha, la regla: nadie toca el estado de otro; solo mensajes.</figcaption></figure><div class="prose"><p>El proyecto trae una versión mínima con <code>asyncio</code>: <code>cap03_concurrencia/actores.py</code> crea un actor para el pedido 59521, con su buzón y su supervisor. Cinco mensajes llegan en un orden con un error a propósito, <code>pagar</code>, <code>entregar</code>, <code>enviar</code>, <code>entregar</code>, y el programa imprime:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">supervisor: pedido 59521: no se puede «entregar» desde «pagado»; sigue en «pagado»</span>
+<span class="ln">pedido 59521: creado -&gt; pagado -&gt; enviado -&gt; entregado</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El actor no se defendió del mensaje fuera de orden: falló, y el supervisor lo dejó en su último estado bueno. Erlang, Elixir y Akka llevan la misma idea a muchas máquinas; la mensajería entre servicios, que se le parece a otra escala, es el tema de la parte 5 del curso.</p></div></section>
+<section><h2>Serverless: una función por evento y el arranque en frío</h2><div class="prose"><p>El último modelo saca el servidor del dibujo, al menos para quien escribe el código. En <b>serverless</b> (literalmente «sin servidor»; hay servidores, pero no los administras tú), o <b>funciones como servicio</b> (<i>Functions as a Service</i>, FaaS), escribes una función que atiende un evento (una petición HTTP, un mensaje en una cola, un archivo nuevo) y la plataforma se encarga del resto: crea una <b>instancia</b> (<i>instance</i>), un entorno aislado con tu código cargado, cuando llega un evento; reutiliza esa instancia para los eventos siguientes mientras siga caliente; crea más si llegan varios a la vez, una por evento simultáneo; y las apaga cuando no hay trabajo. Pagas por invocación y por el tiempo y la memoria que usó cada una. AWS Lambda, de 2014, abrió el camino; Azure Functions y Google Cloud Functions lo siguieron, y Cloudflare Workers usa entornos aislados más livianos, sin un proceso por instancia.</p><p>El precio de esa comodidad es el <b>arranque en frío</b> (<i>cold start</i>). Cuando llega un evento y no hay ninguna instancia libre, la plataforma tiene que crear una: conseguir dónde correrla, descargar el código, arrancar el intérprete, importar las bibliotecas e inicializar lo que la función prepara al empezar (la conexión a la base de datos, por ejemplo). Recién entonces atiende el evento. Las invocaciones siguientes, con la instancia ya caliente, se saltan todo eso.</p></div><figure class="fig fig-flujo" id="03-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 480" style="min-width:760px" role="img" aria-label="Arranque en frío y en caliente. Tres participantes: el cliente, la plataforma y una instancia de la función. Uno, llega un evento y no hay instancias. Dos, la plataforma crea una: prepara el entorno aislado, descarga el código, arranca el intérprete e importa las bibliotecas; es el arranque en frío. Tres, la función atiende el evento y responde. Cuatro, llega otro evento poco después y la instancia caliente lo atiende enseguida. Cinco, pasan minutos sin eventos y la plataforma apaga la instancia. Seis, el siguiente evento vuelve a pagar el arranque en frío. Medido en la máquina del autor para la parte local: un proceso nuevo de Python, unos 65 milisegundos; una llamada en caliente, 0,3 microsegundos. En una plataforma real se suman la red, el aislamiento y las bibliotecas.">
+<defs>
+<marker id="f03d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="30" y="14" width="140" height="40" rx="8" class="caja"/><text x="100" y="39" class="t t-s t-b" text-anchor="middle">cliente</text>
+<rect x="260" y="14" width="160" height="40" rx="8" class="d-oper"/><text x="340" y="39" class="t t-s t-b k-oper" text-anchor="middle">plataforma</text>
+<rect x="500" y="14" width="160" height="40" rx="8" class="c-apl"/><text x="580" y="39" class="t t-s t-b k-apl" text-anchor="middle">instancia</text>
+<path d="M100 54V450" class="vida"/><path d="M340 54V450" class="vida"/><path d="M580 54V450" class="vida"/>
+<path d="M100 84H336" class="ln" marker-end="url(#f03d6-a)"/><text x="110" y="78" class="t t-s">① evento (no hay instancias)</text>
+<path d="M340 102H576" class="ln" marker-end="url(#f03d6-a)"/><text x="350" y="96" class="t t-s">② crear instancia</text>
+<rect x="572" y="108" width="16" height="96" rx="3" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="596" y="124" class="t t-s t-b" style="fill:var(--warm)">arranque en frío</text>
+<text x="596" y="142" class="t t-s">entorno aislado, descargar código,</text>
+<text x="596" y="158" class="t t-s">arrancar el intérprete,</text>
+<text x="596" y="174" class="t t-s">importar bibliotecas, inicializar</text>
+<rect x="572" y="206" width="16" height="16" rx="3" class="c-apl"/>
+<text x="596" y="219" class="t t-s">③ atiende el evento</text>
+<path d="M576 236H104" class="ln" marker-end="url(#f03d6-a)"/><text x="330" y="230" class="t t-s" text-anchor="middle">respuesta (lenta)</text>
+<path d="M100 270H576" class="ln" marker-end="url(#f03d6-a)"/><text x="110" y="264" class="t t-s">④ otro evento, poco después</text>
+<rect x="572" y="276" width="16" height="12" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="596" y="287" class="t t-s t-b" style="fill:var(--good)">en caliente</text>
+<path d="M576 302H104" class="ln" marker-end="url(#f03d6-a)"/><text x="330" y="296" class="t t-s" text-anchor="middle">respuesta (rápida)</text>
+<path d="M340 340H576" class="ln ln-d" marker-end="url(#f03d6-a)"/><text x="350" y="334" class="t t-s">⑤ minutos sin eventos: apagar</text>
+<text x="596" y="344" class="t t-s t-m">✕ instancia apagada</text>
+<path d="M100 380H336" class="ln" marker-end="url(#f03d6-a)"/><text x="110" y="374" class="t t-s">⑥ evento: otra vez en frío</text>
+<rect x="690" y="380" width="190" height="86" rx="8" class="caja"/>
+<text x="704" y="402" class="t t-xs t-m">MEDIDO EN ESTA MÁQUINA</text>
+<text x="704" y="420" class="t t-s">proceso nuevo: ~65 ms</text>
+<text x="704" y="438" class="t t-s">en caliente: 0,3 µs</text>
+<text x="704" y="456" class="t t-xs t-m">UNA NUBE SUMA MÁS</text>
+<text x="20" y="472" class="t t-s t-m">Pagas por invocación, tiempo y memoria; la plataforma crea una instancia por cada evento simultáneo.</text>
+</svg></div><figcaption><b>Arranque en frío y en caliente.</b> Tres participantes: el cliente, la plataforma y una instancia de la función, con el tiempo hacia abajo. ① Llega un evento y no hay instancias. ② La plataforma crea una: prepara el entorno aislado, descarga el código, arranca el intérprete e importa las bibliotecas (un bloque naranja largo, «arranque en frío»). ③ La función atiende el evento y responde. ④ Llega otro evento poco después: la instancia sigue viva y lo atiende enseguida (un bloque verde corto, «en caliente»). ⑤ Pasan minutos sin eventos y la plataforma apaga la instancia. ⑥ El siguiente evento vuelve a pagar el arranque en frío. A la derecha, las cifras medidas en la máquina del autor para la parte local (un proceso nuevo de Python: unos 65 ms; una llamada en caliente: 0,3 µs) y una nota: en una plataforma real se suman la red, el aislamiento y las bibliotecas.</figcaption></figure><div class="prose"><p>En el proyecto, sin nube ni Docker, <code>serverless.py</code> mide la parte del arranque que se puede medir en una computadora (lanzar un proceso nuevo de Python) y simula el resto. En una plataforma real, el arranque en frío suma el entorno aislado, la descarga del código y las bibliotecas, y puede ir de cientos de milisegundos a varios segundos; por eso la simulación usa 250 ms.</p><p>Hay remedios: mantener instancias calientes pagándolas aunque no trabajen (la concurrencia aprovisionada de AWS Lambda) o restaurarlas desde una foto de su memoria ya inicializada (SnapStart, para Java). Para el servicio de pedidos, serverless encaja bien en lo que llega por rachas y tolera unos cientos de milisegundos de más (procesar la confirmación de un pago, generar una factura), y menos en lo que tiene tráfico constante y necesita responder siempre rápido. Serverless como arquitectura, con sus ventajas y sus costos para todo un sistema, está en el capítulo 6. Y cómo se despliega una función en una nube real está en <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Arranque en frío sin nube</h3></div><p>Vas a medir cuánto cuesta arrancar una «función» de Python desde cero contra llamarla en un proceso vivo, y a simular cuántos arranques en frío tiene un día de pedidos. Necesitas el proyecto con su entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap03_concurrencia.serverless</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap03_concurrencia.simulador --usuarios 1000 --cpu 1</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera salida, compara la mediana en frío con la mediana en caliente.</span></li><li><span>Compara las tres líneas de la simulación: qué pasa con los arranques en frío cuando la plataforma apaga antes las instancias ociosas.</span></li><li><span>En la segunda salida, busca la memoria de la fila serverless y compárala con la del event loop.</span></li></ol><p><b>Qué observar:</b> en la máquina del autor, el arranque en frío tarda unos 65 ms y la llamada en caliente 0,3 µs: más de cien mil veces menos. La simulación, que es igual en todas las máquinas porque usa la semilla 59521, da 296 arranques en frío de 519 si la plataforma apaga las instancias tras 1 minuto sin trabajo (el 57 %), 12 si espera 10 minutos y 3 si espera 30: con poco tráfico, casi todas las invocaciones pagan el arranque. En el simulador de carga, mil peticiones simultáneas en serverless son mil instancias de 128 MB, 128.000 MB reservados, contra 30 MB del event loop; la latencia es buena (301 ms) porque cada una tiene su propio entorno, y eso es justo lo que se paga.</p></div><div class="ml"><b>En la práctica</b><p><b>Dónde vive cada modelo hoy.</b> Los servidores reales los combinan. Gunicorn, en Python, levanta varios procesos y, con <i>workers</i> de Uvicorn, cada uno corre su propio event loop: procesos para el paralelismo, event loop para las esperas. Nginx tiene un proceso por núcleo, cada uno con su bucle de eventos, y Node.js se escala con varios procesos detrás de un balanceador. Tomcat y Jetty usan pools de hilos, y desde Java 21 pueden usar hilos virtuales (Spring Boot los activa con una propiedad). Go y Erlang aprovechan todos los núcleos desde un solo proceso, y AWS Lambda, Azure Functions, Google Cloud Run functions y Cloudflare Workers esconden todo detrás de una instancia por evento. Son ejemplos públicos; la pregunta que decide entre ellos es la del capítulo: ¿esperas o cálculo, y cuánta memoria cuesta cada petición en curso?</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Elegir el modelo de concurrencia según la carga: muchas esperas cortas o mucho cálculo.</b> La concurrencia organiza muchas tareas en curso; el paralelismo las ejecuta a la vez en varios núcleos. Un servicio web pasa casi todo su tiempo esperando, y por eso casi todos los modelos son maneras de aprovechar las esperas. Un proceso por petición aísla y usa todos los núcleos, pero cuesta memoria y limita cuántas peticiones hay en curso. Un hilo por petición es más liviano y comparte memoria, con el riesgo de las carreras; en Python, el GIL lo deja esperar en paralelo pero no calcular. El event loop atiende a miles con un solo hilo mientras nadie lo bloquee, y <code>async</code> y <code>await</code> lo hacen legible a cambio de contagiar su color. Los hilos virtuales de Java y las goroutines de Go esconden el event loop detrás de código que parece secuencial y usan todos los núcleos. Los actores eliminan la memoria compartida y dejan que un supervisor reinicie al que falla. Y serverless le da una instancia a cada evento, a cambio del arranque en frío. En el capítulo siguiente, el servicio de pedidos deja de crecer en un solo archivo y necesita una arquitectura: empieza por el monolito.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué diferencia hay entre concurrencia y paralelismo?</summary><p>La concurrencia es tener varias tareas en curso que avanzan intercaladas (una forma de organizar el trabajo); el paralelismo es ejecutar varias en el mismo instante, en varios núcleos. Un servidor de un núcleo puede ser muy concurrente sin ningún paralelismo.</p></details><details><summary>En la práctica de las mediciones, ¿por qué los hilos aceleraron las esperas y no el cálculo?</summary><p>Porque mientras un hilo espera suelta el GIL y otro puede correr, así que las esperas se solapan; pero para calcular, el GIL deja que un solo hilo ejecute código de Python a la vez. El cálculo solo se aceleró con procesos.</p></details><details><summary>¿Qué ventaja tiene un servidor prefork sobre uno de hilos, y qué desventaja?</summary><p>Ventaja: aislamiento (un proceso que falla no arrastra a los demás) y paralelismo real también en Python. Desventaja: cada proceso ocupa mucha memoria y limita cuántas peticiones hay en curso a la vez.</p></details><details><summary>¿Por qué una llamada bloqueante de 500 ms dentro de un event loop frena a todas las peticiones, y no solo a la suya?</summary><p>Porque el event loop corre en un solo hilo: mientras la llamada lo ocupa, el bucle no puede atender ningún otro evento. Por eso se manda a otro hilo (<code>asyncio.to_thread</code>) o a otro proceso.</p></details><details><summary>¿Qué tienen en común los hilos virtuales de Java y las goroutines de Go?</summary><p>Los dos son tareas muy livianas que un planificador de la plataforma reparte sobre unos pocos hilos del sistema operativo (modelo M:N). Cuando una se bloquea esperando, el planificador pone otra en su hilo, así que el código se escribe de forma bloqueante y aun así se atiende a millones.</p></details><details><summary>¿Qué es el arranque en frío y cuándo lo paga una función serverless?</summary><p>Es el tiempo de crear una instancia nueva: preparar el entorno, cargar el código, arrancar el intérprete e inicializar. Lo paga la invocación que llega cuando no hay ninguna instancia libre y caliente, por ejemplo después de un rato sin tráfico o en un pico de peticiones simultáneas.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué son <code>epoll</code>, <code>kqueue</code> e IOCP, y por qué <code>select</code> no alcanzaba para diez mil conexiones?<small>Pista: busca «select vs epoll C10K».</small></li><li>¿Qué es la «copia al escribir» (<i>copy-on-write</i>) de <code>fork</code> y por qué hace que un servidor prefork gaste menos memoria de la que parece?<small>Pista: busca «fork copy-on-write prefork memory».</small></li><li>¿Qué es el <i>work stealing</i> que usan los planificadores de Go y de Tokio?<small>Pista: busca «work stealing scheduler Go runtime».</small></li><li>¿Qué significa que un hilo virtual quede «anclado» (<i>pinned</i>) en Java 21, y por qué eso cambió en versiones posteriores?<small>Pista: busca «virtual threads pinning synchronized JEP 491».</small></li><li>¿Cómo funciona un árbol de supervisión de OTP y qué estrategias de reinicio ofrece (<code>one_for_one</code>, <code>one_for_all</code>)?<small>Pista: busca «OTP supervision tree restart strategies».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="http://www.kegel.com/c10k.html" target="_blank" rel="noopener">The C10K problem <small>el texto de Dan Kegel de 1999 que le puso nombre al desafío de atender diez mil conexiones, en inglés</small></a><a class="vid" href="https://openjdk.org/jeps/444" target="_blank" rel="noopener">JEP 444: Virtual Threads <small>la propuesta que llevó los hilos virtuales a Java 21, con su motivación y sus límites, en inglés</small></a><a class="vid" href="https://docs.python.org/3/library/asyncio.html" target="_blank" rel="noopener">asyncio: Asynchronous I/O <small>la documentación oficial de <code>asyncio</code>, con <code>to_thread</code>, tareas y colas, en inglés</small></a><a class="vid" href="https://go.dev/blog/codelab-share" target="_blank" rel="noopener">Share Memory By Communicating <small>el artículo oficial de Go sobre goroutines, canales y su proverbio, en inglés</small></a><a class="vid" href="https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html" target="_blank" rel="noopener">Understanding the Lambda execution environment lifecycle <small>la documentación de AWS Lambda sobre el ciclo de vida de una instancia y el arranque en frío, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="03-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const T=1500,L=100;
+  let modo='loop';
+  const pc=ms=>(ms/T*100)+'%';
+  function pintar(){
+    const s=+$('#l3b-s').value,d=+$('#l3b-d').value,e=s+d;
+    $('#l3b-s-o').textContent=s+' ms';$('#l3b-d-o').textContent=d+' ms';
+    const marcas=[];let tarde=0,esperaMax=0;
+    for(let t=0;t<T;t+=L){
+      if(modo==='loop'&&t>s&&t<e){marcas.push({t:e,tarde:true});tarde++;esperaMax=Math.max(esperaMax,e-t);}
+      else marcas.push({t,tarde:false});
+    }
+    let hueco=0,desde=0,hasta=0;
+    for(let i=1;i<marcas.length;i++){const g=marcas[i].t-marcas[i-1].t;if(g>hueco){hueco=g;desde=marcas[i-1].t;hasta=marcas[i].t;}}
+    let h='<div class="eje"></div><div class="eje2"></div><span class="l3b-lbl" style="left:6px;top:4px">HILO DEL EVENT LOOP</span><span class="l3b-lbl" style="left:6px;top:58px">OTRO HILO</span>';
+    if(modo==='loop')h+='<i class="bloq" style="left:'+pc(s)+';width:'+pc(Math.min(d,T-s))+'"></i>';
+    else h+='<i class="aparte" style="left:'+pc(s)+';width:'+pc(Math.min(d,T-s))+'"></i>';
+    h+=marcas.map(m=>'<i class="tic'+(m.tarde?' tarde':'')+'" style="left:'+pc(m.t)+'"></i>').join('');
+    if(modo==='loop'&&hueco>L)h+='<i class="hueco" style="left:'+pc(desde)+';width:'+pc(hueco)+'"></i>';
+    $('#l3b-lin').innerHTML=h;
+    $('#l3b-lin').setAttribute('aria-label','Línea de tiempo: hueco más largo entre latidos de '+hueco+' ms');
+    let t='<b>Hueco más largo entre dos latidos: '+hueco+' ms.</b> ';
+    if(modo==='loop'){
+      if(hueco>L)t+='El último latido antes del bloqueo fue a los '+desde+' ms y el siguiente no pudo llegar hasta que la llamada terminó, a los '+e+' ms. '+tarde+' peticiones rápidas que debían atenderse en ese lapso esperaron, la peor '+esperaMax+' ms de más (en naranja, todas atendidas de golpe al final).';
+      else t+='Con este horario, la llamada cae entre dos latidos y apenas se nota.';
+      if(s===350&&d===500)t+=' <span class="hint">Medido con event_loop_bloqueado.py en la máquina del autor: 549 ms.</span>';
+    }else{
+      t+='La llamada corre en otro hilo; el event loop sigue libre y atiende cada latido a tiempo. Ninguna petición rápida esperó.';
+      if(s===350&&d===500)t+=' <span class="hint">Medido en la máquina del autor: 115 ms (los 15 ms de más son la resolución del reloj de Windows).</span>';
+    }
+    $('#l3b-out').innerHTML=t;
+  }
+  function elegir(m){modo=m;$('#l3b-loop').setAttribute('aria-pressed',m==='loop');$('#l3b-hilo').setAttribute('aria-pressed',m==='hilo');pintar();}
+  $('#l3b-loop').addEventListener('click',()=>elegir('loop'));
+  $('#l3b-hilo').addEventListener('click',()=>elegir('hilo'));
+  ['#l3b-s','#l3b-d'].forEach(x=>$(x).addEventListener('input',pintar));
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="03-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const USUARIOS=[10,50,100,200,500,1000,2000,5000,10000];
+  // Los mismos supuestos y fórmulas que cap03_concurrencia/simulador.py
+  const MB={proc:20,hilo:1,conexion:0.01,virtual:0.002,instancia:128};
+  const PROCESOS=16,HILOS=200,FRIO=250;
+  const percentil=(l,q)=>{const o=l.slice().sort((a,b)=>a-b);return o[Math.max(0,Math.ceil(q*o.length)-1)];};
+  function pool(u,w,c,k,n){const act=Math.min(n,u),s=w+c*Math.max(1,act/k);const r=[];for(let i=0;i<u;i++)r.push((Math.floor(i/n)+1)*s);return r;}
+  function simular(u,w,c,k){
+    const res=[];
+    const add=(nom,det,lat,mem)=>res.push({nom,det,p50:percentil(lat,.5),p95:percentil(lat,.95),max:Math.max(...lat),mem:Math.round(mem*10)/10});
+    add('procesos (prefork)','16 procesos',pool(u,w,c,k,PROCESOS),Math.min(PROCESOS,u)*MB.proc);
+    add('pool de hilos','200 hilos',pool(u,w,c,k,HILOS),MB.proc+Math.min(HILOS,u)*MB.hilo);
+    const el=[];for(let i=0;i<u;i++)el.push(w+(i+1)*c);
+    add('event loop','1 hilo',el,MB.proc+u*MB.conexion);
+    add('hilos virtuales','uno por petición',new Array(u).fill(w+c*Math.max(1,u/k)),MB.proc+u*MB.virtual);
+    add('serverless (en frío)','una instancia por petición',new Array(u).fill(FRIO+w+c),u*MB.instancia);
+    return res;
+  }
+  const f0=x=>Math.round(x).toLocaleString('es');
+  const fm=x=>(x>=100?Math.round(x).toLocaleString('es'):String(x).replace('.',','))+' MB';
+  function pintar(){
+    const u=USUARIOS[+$('#l3a-u').value],w=+$('#l3a-w').value,c=+$('#l3a-c').value,k=+$('#l3a-k').value;
+    $('#l3a-u-o').textContent=u.toLocaleString('es');$('#l3a-w-o').textContent=w+' ms';$('#l3a-c-o').textContent=String(c).replace('.',',')+' ms';$('#l3a-k-o').textContent=k;
+    const r=simular(u,w,c,k);
+    const maxL=Math.max(...r.map(x=>x.p95))||1;
+    const lmin=Math.log10(1),lmax=Math.log10(Math.max(...r.map(x=>x.mem),10));
+    const mejor=r.reduce((a,b)=>b.p95<a.p95?b:a);
+    $('#l3a-tabla').innerHTML=r.map(x=>'<div class="l3a-fila'+(x===mejor?' mejor':'')+'"><div class="l3a-nom">'+x.nom+'<small>'+x.det+'</small></div><div class="l3a-barras">'+
+      '<div class="l3a-b"><span>latencia</span><div class="l3a-pista" role="img" aria-label="'+x.nom+': p50 '+f0(x.p50)+' ms, p95 '+f0(x.p95)+' ms"><i class="p95" style="width:'+(x.p95/maxL*100)+'%"></i><i class="p50" style="width:'+(x.p50/maxL*100)+'%"></i></div><output>'+f0(x.p50)+'/'+f0(x.p95)+'</output></div>'+
+      '<div class="l3a-b"><span>memoria</span><div class="l3a-pista" role="img" aria-label="'+x.nom+': '+fm(x.mem)+'"><i class="mem" style="width:'+Math.max(2,(Math.log10(Math.max(x.mem,1))-lmin)/(lmax-lmin)*100)+'%"></i></div><output>'+fm(x.mem)+'</output></div>'+
+      '</div></div>').join('');
+    let t='<b>'+u.toLocaleString('es')+' peticiones a la vez</b>, cada una con '+w+' ms de espera y '+String(c).replace('.',',')+' ms de cálculo, en '+k+' núcleos. Latencias en ms (p50/p95). Menor p95: <b>'+mejor.nom+'</b>. ';
+    if(c*u>w*k*4)t+='Hay mucho cálculo para tan pocos núcleos: el event loop, que calcula en uno solo, se queda atrás, y los modelos que usan todos los núcleos ganan.';
+    else if(u>HILOS)t+='Con más peticiones que hilos y procesos, los pools atienden por tandas; el event loop y los hilos virtuales siguen con todas en curso y con muy poca memoria.';
+    else t+='Con pocas peticiones, todos los modelos andan bien; la diferencia está en la memoria.';
+    t+=' <span class="hint">Simulado con el mismo modelo que <code>python -m cap03_concurrencia.simulador</code>. Serverless no tiene tope de concurrencia aquí, pero cada instancia reserva 128 MB y paga 250 ms de arranque en frío.</span>';
+    $('#l3a-out').innerHTML=t;
+  }
+  ['#l3a-u','#l3a-w','#l3a-c','#l3a-k'].forEach(s=>$(s).addEventListener('input',pintar));
+  pintar();
+})();
+</script>
+</body>
+</html>

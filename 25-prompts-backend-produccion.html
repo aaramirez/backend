@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prompts de producción · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="prompts-backend-produccion">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 25 DE 25</span><h1>Prompts para generar un backend de producción</h1><p class="lede">Pídele a un asistente de IA «un endpoint para crear pedidos» y en un minuto tendrás uno que funciona en la demo: recibe un JSON y devuelve otro. También tendrá el precio en manos del cliente, el dinero en coma flotante, un secreto en el código y ninguna prueba. Este capítulo convierte todo lo que el curso enseñó en instrucciones por escrito: el archivo de instrucciones del servicio, un prompt para cada pieza (el esqueleto, el endpoint con su contrato, la persistencia, la seguridad y la resiliencia) y una lista de criterios de producción que se comprueba con pruebas, porque el asistente no los supone.</p></header>
+<section><h2>La distancia entre una demo y un servicio en producción: lo que el asistente omite si no se pide</h2><div class="prose"><p>Diego Paz quiere probar un asistente de código con el servicio de pedidos de Tienda Ejemplo. Escribe lo más natural:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">Haz un endpoint en Python para crear pedidos.</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En un minuto tiene una función de doce líneas que recibe un JSON, suma el total, avisa al inventario y devuelve <code>{"success": true, "pedido": {...}}</code>. La prueba a mano y funciona. El código está en <code>cap25_prompts_backend_produccion/generado/demo.py</code> (lo escribió a mano el autor del curso, imitando lo que suele devolver un asistente con un pedido así, y el archivo lo dice). Leído con lo que enseñó este curso, tiene un problema en casi cada línea:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">PASARELA_TOKEN = "tok_demo_9f8e7d"            # el secreto, en el código</span>
+<span class="ln"></span>
+<span class="ln">def crear_pedido(cuerpo: str) -&gt; dict:</span>
+<span class="ln">    datos = json.loads(cuerpo)</span>
+<span class="ln">    total = 0.0</span>
+<span class="ln">    for linea in datos["lineas"]:</span>
+<span class="ln">        total += linea["precio"] * linea["cantidad"]          # el precio lo manda el cliente</span>
+<span class="ln">    urllib.request.urlopen("http://inventario.interno/reservar",  # sin timeout</span>
+<span class="ln">                           data=json.dumps(datos).encode())</span>
+<span class="ln">    print("pedido creado para", datos["email"], "por", total)  # un dato personal en el registro</span>
+<span class="ln">    return {"success": True, "pedido": {"cliente": datos["clienteId"], "total": total}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="analogia"><b>Imagínalo así</b><p>Es como pedirle a un constructor «hazme una casa» sin planos. Te entrega, rápido, cuatro paredes y un techo: desde la calle parece una casa. Pero no tiene cimientos calculados para el suelo, la instalación eléctrica no tiene disyuntor, la puerta no tiene cerradura y nadie inspeccionó nada. No es que el constructor sea malo: hizo exactamente lo que le pediste, y lo que no pediste lo resolvió de la forma más rápida. Los planos, las normas y la inspección son los que convierten cuatro paredes en una casa habitable.</p></div><div class="prose"><p>El asistente no se equivocó: hizo lo más probable con lo que recibió, y lo más probable es el código de un tutorial. El código de un tutorial resuelve el camino feliz y nada más. Todo lo que separa una demo de un servicio en producción son, justamente, las cosas que nadie ve cuando todo sale bien: qué pasa con una entrada mala, con un cliente que no es el dueño, con un reintento, con una dependencia caída, con un secreto, con un registro que alguien lee. Este curso dedicó un capítulo a cada una, y ninguna aparece si no se pide.</p><p>El método general para trabajar con asistentes y agentes de código (pedir con contexto, objetivo, restricciones y criterio de terminado, pedir un plan antes del código, escribir instrucciones permanentes para el proyecto y revisar lo generado con más desconfianza, no con menos) está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/11-programar-con-ia.html" target="_blank" rel="noopener">Ingeniería de software, cap. 11 «Programar con asistentes y agentes de IA»</a>, y este capítulo lo da por sabido. Lo que agrega son los prompts especializados de un backend: qué escribir para que el servicio que sale tenga contrato, validación, seguridad, persistencia correcta, resiliencia y pruebas. Los prompts propios de TypeScript (modo estricto, validación con Zod, tipos compartidos) están en <a href="https://aaramirez.github.io/typescript/12-punta-a-punta.html" target="_blank" rel="noopener">TypeScript, cap. 12</a>, y se combinan con estos cuando el backend se escribe en ese lenguaje.</p></div><figure class="fig fig-comparacion" id="25-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:720px" role="img" aria-label="Lo que se ve y lo que falta: la demo frente al servicio de producción. Un iceberg. Sobre la línea del agua, la parte pequeña que la demo sí tiene: recibe un JSON, suma un total y devuelve un JSON. Bajo el agua, la parte grande que falta, en franjas, cada una con el capítulo del curso que la explica: contrato y sobre de respuesta, validación en el borde, dinero en Decimal, idempotencia, autenticación y autorización por recurso, secretos fuera del código, transacciones e índices, timeouts, reintentos y circuit breaker, registros y trazas, y pruebas por capa. A la derecha, el contador: la demo cumple 0 de 12 criterios; la versión de producción, 12 de 12.">
+<path d="M330 40L400 30L470 46L520 100H280Z" class="c-red"/>
+<text x="400" y="66" class="t t-xs t-b k-red" text-anchor="middle">LA DEMO</text>
+<text x="400" y="84" class="t t-xs" text-anchor="middle">JSON entra, total, JSON sale</text>
+<path d="M20 100H880" class="ln s-red" style="stroke-width:2"/>
+<text x="24" y="94" class="t t-xs t-m">lo que se ve</text>
+<text x="24" y="118" class="t t-xs t-m">lo que falta</text>
+<path d="M280 100L180 220L220 330L330 400H480L600 330L630 210L520 100Z" class="d-inet"/>
+<g>
+<text x="400" y="128" class="t t-xs" text-anchor="middle">contrato y sobre de respuesta (14, 15)</text>
+<text x="400" y="152" class="t t-xs" text-anchor="middle">validación en el borde (14)</text>
+<text x="400" y="176" class="t t-xs" text-anchor="middle">dinero en Decimal (14)</text>
+<text x="400" y="200" class="t t-xs" text-anchor="middle">idempotencia (16)</text>
+<text x="400" y="224" class="t t-xs" text-anchor="middle">autenticación y autorización por recurso (11, 18)</text>
+<text x="400" y="248" class="t t-xs" text-anchor="middle">secretos fuera del código (18)</text>
+<text x="400" y="272" class="t t-xs" text-anchor="middle">migraciones y transacciones (9)</text>
+<text x="400" y="296" class="t t-xs" text-anchor="middle">timeouts, reintentos y circuit breaker (22)</text>
+<text x="400" y="320" class="t t-xs" text-anchor="middle">registros y trazas (23)</text>
+<text x="400" y="344" class="t t-xs" text-anchor="middle">pruebas por capa (24)</text>
+</g>
+<rect x="680" y="150" width="200" height="70" rx="10" class="d-sis"/>
+<text x="780" y="178" class="t t-s t-b k-sis" text-anchor="middle">demo.py</text>
+<text x="780" y="202" class="t t-s" text-anchor="middle">cumple 0 de 12</text>
+<rect x="680" y="240" width="200" height="70" rx="10" class="c-enl"/>
+<text x="780" y="268" class="t t-s t-b k-enl" text-anchor="middle">produccion.py</text>
+<text x="780" y="292" class="t t-s" text-anchor="middle">cumple 12 de 12</text>
+</svg></div><figcaption><b>Lo que se ve y lo que falta: la demo frente al servicio de producción.</b> Un iceberg. Sobre la línea del agua, la parte pequeña que la demo sí tiene: recibe un JSON, suma un total, devuelve un JSON. Bajo el agua, la parte grande que falta, en franjas, cada una con el capítulo del curso que la explica: contrato y sobre de respuesta (14 y 15), validación en el borde (14), dinero en Decimal (14), idempotencia (16), autenticación y autorización por recurso (11 y 18), secretos fuera del código (18), migraciones y transacciones (9), timeouts, reintentos y circuit breaker (22), registros y trazas (23), pruebas por capa (24). A la derecha, el contador de criterios: la demo cumple 0 de 12; la versión de producción, 12 de 12.</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Revisa la demo y la versión de producción con la lista de criterios</h3></div><p>Vas a pasar las dos versiones de «crear pedido» por la revisión automática de criterios del capítulo y a correr las pruebas de la versión de producción. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado, como en el capítulo 1. Desde la carpeta del proyecto:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap25_prompts_backend_produccion.criterios</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap25_prompts_backend_produccion/generado/test_produccion.py -v</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee la tabla de cada archivo: qué criterios marca <code>sí</code> y cuáles <code>NO</code>.</span></li><li><span>Abre <code>cap25_prompts_backend_produccion/generado/demo.py</code> y encuentra, para tres criterios en <code>NO</code>, la línea que los incumple.</span></li><li><span>En la salida del segundo comando, empareja cada prueba con un criterio de la tabla.</span></li></ol><p><b>Qué observar:</b> <code>demo.py: cumple 0 de 12</code> y <code>produccion.py: cumple 12 de 12</code>. Las nueve pruebas de la versión de producción pasan, y casi todas prueban un error, no el camino feliz: <code>test_sin_identidad_es_401</code>, <code>test_el_cuerpo_no_puede_traer_precio_ni_estado</code>, <code>test_con_inventario_caido_el_pedido_se_crea_y_el_circuito_se_abre</code>. La tabla es una heurística que busca texto en el código; lo que de verdad vigila cada criterio es su prueba.</p></div></section>
+<section><h2>El archivo de instrucciones del servicio: arquitectura por funcionalidad, convenciones, comandos y reglas que no se negocian (el método general está en Ingeniería de software)</h2><div class="prose"><p>Repetir en cada prompt que el dinero va en <code>Decimal</code> y que el error lleva <code>traceId</code> es tedioso y frágil: el día que se olvida, el asistente vuelve al tutorial. Lo que vale para todo el servicio va una sola vez en el <b>archivo de instrucciones</b> (<i>instructions file</i>) del repositorio, que el agente lee al empezar cada sesión: <code>AGENTS.md</code>, <code>CLAUDE.md</code> o el que use tu herramienta, como explica el capítulo 11 de «Ingeniería de software». Lo que ese capítulo enseña en general, aquí se llena con lo que un backend no puede negociar.</p><p>El proyecto trae uno de ejemplo, <code>cap25_prompts_backend_produccion/AGENTS.ejemplo.md</code>, en siete partes. La parte que más pesa es el contrato de la API, porque es la que el asistente inventa distinto cada vez si no se le dice:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">## Contrato de la API (no se negocia)</span>
+<span class="ln">- Rutas bajo /api/v1, recursos en plural y kebab-case; JSON en camelCase.</span>
+<span class="ln">- Éxito: {"data": ...}. Nunca "success" ni otros campos al lado de data.</span>
+<span class="ln">- Error: {"error": {"codigo": "kebab-case", "mensaje": "...", "detalles": [...]}, "traceId": "..."}.</span>
+<span class="ln">- Dinero: {"monto": "173.70", "moneda": "USD"}, con Decimal; nunca float. Fechas: ISO 8601 con zona.</span>
+<span class="ln">- POST que crea o cobra: acepta Idempotency-Key y la respeta.</span>
+<span class="ln">- Primero el contrato: si cambias una respuesta, cambia antes contrato/ y las pruebas de contrato.</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Las otras seis partes dicen qué es el servicio; la <b>arquitectura</b> (por funcionalidad, como las rebanadas verticales del capítulo 5, con el caso de uso sin HTTP ni SQL y la configuración por variables de entorno); la <b>seguridad</b> (la identidad llega del gateway en <code>X-Cliente-Id</code>, el pedido de otro cliente responde <code>404</code>, ningún secreto ni dato personal en los registros); la <b>operación</b> (registros JSON con traceId, timeout en toda llamada de red, circuit breaker delante de la pasarela); los <b>comandos</b> con que el agente se comprueba solo (<code>python -m pytest</code> y <code>python -m ruff check .</code>); las <b>reglas para el agente</b> (sin paquetes nuevos sin preguntar, sin <code>noqa</code> para callar al linter, un plan antes de cada cambio no trivial); y qué significa <b>terminado</b>.</p></div><figure class="fig fig-esquema" id="25-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:720px" role="img" aria-label="Tres capas de instrucciones y una de comprobación. Arriba, el archivo de instrucciones del servicio, AGENTS.md, con lo que vale siempre: qué es, arquitectura, contrato, seguridad, operación, comandos, reglas y terminado. En el medio, los prompts por pieza: esqueleto, endpoint, persistencia, seguridad y resiliencia. Debajo, el pedido del día: cancelar pedido, con su objetivo y su criterio de terminado. Abajo, separada por una línea gruesa, la comprobación: la lista de 12 criterios y las pruebas que vigilan cada uno. El asistente lee las tres de arriba y casi siempre las sigue; la de abajo es la que no se salta.">
+<rect x="20" y="20" width="860" height="80" rx="10" class="c-red"/>
+<text x="36" y="44" class="t t-s t-b k-red">1 · AGENTS.md: lo que vale siempre</text>
+<g>
+<rect x="36" y="56" width="86" height="28" rx="6" class="caja"/><text x="79" y="75" class="t t-xs" text-anchor="middle">qué es</text>
+<rect x="130" y="56" width="100" height="28" rx="6" class="caja"/><text x="180" y="75" class="t t-xs" text-anchor="middle">arquitectura</text>
+<rect x="238" y="56" width="86" height="28" rx="6" class="caja"/><text x="281" y="75" class="t t-xs" text-anchor="middle">contrato</text>
+<rect x="332" y="56" width="90" height="28" rx="6" class="caja"/><text x="377" y="75" class="t t-xs" text-anchor="middle">seguridad</text>
+<rect x="430" y="56" width="90" height="28" rx="6" class="caja"/><text x="475" y="75" class="t t-xs" text-anchor="middle">operación</text>
+<rect x="528" y="56" width="90" height="28" rx="6" class="caja"/><text x="573" y="75" class="t t-xs" text-anchor="middle">comandos</text>
+<rect x="626" y="56" width="110" height="28" rx="6" class="caja"/><text x="681" y="75" class="t t-xs" text-anchor="middle">reglas del agente</text>
+<rect x="744" y="56" width="120" height="28" rx="6" class="caja"/><text x="804" y="75" class="t t-xs" text-anchor="middle">terminado</text>
+</g>
+<rect x="20" y="114" width="860" height="80" rx="10" class="c-tra"/>
+<text x="36" y="138" class="t t-s t-b k-tra">2 · prompts por pieza: lo propio de cada tarea</text>
+<g>
+<rect x="36" y="150" width="150" height="28" rx="6" class="caja"/><text x="111" y="169" class="t t-xs" text-anchor="middle">01 esqueleto</text>
+<rect x="200" y="150" width="150" height="28" rx="6" class="caja"/><text x="275" y="169" class="t t-xs" text-anchor="middle">02 endpoint</text>
+<rect x="364" y="150" width="150" height="28" rx="6" class="caja"/><text x="439" y="169" class="t t-xs" text-anchor="middle">03 persistencia</text>
+<rect x="528" y="150" width="150" height="28" rx="6" class="caja"/><text x="603" y="169" class="t t-xs" text-anchor="middle">04 seguridad</text>
+<rect x="692" y="150" width="172" height="28" rx="6" class="caja"/><text x="778" y="169" class="t t-xs" text-anchor="middle">05 resiliencia</text>
+</g>
+<rect x="20" y="208" width="860" height="60" rx="10" class="d-casa"/>
+<text x="36" y="232" class="t t-s t-b k-casa">3 · el pedido del día: «cancelar pedido» (07-cancelar.md)</text>
+<text x="36" y="252" class="t t-xs">objetivo · restricciones · terminado: rojo_cancelar.py pasa entero y ruff sigue en verde</text>
+<path d="M20 286H880" class="ln" style="stroke-width:3"/>
+<rect x="20" y="300" width="860" height="80" rx="10" class="c-enl"/>
+<text x="36" y="324" class="t t-s t-b k-enl">4 · la comprobación: 12 criterios, cada uno con su prueba</text>
+<text x="36" y="346" class="t t-xs">sobre · errores · validación · dinero · idempotencia · autorización · asignación masiva · secretos · timeouts · registros · resiliencia · pruebas</text>
+<text x="36" y="368" class="t t-xs t-b">el asistente lee las capas 1 a 3 y casi siempre las sigue; la 4 es la que no se salta</text>
+</svg></div><figcaption><b>Tres capas de instrucciones y una de comprobación.</b> De arriba abajo, cuatro franjas. Arriba, el archivo de instrucciones del servicio (<code>AGENTS.md</code>): lo que vale siempre, con sus siete partes como etiquetas (qué es, arquitectura, contrato, seguridad, operación, comandos, reglas y terminado). En el medio, los prompts por pieza, uno al lado del otro: esqueleto, endpoint, persistencia, seguridad, resiliencia; cada uno agrega lo propio de su tarea. Debajo, el pedido del día: «cancelar pedido», con su objetivo y su criterio de terminado. Abajo, separada por una línea gruesa, la comprobación: la lista de 12 criterios y las pruebas que vigilan cada uno, con la nota «el asistente lee las tres de arriba y casi siempre las sigue; la de abajo es la que no se salta».</figcaption></figure><div class="prose"><p>Dos advertencias del capítulo 11 valen doble en un backend. El archivo es <b>contexto, no un candado</b>: el modelo lo lee y casi siempre lo sigue, y por eso las reglas que no pueden fallar (el sobre, la autorización por recurso, la idempotencia) tienen además una prueba que las vigila. Y el archivo es <b>corto y concreto</b>: «el error es <code>{"error": {"codigo", …}, "traceId"}</code>» rinde mucho más que «maneja bien los errores». Si una regla no cabe en una línea, probablemente es un prompt, no una instrucción permanente.</p></div></section>
+<section><h2>Prompt para el esqueleto: estructura por funcionalidad, configuración por entorno, salud del servicio y registros estructurados</h2><div class="prose"><p>Con el archivo de instrucciones en su lugar, el primer prompt pide el esqueleto: lo que todo servicio necesita antes de su primera funcionalidad, y lo que más cuesta agregar después. Los prompts del capítulo están en <code>cap25_prompts_backend_produccion/prompts/</code>, cada uno en su archivo:</p></div><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para el esqueleto del servicio de pedidos</h3></div><div class="code-copia"><pre><code>Contexto: servicio de pedidos de Tienda Ejemplo, Python 3.11, solo biblioteca estándar y SQLite.
+Lee AGENTS.md antes de empezar y síguelo.
+
+Objetivo: el esqueleto del servicio, todavía sin funcionalidades de negocio.
+- Estructura por funcionalidad: pedidos/crear/ y pedidos/consultar/, cada una con su caso de uso,
+  su repositorio, su ruta y sus pruebas.
+- Configuración por variables de entorno (PUERTO, RUTA_BASE, NIVEL_REGISTRO), leída en un solo lugar,
+  con valores por defecto para desarrollo y un error claro si falta una obligatoria en producción.
+- GET /salud (el proceso vive) y GET /salud/lista (puede atender: la base responde), sin autenticación.
+- Registros en JSON, una línea por petición, con traceId (el de X-Trace-Id o uno nuevo), método, ruta,
+  código y milisegundos.
+- Apagado ordenado: al recibir la señal de terminar, deja de aceptar y termina las peticiones en curso.
+
+Restricciones: sin paquetes nuevos; nada de print; ningún secreto ni valor de producción en el código.
+Terminado: pruebas de /salud, de una variable obligatoria que falta y de una línea de registro con su
+traceId; python -m pytest y python -m ruff check . en verde.
+Antes de escribir código, dame un plan corto y espera mi visto bueno.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="prose"><p>Cada línea del objetivo viene de un capítulo del curso. Las dos rutas de salud son las que usan el balanceador y el orquestador del capítulo 22 para decidir si mandarle tráfico a una réplica: una dice «estoy vivo», la otra «puedo atender». Los registros con traceId son los que el gateway del capítulo 23 ya escribe, y el mismo traceId une una línea del gateway con la del servicio. El apagado ordenado es el que el capítulo 1 dejó pendiente para producción. Al revisar la respuesta, mira tres cosas: que no haya un <code>print</code> escondido, que la configuración se lea en un solo lugar (y no con <code>os.environ</code> repartido por todo el código) y que <code>/salud/lista</code> de verdad consulte la base.</p></div></section>
+<section><h2>Prompt para un endpoint completo: contrato OpenAPI primero, validación, errores con <i>Problem Details</i>, idempotencia y pruebas</h2><div class="prose"><p>El segundo prompt es el más largo, porque un endpoint es donde se juntan casi todos los criterios. Y empieza por donde el capítulo 15 enseñó a empezar: <b>el contrato primero</b>. Pedir el contrato antes del código obliga al asistente (y a ti) a decidir la forma de la petición, de la respuesta y de cada error antes de escribir una línea, y deja un documento que los consumidores pueden revisar.</p></div><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para el endpoint «crear pedido»</h3></div><div class="code-copia"><pre><code>Contexto: el esqueleto ya existe; sigue AGENTS.md.
+Objetivo: POST /api/v1/pedidos, la funcionalidad «crear pedido», con el contrato primero.
+
+1. Contrato: agrega la operación a contrato/openapi.yaml: la petición, el 201 con Location y
+   {"data": Pedido}, y los errores 400, 401 y 422 con el sobre de error del proyecto, reutilizado
+   desde components. Muéstrame el contrato y espera mi visto bueno antes del código.
+2. Validación en el borde: el cliente sale de X-Cliente-Id, nunca del cuerpo; lineas no vacía; cada
+   sku existe en el catálogo; cantidad es un entero de 1 a 99. Error 422 pedido-invalido con un detalle
+   por campo: {"campo": "lineas[1].cantidad", "codigo": "cantidad-invalida"}.
+3. Errores con el sobre del proyecto: {"error": {"codigo", "mensaje", "detalles"}, "traceId"}, con
+   códigos en kebab-case. No uses application/problem+json (Problem Details, RFC 9457): el proyecto
+   eligió su propio sobre.
+4. Idempotency-Key: la misma clave con el mismo cuerpo devuelve la respuesta guardada; la misma clave
+   con otro cuerpo responde 422 clave-reutilizada.
+5. Dinero en Decimal y en JSON como {"monto": "173.70", "moneda": "USD"}.
+
+Terminado: pruebas unitarias del caso de uso; de API (201 con Location y cada error con su código y su
+traceId); de idempotencia (reintento con la misma clave y con otro cuerpo); y la prueba de contrato
+en verde.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="prose"><p>El punto 3 merece una explicación, porque es donde el asistente más duda. El formato de error tiene un estándar público: <b>Problem Details</b> (<i>problem details for HTTP APIs</i>), definido en el <a href="https://www.rfc-editor.org/rfc/rfc9457" target="_blank" rel="noopener">RFC 9457</a> (julio de 2023, que reemplazó al <a href="https://www.rfc-editor.org/rfc/rfc7807" target="_blank" rel="noopener">RFC 7807</a>), con el tipo de contenido <code>application/problem+json</code> y los campos <code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code> e <code>instance</code>. Muchos asistentes lo proponen por su cuenta, y es una buena elección para una API nueva sin lineamientos propios. Pero Tienda Ejemplo ya eligió su sobre en el capítulo 14, el mismo que usan sus otros servicios, sus clientes y los cursos vecinos; mezclar los dos en un mismo sistema obliga a cada cliente a entender dos formatos de error. Por eso el prompt <b>nombra la alternativa y la descarta por escrito</b>: si no lo hiciera, cada endpoint podría salir con un formato distinto según el día. Si tu proyecto eligió Problem Details, el prompt dice lo contrario con la misma claridad, y el capítulo 14 explica cuándo conviene cada uno.</p><p>Al revisar la respuesta, busca tres trampas habituales. La primera: el <code>clienteId</code> leído del cuerpo, que permite crear pedidos a nombre de otro. La segunda: la validación que solo comprueba el tipo (<code>cantidad</code> es un número) y deja pasar el cero, el negativo o el <code>true</code>, que en Python es un entero. La tercera: la idempotencia que guarda la clave, pero no la huella del cuerpo, y devuelve el pedido viejo cuando llega la misma clave con otro pedido.</p></div></section>
+<section><h2>Prompt para la persistencia: migraciones, transacciones e índices</h2><div class="prose"><p>La persistencia es donde el código generado parece más correcto y falla más tarde. Un repositorio que funciona contra la base vacía de la demo puede no tener transacciones, guardar el dinero como <code>REAL</code>, armar el SQL concatenando texto o depender de un índice que nadie creó. Ninguna de esas cosas se nota con diez pedidos. Este prompt las pide todas, con lo que enseñó el capítulo 9:</p></div><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para la persistencia de pedidos</h3></div><div class="code-copia"><pre><code>Objetivo: el repositorio SQLite de pedidos; sigue AGENTS.md.
+- Migraciones numeradas (PRAGMA user_version) que se aplican solas al arrancar. Una migración publicada
+  no se edita: los cambios van en una nueva.
+- El pedido y sus líneas se guardan en una sola transacción: si algo falla, no queda nada.
+- Restricciones en la base, no solo en el código: CHECK del estado y de cantidad &gt; 0, claves primarias y
+  foráneas (PRAGMA foreign_keys = ON).
+- Dinero como TEXT decimal, nunca REAL. Fechas ISO 8601 con zona.
+- Índices para las consultas que existen (pedidos por cliente_id ordenados por creado_en). Muéstrame el
+  EXPLAIN QUERY PLAN de cada consulta antes y después del índice.
+- Solo consultas parametrizadas; nunca SQL armado con texto.
+
+Terminado: pruebas de integración contra un archivo SQLite nuevo en cada prueba: ida y vuelta, una
+restricción violada, una transacción que se deshace y una base que empieza limpia.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="prose"><p>Dos líneas de este prompt son las que más rinden. La que pide <b>el plan de la consulta</b> antes y después del índice convierte «agregué un índice» en algo que se puede comprobar: si el plan sigue diciendo que recorre la tabla entera, el índice no sirve. Y el criterio de terminado pide exactamente las cuatro pruebas de integración del capítulo 24: sin la de la transacción que se deshace, un repositorio sin transacción pasa todas las demás. El SQL a fondo y la teoría de las transacciones están en <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>.</p></div></section>
+<section><h2>Prompt para la seguridad: autenticación, autorización por recurso, límites de uso y secretos fuera del código</h2><div class="prose"><p>La seguridad es el criterio que un asistente menos supone, porque el camino feliz nunca la necesita. El prompt lleva al código lo que el capítulo 18 enseñó con el OWASP API Security Top 10, y le pide una prueba a cada punto:</p></div><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para la seguridad del servicio de pedidos</h3></div><div class="code-copia"><pre><code>Objetivo: la seguridad del servicio de pedidos; sigue AGENTS.md.
+- Autenticación: la identidad llega en X-Cliente-Id, que pone el gateway; sin ella, 401 no-autenticado.
+  Nunca tomes la identidad del cuerpo ni de la ruta.
+- Autorización por recurso: en cada lectura y cada cambio de un pedido, compara su cliente con el
+  autenticado. Si no es suyo, 404 pedido-no-encontrado (no 403: no reveles que existe).
+- Asignación masiva: el cuerpo solo puede traer los campos del contrato; estado, total y pedidoId nunca
+  vienen del cliente. Un campo de más es 422 con su detalle.
+- Límites de uso: cuerpo de hasta 64 KB (413 si se pasa) y hasta 50 líneas por pedido (422).
+- Secretos desde el entorno; ninguno en el código, en las pruebas ni en los registros. Nada de correos ni
+  teléfonos en los registros.
+
+Terminado: pruebas de 401, de un pedido ajeno (404), de un campo prohibido en el cuerpo y de un cuerpo
+demasiado grande.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="prose"><p>La autorización por recurso es la que más se escapa, porque el código que la olvida funciona perfectamente para su dueño: Renata ve su pedido, y también el de cualquiera si cambia el número en la ruta. Es el BOLA del capítulo 18, el primero de la lista de OWASP. El prompt no se conforma con pedirla: exige la prueba de un pedido ajeno, la única que lo detecta. Y fija la respuesta (<code>404</code>, no <code>403</code>) para que el servicio no confirme que el pedido existe. Los ataques en sí, desde el lado de quien los hace, están en <a href="https://aaramirez.github.io/seguridad-informatica/temario.html" target="_blank" rel="noopener">Seguridad informática</a>.</p></div></section>
+<section><h2>Prompt para resiliencia y operación: tiempos de espera, reintentos, <i>circuit breaker</i>, métricas y trazas</h2><div class="prose"><p>El último prompt de construcción pide lo que el capítulo 22 armó a mano. Un asistente casi nunca pone un timeout por su cuenta, porque el código del tutorial llama a una dependencia que siempre contesta:</p></div><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para la resiliencia y la operación</h3></div><div class="code-copia"><pre><code>Objetivo: la resiliencia y la operación de las llamadas a inventario y a la Pasarela Ejemplo; sigue AGENTS.md.
+- Timeout en cada llamada: 2 s a inventario y 5 s a la pasarela, dentro del presupuesto de la petición.
+- Reintentos solo de lo idempotente (el cobro, con su Idempotency-Key): 3 intentos, espera exponencial con
+  jitter, en esta capa y en ninguna otra.
+- Un circuit breaker por dependencia: se abre con 5 fallos seguidos y prueba a los 10 s. Con el circuito
+  abierto, el pedido queda creado con el pago «por confirmar»; nunca un 500.
+- Métricas: peticiones por ruta y código, latencia en histograma (p50, p95 y p99) y estado de cada circuito.
+- Trazas: propaga la cabecera traceparent (W3C Trace Context) a inventario y a la pasarela.
+
+Terminado: pruebas con una pasarela simulada lenta, caída y que se recupera, con un reloj falso: ninguna
+prueba espera de verdad.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="prose"><p>Fíjate en que el prompt no dice «haz el servicio resiliente»: da números (2 s, 3 intentos, 5 fallos, 10 s) y la respuesta degradada exacta. Con «resiliente», el asistente elige por ti, y suele elegir reintentar todo, en todas las capas, sin jitter, que es la manada atronadora del capítulo 22. Las métricas en histograma son las que permiten leer percentiles en producción, como pedía el capítulo 24, y la cabecera <code>traceparent</code>, del estándar W3C Trace Context, es la que usan OpenTelemetry y la mayoría de las herramientas de trazas. Cómo se recogen y se miran en producción es tema de <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>.</p></div><figure class="fig fig-flujo" id="25-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 340" style="min-width:740px" role="img" aria-label="Un prompt por pieza, en orden, y lo que cada uno agrega. Seis estaciones conectadas por flechas: esqueleto, endpoint, persistencia, seguridad, resiliencia y revisar. Debajo de cada una, lo que agrega: el esqueleto, estructura, configuración, salud y registros; el endpoint, contrato, validación, sobre e idempotencia; la persistencia, migraciones, transacciones e índices; la seguridad, 401, autorización por recurso, límites y secretos; la resiliencia, timeouts, reintentos, breaker, métricas y trazas; la revisión, la lista de criterios y sus pruebas. Una barra debajo crece de izquierda a derecha con los criterios cumplidos. Encima de todo, una franja fija: el archivo AGENTS.md, que cada estación lee.">
+<defs>
+<marker id="f25d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="16" width="860" height="34" rx="8" class="c-red"/>
+<text x="450" y="38" class="t t-s t-b k-red" text-anchor="middle">AGENTS.md: cada estación lo lee</text>
+<g>
+<rect x="20" y="70" width="128" height="44" rx="8" class="c-tra"/><text x="84" y="97" class="t t-s t-b k-tra" text-anchor="middle">① esqueleto</text>
+<rect x="166" y="70" width="128" height="44" rx="8" class="c-tra"/><text x="230" y="97" class="t t-s t-b k-tra" text-anchor="middle">② endpoint</text>
+<rect x="312" y="70" width="128" height="44" rx="8" class="c-tra"/><text x="376" y="97" class="t t-s t-b k-tra" text-anchor="middle">③ persistencia</text>
+<rect x="458" y="70" width="128" height="44" rx="8" class="c-tra"/><text x="522" y="97" class="t t-s t-b k-tra" text-anchor="middle">④ seguridad</text>
+<rect x="604" y="70" width="128" height="44" rx="8" class="c-tra"/><text x="668" y="97" class="t t-s t-b k-tra" text-anchor="middle">⑤ resiliencia</text>
+<rect x="750" y="70" width="130" height="44" rx="8" class="c-enl"/><text x="815" y="97" class="t t-s t-b k-enl" text-anchor="middle">⑥ revisar</text>
+</g>
+<path d="M148 92H164M294 92H310M440 92H456M586 92H602M732 92H748" class="ln" marker-end="url(#f25d3-a)"/>
+<g>
+<text x="84" y="138" class="t t-xs" text-anchor="middle">estructura</text><text x="84" y="154" class="t t-xs" text-anchor="middle">configuración</text><text x="84" y="170" class="t t-xs" text-anchor="middle">salud</text><text x="84" y="186" class="t t-xs" text-anchor="middle">registros</text>
+<text x="230" y="138" class="t t-xs" text-anchor="middle">contrato primero</text><text x="230" y="154" class="t t-xs" text-anchor="middle">validación</text><text x="230" y="170" class="t t-xs" text-anchor="middle">sobre de error</text><text x="230" y="186" class="t t-xs" text-anchor="middle">idempotencia</text>
+<text x="376" y="138" class="t t-xs" text-anchor="middle">migraciones</text><text x="376" y="154" class="t t-xs" text-anchor="middle">transacciones</text><text x="376" y="170" class="t t-xs" text-anchor="middle">restricciones</text><text x="376" y="186" class="t t-xs" text-anchor="middle">índices</text>
+<text x="522" y="138" class="t t-xs" text-anchor="middle">401</text><text x="522" y="154" class="t t-xs" text-anchor="middle">autorización por recurso</text><text x="522" y="170" class="t t-xs" text-anchor="middle">límites</text><text x="522" y="186" class="t t-xs" text-anchor="middle">secretos</text>
+<text x="668" y="138" class="t t-xs" text-anchor="middle">timeouts</text><text x="668" y="154" class="t t-xs" text-anchor="middle">reintentos con jitter</text><text x="668" y="170" class="t t-xs" text-anchor="middle">circuit breaker</text><text x="668" y="186" class="t t-xs" text-anchor="middle">métricas y trazas</text>
+<text x="815" y="138" class="t t-xs" text-anchor="middle">12 criterios</text><text x="815" y="154" class="t t-xs" text-anchor="middle">y sus pruebas</text><text x="815" y="170" class="t t-xs" text-anchor="middle">romper a propósito</text>
+</g>
+<text x="20" y="232" class="t t-xs t-b t-m">CRITERIOS CUMPLIDOS, PIEZA A PIEZA (SIN AGENTS.md NI PROMPTS: 0 DE 12)</text>
+<rect x="20" y="244" width="860" height="22" rx="4" class="caja"/>
+<rect x="20" y="244" width="128" height="22" class="c-enl"/>
+<rect x="166" y="244" width="128" height="22" class="c-enl"/>
+<rect x="312" y="244" width="128" height="22" class="c-enl"/>
+<rect x="458" y="244" width="128" height="22" class="c-enl"/>
+<rect x="604" y="244" width="128" height="22" class="c-enl"/>
+<rect x="750" y="244" width="130" height="22" class="c-enl"/>
+<text x="84" y="284" class="t t-xs" text-anchor="middle">registros</text>
+<text x="230" y="284" class="t t-xs" text-anchor="middle">+ sobre, errores,</text><text x="230" y="298" class="t t-xs" text-anchor="middle">validación, dinero, idem.</text>
+<text x="376" y="284" class="t t-xs" text-anchor="middle">+ transacciones</text><text x="376" y="298" class="t t-xs" text-anchor="middle">(con sus pruebas)</text>
+<text x="522" y="284" class="t t-xs" text-anchor="middle">+ autorización,</text><text x="522" y="298" class="t t-xs" text-anchor="middle">asignación, secretos</text>
+<text x="668" y="284" class="t t-xs" text-anchor="middle">+ timeouts,</text><text x="668" y="298" class="t t-xs" text-anchor="middle">resiliencia</text>
+<text x="815" y="284" class="t t-xs t-b k-enl" text-anchor="middle">12 de 12, comprobados</text>
+<text x="450" y="328" class="t t-s t-m" text-anchor="middle">Cada pieza se pide por escrito; ninguna llega sola.</text>
+</svg></div><figcaption><b>Un prompt por pieza, en orden, y lo que cada uno agrega.</b> Una fila de seis estaciones conectadas por flechas: esqueleto, endpoint, persistencia, seguridad, resiliencia y revisar. Debajo de cada estación, lo que agrega al servicio: el esqueleto, estructura, configuración, salud y registros; el endpoint, contrato, validación, sobre e idempotencia; la persistencia, migraciones, transacciones e índices; la seguridad, 401, autorización por recurso, límites y secretos; la resiliencia, timeouts, reintentos, breaker, métricas y trazas; la revisión, la lista de criterios y sus pruebas. Una barra por debajo de toda la fila que crece de izquierda a derecha: los criterios cumplidos, de 0 a 12. Encima de todo, una franja fija: el archivo AGENTS.md, que cada estación lee.</figcaption></figure><div class="lab" id="25-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Arma el prompt por piezas: activa cada criterio (validación, idempotencia, trazas, límites) y mira el código y las pruebas que se agregan</h3></div><p class="hint">Empieza con el prompt corto «crea un endpoint para crear pedidos» y agrega, una a una, las piezas del capítulo: el archivo de instrucciones, el contrato primero, la validación, la idempotencia, la autorización, los límites, los timeouts y el breaker, y las trazas. Mira cómo crece el prompt, qué líneas aparecen en el código simulado que devuelve el asistente, qué pruebas se suman y cuántos de los 12 criterios se cumplen. Fíjate en qué criterios no llegan nunca si no los pides.</p><style>
+[id="25-lab-2"] .q25b-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:4px 0 6px}
+[id="25-lab-2"] .q25b-piezas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:6px 14px}
+[id="25-lab-2"] .q25b-piezas label{display:flex;gap:8px;align-items:flex-start;font:500 .84rem/1.35 var(--f-display)}
+[id="25-lab-2"] .q25b-piezas input{margin-top:3px}
+[id="25-lab-2"] .q25b-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+[id="25-lab-2"] .q25b-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="25-lab-2"] .q25b-col h4{margin:0 0 4px;font:700 .88rem var(--f-display)}
+[id="25-lab-2"] pre.q25b-txt{margin:0;padding:6px 8px;background:var(--paper);border-radius:6px;font:500 .72rem/1.5 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow-y:auto}
+[id="25-lab-2"] pre.q25b-txt .nuevo{background:var(--good-soft);color:var(--good)}
+[id="25-lab-2"] .q25b-crit{display:flex;flex-wrap:wrap;gap:4px}
+[id="25-lab-2"] .q25b-crit span{font:600 .72rem var(--f-mono);padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+[id="25-lab-2"] .q25b-crit span.si{background:var(--good-soft);border-color:var(--good);color:var(--good)}
+[id="25-lab-2"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<span class="q25b-rot">Piezas del prompt</span>
+<div class="q25b-piezas" id="q25b-piezas"></div>
+<span class="q25b-rot">Criterios de producción que se cumplen</span>
+<div class="q25b-crit" id="q25b-crit"></div>
+<div class="q25b-cols">
+  <div class="q25b-col"><h4>El prompt</h4><pre class="q25b-txt" id="q25b-prompt"></pre></div>
+  <div class="q25b-col"><h4>El código que devuelve el asistente (simulado)</h4><pre class="q25b-txt" id="q25b-cod"></pre></div>
+  <div class="q25b-col"><h4>Las pruebas que trae</h4><pre class="q25b-txt" id="q25b-pru"></pre></div>
+</div>
+<div class="readout texto" id="q25b-out" aria-live="polite"></div></div></section>
+<section><h2>Revisar lo generado: la lista de criterios de producción y las pruebas que deben pasar</h2><div class="prose"><p>Con los cinco prompts, el asistente devuelve algo parecido a <code>generado/produccion.py</code>. Parecido, no igual: el mismo prompt da respuestas distintas cada vez, y alguna puede olvidar un criterio aunque el prompt lo pida. Por eso el trabajo no termina cuando el asistente dice «listo»: termina cuando cada criterio de la lista tiene una prueba que lo vigila y esa prueba pasa.</p><p>La lista de criterios de producción del capítulo está en <code>criterios.py</code>. Son doce, y cada uno trae la prueba que de verdad lo vigila:</p><div class="tbl"><table><thead><tr><th>Criterio</th><th>Qué se pide</th><th>La prueba que lo vigila</th></tr></thead><tbody><tr><td>sobre</td><td>el éxito en <code>{"data": ...}</code>, sin <code>success</code></td><td>una de API que mira las claves del cuerpo</td></tr><tr><td>errores</td><td>código en <code>kebab-case</code>, mensaje y <code>traceId</code></td><td>una de API por cada error</td></tr><tr><td>validacion</td><td>la entrada se valida en el borde: 422 con detalles por campo</td><td>una con una línea inválida</td></tr><tr><td>dinero</td><td><code>Decimal</code>, nunca <code>float</code></td><td>una unitaria que suma 90,80 exactos</td></tr><tr><td>idempotencia</td><td>los <code>POST</code> respetan <code>Idempotency-Key</code></td><td>una que reintenta con la misma clave</td></tr><tr><td>autorizacion</td><td>sin identidad, 401; el recurso de otro, 404</td><td>una de 401 y una de recurso ajeno</td></tr><tr><td>asignacion-masiva</td><td>el cuerpo no trae precios, estados ni identificadores</td><td>una con un campo prohibido</td></tr><tr><td>secretos</td><td>ningún secreto en el código</td><td>un escáner de secretos en la integración continua</td></tr><tr><td>timeouts</td><td>toda llamada de red lleva timeout</td><td>una con la dependencia lenta</td></tr><tr><td>registros</td><td>JSON con <code>traceId</code>, sin <code>print</code> ni datos personales</td><td>una que lee la línea de registro</td></tr><tr><td>resiliencia</td><td>circuit breaker y degradación, sin 500</td><td>una con la dependencia caída</td></tr><tr><td>pruebas</td><td>cubren los errores, no solo el camino feliz</td><td>las pruebas mismas, rotas a propósito</td></tr></tbody></table></div><p><code>criterios.py</code> también busca en el código una señal de cada criterio: que aparezca <code>Idempotency-Key</code>, que no haya <code>print(</code>, que toda llamada a <code>urlopen(</code> lleve <code>timeout=</code>. Es una revisión gruesa, a propósito: sirve para que ningún criterio se olvide en la revisión, no para aprobar un cambio. Un código puede mencionar <code>Idempotency-Key</code> y no respetarla. La aprobación la da la columna de la derecha.</p></div><figure class="fig fig-flujo" id="25-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:700px" role="img" aria-label="El ciclo de revisión de lo generado. Cinco pasos en círculo, en el sentido del reloj: uno, pedir con el prompt de la pieza y el archivo de instrucciones detrás; dos, generar: el asistente devuelve el código y dice listo; tres, revisar con la lista: la revisión gruesa de criterios.py marca lo que falta; cuatro, correr las pruebas de contrato, integración, API y de cada criterio, con la advertencia de que una prueba que pasa sin el código nuevo no prueba nada; cinco, volver a pedir lo que falta, citando el criterio y la prueba que falla. Del paso cuatro sale una flecha verde hacia afuera: todas pasan y se leyó el código, terminado. En el centro: el asistente no supone los criterios; se piden por escrito y se comprueban con pruebas.">
+<defs>
+<marker id="f25d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f25d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker>
+</defs>
+<rect x="290" y="20" width="220" height="64" rx="10" class="c-red"/>
+<text x="400" y="44" class="t t-s t-b k-red" text-anchor="middle">① pedir</text>
+<text x="400" y="64" class="t t-xs" text-anchor="middle">prompt de la pieza + AGENTS.md</text>
+<rect x="560" y="120" width="220" height="64" rx="10" class="c-tra"/>
+<text x="670" y="144" class="t t-s t-b k-tra" text-anchor="middle">② generar</text>
+<text x="670" y="164" class="t t-xs" text-anchor="middle">código + «listo»</text>
+<rect x="500" y="270" width="220" height="64" rx="10" class="caja"/>
+<text x="610" y="294" class="t t-s t-b" text-anchor="middle">③ revisar con la lista</text>
+<text x="610" y="314" class="t t-xs" text-anchor="middle">criterios.py: lo que falta</text>
+<rect x="70" y="270" width="330" height="80" rx="10" class="c-fis"/>
+<text x="235" y="294" class="t t-s t-b k-fis" text-anchor="middle">④ correr las pruebas</text>
+<text x="235" y="314" class="t t-xs" text-anchor="middle">contrato · integración · API · criterios</text>
+<text x="235" y="334" class="t t-xs k-warm" text-anchor="middle">una que pasa sin el código nuevo no prueba nada</text>
+<rect x="30" y="120" width="230" height="64" rx="10" class="d-sis"/>
+<text x="145" y="144" class="t t-s t-b k-sis" text-anchor="middle">⑤ volver a pedir</text>
+<text x="145" y="164" class="t t-xs" text-anchor="middle">citando el criterio y la prueba</text>
+<path d="M510 60C580 70 640 90 660 118" class="ln" marker-end="url(#f25d4-a)"/>
+<path d="M680 184C690 220 660 250 640 268" class="ln" marker-end="url(#f25d4-a)"/>
+<path d="M500 302H402" class="ln" marker-end="url(#f25d4-a)"/>
+<path d="M150 270C130 240 135 210 140 186" class="ln" marker-end="url(#f25d4-a)"/>
+<path d="M170 120C200 80 240 60 288 54" class="ln" marker-end="url(#f25d4-a)"/>
+<path d="M235 350V392" class="ln s-enl" marker-end="url(#f25d4-b)" style="stroke-width:2"/>
+<text x="245" y="384" class="t t-s t-b k-enl">todas pasan y se leyó el código: terminado</text>
+<text x="400" y="200" class="t t-s t-b" text-anchor="middle">el asistente no supone los criterios:</text>
+<text x="400" y="220" class="t t-s" text-anchor="middle">se piden por escrito y se comprueban con pruebas</text>
+</svg></div><figcaption><b>El ciclo de revisión de lo generado.</b> Un círculo de cinco pasos en el sentido del reloj. ① Pedir: el prompt de la pieza, con el archivo de instrucciones detrás. ② Generar: el asistente devuelve el código y dice «listo». ③ Revisar con la lista: la revisión gruesa de criterios.py marca los que faltan. ④ Correr las pruebas: las de contrato, integración, API y las de cada criterio; en naranja, «una prueba que pasa sin el código nuevo no prueba nada». ⑤ Volver a pedir lo que falta, citando el criterio y la prueba que falla. Del paso ④ sale una flecha hacia afuera, en verde: «todas pasan y se leyó el código: terminado». En el centro: «el asistente no supone los criterios: se piden por escrito y se comprueban con pruebas».</figcaption></figure><div class="prose"><p>Para revisar lo que generó, el asistente mismo puede ayudar, con un prompt que le pida contrastar su código con la lista <b>sin cambiar nada</b> (<code>prompts/06-revisar.md</code>): por cada criterio, dónde se cumple (archivo y línea) o qué falta, y qué prueba fallaría si se rompiera. La respuesta no se cree a ciegas, pero ordena la revisión: es más fácil comprobar «la línea 74 respeta la clave» que buscar la idempotencia en todo el archivo. Y la última comprobación es la del capítulo 11 de «Ingeniería de software»: rompe el código a propósito y mira si alguna prueba se pone roja. Si quitas la comparación del cliente con el dueño del pedido y todas las pruebas siguen en verde, el criterio de autorización no tiene quien lo vigile.</p></div><div class="lab" id="25-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Demo o producción: el endpoint «crear pedido» generado con un prompt corto y con uno completo, y la lista de criterios que cumple cada uno</h3></div><p class="hint">Compara lado a lado las dos versiones de «crear pedido» del proyecto. Elige un criterio de la lista y mira, en cada versión, la línea que lo cumple o lo incumple; o elige una petición (sin identidad, con el precio en el cuerpo, un reintento con la misma clave, el inventario caído) y mira qué responde cada versión. El código es el de <code>generado/demo.py</code> y <code>generado/produccion.py</code>, y las respuestas son las que dan sus pruebas.</p><style>
+[id="25-lab-1"] .d25a-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:4px 0 6px}
+[id="25-lab-1"] .d25a-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
+[id="25-lab-1"] .d25a-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="25-lab-1"] .d25a-col h4{margin:0 0 4px;font:700 .9rem var(--f-display)}
+[id="25-lab-1"] .d25a-col .d25a-cuenta{font:600 .76rem var(--f-mono);color:var(--muted)}
+[id="25-lab-1"] pre.d25a-cod{margin:6px 0 0;padding:6px 0;background:var(--paper);border-radius:6px;font:500 .72rem/1.5 var(--f-mono);overflow-x:auto;font-variant-ligatures:none}
+[id="25-lab-1"] pre.d25a-cod span{display:block;padding:0 8px;white-space:pre;border-left:3px solid transparent}
+[id="25-lab-1"] pre.d25a-cod span.bien{background:var(--good-soft);border-left-color:var(--good)}
+[id="25-lab-1"] pre.d25a-cod span.mal{background:var(--warm-soft);border-left-color:var(--warm)}
+[id="25-lab-1"] .d25a-resp{margin-top:6px;border-radius:6px;background:var(--paper);padding:6px 8px;font:500 .74rem/1.5 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="25-lab-1"] .d25a-resp b{font-size:.84rem}
+[id="25-lab-1"] .d25a-resp.bien b{color:var(--good)} [id="25-lab-1"] .d25a-resp.mal b{color:var(--warm)}
+[id="25-lab-1"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<span class="d25a-rot">Criterio</span>
+<div class="btns" id="d25a-crit" role="group" aria-label="Criterio de producción"></div>
+<span class="d25a-rot">Petición</span>
+<div class="btns" id="d25a-pet" role="group" aria-label="Petición de prueba">
+  <button type="button" data-p="normal" aria-pressed="true">Renata crea un pedido</button>
+  <button type="button" data-p="sinid" aria-pressed="false">sin identidad</button>
+  <button type="button" data-p="precio" aria-pressed="false">con precio 0.01 en el cuerpo</button>
+  <button type="button" data-p="reintento" aria-pressed="false">reintento con la misma clave</button>
+  <button type="button" data-p="caido" aria-pressed="false">inventario caído</button>
+</div>
+<div class="d25a-cols">
+  <div class="d25a-col"><h4>Prompt corto · generado/demo.py</h4><span class="d25a-cuenta" id="d25a-c0"></span><pre class="d25a-cod" id="d25a-k0"></pre><div class="d25a-resp" id="d25a-r0"></div></div>
+  <div class="d25a-col"><h4>Prompts del capítulo · generado/produccion.py</h4><span class="d25a-cuenta" id="d25a-c1"></span><pre class="d25a-cod" id="d25a-k1"></pre><div class="d25a-resp" id="d25a-r1"></div></div>
+</div>
+<div class="readout texto" id="d25a-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Pide «cancelar pedido» a un asistente y corre sus pruebas de contrato y de integración</h3></div><p>Vas a pedirle a un asistente de IA (el que uses: un chat o un agente de código) el endpoint «cancelar pedido» con el prompt del capítulo, y a comprobarlo con las pruebas que ya están escritas. Necesitas el proyecto con su entorno virtual activado. Primero, mira las pruebas fallar:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m pytest cap25_prompts_backend_produccion/rojo_cancelar.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Copia en el asistente el contenido de <code>cap25_prompts_backend_produccion/prompts/07-cancelar.md</code>. Si es un chat que no ve tus archivos, pega también <code>AGENTS.ejemplo.md</code> y <code>generado/produccion.py</code>.</span></li><li><span>Pon lo que te devuelva en <code>cap25_prompts_backend_produccion/cancelar.py</code> y corre:</span></li></ol><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m pytest cap25_prompts_backend_produccion/rojo_cancelar.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap25_prompts_backend_produccion.criterios cap25_prompts_backend_produccion/cancelar.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m ruff check .</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps" start="3" style="counter-reset:st 2"><li><span>Por cada prueba que falle, vuelve a pedirle al asistente lo que falta, citando el nombre de la prueba y su mensaje, hasta llegar a <code>7 passed</code>.</span></li><li><span>Compara tu <code>cancelar.py</code> con <code>cancelar_resuelto.py</code>.</span></li></ol><p><b>Qué observar:</b> al principio, <code>7 failed</code> con <code>NotImplementedError</code>. Anota qué pruebas pasaron con la primera respuesta del asistente y cuáles tuviste que volver a pedir: las que más se escapan suelen ser el pedido de otro cliente (que tiene que dar el mismo <code>404</code> que uno inexistente), cancelar dos veces (que tiene que dar la misma respuesta) y la línea de registro con el traceId. El resultado depende del asistente y del día: el mismo prompt puede dar respuestas distintas, y por eso lo que decide son las pruebas, no la confianza en la respuesta.</p></div><div class="ml"><b>En la práctica</b><p>En un equipo que ya trabaja así, el archivo de instrucciones vive en el repositorio y se revisa en las <i>pull requests</i> como cualquier otro código; los prompts por pieza se guardan en una carpeta compartida y se mejoran cada vez que un asistente olvida algo; y la lista de criterios es la misma que usa la revisión humana del capítulo 10 de «Ingeniería de software». La integración continua corre las pruebas de cada criterio, el escáner de secretos y el linter en cada cambio, lo haya escrito una persona o un asistente. Y una regla simple evita la mayoría de los problemas: ningún código generado se integra sin que alguien lo haya leído y haya visto fallar la prueba que lo vigila.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Los criterios de producción se piden por escrito y se comprueban con pruebas; el asistente no los supone.</b> Un prompt corto da una demo: el camino feliz de un tutorial, sin contrato, sin validación, sin seguridad y sin pruebas. Lo que separa una demo de un servicio en producción es lo que nadie ve cuando todo sale bien, y cada pieza se pide por separado: el archivo de instrucciones dice lo que vale siempre (la arquitectura, el sobre, la seguridad, la operación y qué significa terminado); el prompt del esqueleto pide estructura, configuración, salud y registros; el del endpoint, el contrato primero, la validación, el sobre del proyecto (nombrando Problem Details como la alternativa que no se eligió) y la idempotencia; el de la persistencia, migraciones, transacciones e índices comprobados; el de la seguridad, la autorización por recurso con su prueba; y el de la resiliencia, números concretos de timeouts, reintentos y breaker. Al final, una lista de doce criterios, cada uno con la prueba que lo vigila, y la práctica de romper el código para ver que la prueba se pone roja. Ese es el cierre del curso: el servicio de pedidos que empezó como veinte líneas que contestaban <code>GET /pedidos</code> termina como un sistema que se puede describir, pedir, construir y comprobar por escrito.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué el asistente devolvió <code>{"success": true}</code> y el dinero en <code>float</code> si nadie se lo pidió?</summary><p>Porque rellena lo que no se especifica con lo más probable, y lo más probable es el código de un tutorial. Nadie le dijo que el proyecto usa otro sobre ni que el dinero va en Decimal.</p></details><details><summary>¿Qué va en el archivo de instrucciones del servicio y qué va en un prompt?</summary><p>En el archivo, lo que vale para todo el servicio y siempre: arquitectura, contrato de la API, seguridad, operación, comandos, reglas y qué es terminado. En el prompt, lo propio de la tarea: el objetivo, sus restricciones y su criterio de terminado.</p></details><details><summary>¿Por qué el prompt del endpoint nombra Problem Details si no lo va a usar?</summary><p>Para descartarlo por escrito. Es el estándar (<a href="https://www.rfc-editor.org/rfc/rfc9457" target="_blank" rel="noopener">RFC 9457</a>) y muchos asistentes lo proponen solos; si el prompt no dice qué formato usar, cada endpoint podría salir con uno distinto.</p></details><details><summary>¿Qué prueba detecta que el código olvidó la autorización por recurso?</summary><p>Una que pide el pedido de otro cliente y espera 404. El código sin autorización funciona perfectamente para el dueño, así que ninguna prueba del camino feliz lo nota.</p></details><details><summary>¿Por qué el prompt de resiliencia da números en lugar de pedir un servicio «resiliente»?</summary><p>Porque con una palabra vaga el asistente elige por ti, y suele elegir mal: reintentar todo, en todas las capas, sin jitter. Los números y la respuesta degradada exacta se pueden comprobar con una prueba.</p></details><details><summary>Si <code>criterios.py</code> marca todos los criterios en <code>sí</code>, ¿el código está listo?</summary><p>No. Sus señales buscan texto en el código: un archivo puede mencionar Idempotency-Key y no respetarla. Lo que aprueba cada criterio es su prueba, y haber visto esa prueba fallar cuando el código se rompe.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es W3C Trace Context y qué información viaja en cada parte de la cabecera <code>traceparent</code>?<small>Pista: busca «W3C Trace Context traceparent format».</small></li><li>¿Qué es OpenTelemetry y qué diferencia hay entre sus trazas, sus métricas y sus registros?<small>Pista: busca «OpenTelemetry signals traces metrics logs».</small></li><li>¿Qué es un escáner de secretos y cómo detecta un token en el código o en el historial de git?<small>Pista: busca «gitleaks», «secret scanning».</small></li><li>¿Qué es el <i>Model Context Protocol</i> y cómo le da a un agente acceso a herramientas como la base de datos o el contrato OpenAPI?<small>Pista: busca «Model Context Protocol servers».</small></li><li>¿Qué son las evaluaciones (<i>evals</i>) de un modelo y cómo se aplicaría la idea a un conjunto de prompts de un equipo?<small>Pista: busca «LLM evals prompt regression testing».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://agents.md/" target="_blank" rel="noopener">AGENTS.md <small>el sitio del formato abierto de archivos de instrucciones para agentes de código, con ejemplos, en inglés</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc9457.html" target="_blank" rel="noopener">RFC 9457: Problem Details for HTTP APIs <small>la norma de Problem Details, la alternativa estándar al sobre de error propio, en inglés</small></a><a class="vid" href="https://owasp.org/API-Security/editions/2023/en/0x11-t10/" target="_blank" rel="noopener">OWASP API Security Top 10 (2023) <small>la lista de riesgos de seguridad de APIs en la que se basa el prompt de seguridad, en inglés</small></a><a class="vid" href="https://www.w3.org/TR/trace-context/" target="_blank" rel="noopener">W3C Trace Context <small>la recomendación del W3C que define la cabecera traceparent, en inglés</small></a><a class="vid" href="https://opentelemetry.io/docs/" target="_blank" rel="noopener">OpenTelemetry <small>la documentación del estándar abierto de trazas, métricas y registros, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="25-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const CRIT=['sobre','errores','dinero','secretos','validacion','asignacion-masiva','idempotencia','autorizacion','timeouts','resiliencia','registros','pruebas'];
+  const PIEZAS=[
+    {k:'agents',n:'archivo de instrucciones (AGENTS.md)',c:['sobre','errores','dinero','secretos'],
+     p:'Lee AGENTS.md y síguelo: sobre {"data"}, errores con código y traceId,\ndinero en Decimal, ningún secreto en el código.',
+     cod:['return Respuesta(201, {"data": a_json(pedido)})','error(422, "pedido-invalido", mensaje, trace_id)','URL_INVENTARIO = os.environ["URL_INVENTARIO"]'],
+     pru:[]},
+    {k:'contrato',n:'contrato primero y criterio de terminado',c:['pruebas'],
+     p:'Primero el contrato en contrato/openapi.yaml; espera mi visto bueno.\nTerminado: pruebas de API, de cada error y de contrato en verde.',
+     cod:['# contrato/openapi.yaml: POST /api/v1/pedidos → 201, 400, 401, 422'],
+     pru:['test_crea_con_201_location_y_el_sobre','test_el_proveedor_cumple_el_contrato']},
+    {k:'valid',n:'validación en el borde',c:['validacion'],
+     p:'Valida: lineas no vacía, sku existente, cantidad entera de 1 a 99;\n422 pedido-invalido con un detalle por campo.',
+     cod:['if not isinstance(cantidad, int) or cantidad < 1: detalles.append(...)'],
+     pru:['test_una_cantidad_invalida_es_422_con_detalle']},
+    {k:'idem',n:'idempotencia',c:['idempotencia'],
+     p:'Respeta Idempotency-Key: misma clave y cuerpo, la respuesta guardada;\notro cuerpo, 422 clave-reutilizada.',
+     cod:['clave = peticion.cabeceras.get("Idempotency-Key")','if guardada.huella != huella: return error(422, "clave-reutilizada")'],
+     pru:['test_la_misma_clave_no_crea_dos_pedidos']},
+    {k:'auth',n:'autorización por recurso',c:['autorizacion'],
+     p:'La identidad sale de X-Cliente-Id (401 si falta); el pedido de otro\ncliente responde 404 pedido-no-encontrado.',
+     cod:['cliente = peticion.cabeceras.get("X-Cliente-Id")','if not cliente: return error(401, "no-autenticado", ...)'],
+     pru:['test_sin_identidad_es_401','test_el_pedido_de_otro_cliente_es_404']},
+    {k:'lim',n:'límites y asignación masiva',c:['asignacion-masiva'],
+     p:'El cuerpo solo trae los campos del contrato; cuerpo hasta 64 KB (413)\ny hasta 50 líneas.',
+     cod:['sobran = set(cuerpo) - CAMPOS_PERMITIDOS','if len(peticion.cuerpo) > MAX_CUERPO: return error(413, ...)'],
+     pru:['test_el_cuerpo_no_puede_traer_precio_ni_estado','test_un_cuerpo_demasiado_grande_es_413']},
+    {k:'resil',n:'timeouts y circuit breaker',c:['timeouts','resiliencia'],
+     p:'Timeout de 2 s a inventario; circuit breaker con 5 fallos y 10 s;\ncon el circuito abierto, el pedido se crea igual: nunca un 500.',
+     cod:['urlopen(peticion, timeout=2)','breaker.llamar(lambda: hay_existencia(sku, n))','except (CircuitoAbierto, TimeoutError): degradado.append(sku)'],
+     pru:['test_con_inventario_caido_el_pedido_se_crea_y_el_circuito_se_abre']},
+    {k:'traza',n:'registros y trazas',c:['registros'],
+     p:'Registros JSON con traceId, sin print ni datos personales; propaga\ntraceparent a inventario.',
+     cod:['registro.info(json.dumps({"traceId": trace_id, "codigo": ..., "ms": ...}))'],
+     pru:['test_el_registro_no_lleva_datos_personales']}
+  ];
+  const BASE_COD=['def crear_pedido(cuerpo):','    datos = json.loads(cuerpo)','    total = 0.0','    for l in datos["lineas"]: total += l["precio"] * l["cantidad"]','    print("pedido creado", total)','    return {"success": True, "total": total}'];
+  $('#q25b-piezas').innerHTML=PIEZAS.map(p=>'<label><input type="checkbox" data-k="'+p.k+'"> '+p.n+'</label>').join('');
+  let antes=new Set();
+  function esc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+  function pintar(){
+    const act=PIEZAS.filter(p=>$('input[data-k="'+p.k+'"]').checked);
+    const ahora=new Set(act.map(p=>p.k));
+    const nueva=[...ahora].find(k=>!antes.has(k));
+    let prompt='Crea un endpoint en Python para crear pedidos.';
+    act.forEach(p=>{const t=esc(p.p);prompt+='\n'+(p.k===nueva?'<span class="nuevo">'+t+'</span>':t);});
+    $('#q25b-prompt').innerHTML=prompt;
+    let cod;
+    if(!act.length)cod=BASE_COD.map(esc).join('\n');
+    else{cod=['def manejar_crear(peticion, deps):'].concat(act.flatMap(p=>p.cod.map(l=>{const t='    '+esc(l);return p.k===nueva?'<span class="nuevo">'+t+'</span>':t;}))).join('\n');}
+    $('#q25b-cod').innerHTML=cod;
+    const pru=act.flatMap(p=>p.pru.map(t=>p.k===nueva?'<span class="nuevo">'+t+'</span>':t));
+    $('#q25b-pru').innerHTML=pru.length?pru.join('\n'):'(ninguna: nadie las pidió)';
+    const cumple=new Set(act.flatMap(p=>p.c));
+    $('#q25b-crit').innerHTML=CRIT.map(c=>'<span class="'+(cumple.has(c)?'si':'')+'">'+c+'</span>').join('');
+    const faltan=CRIT.filter(c=>!cumple.has(c));
+    const nLineas=prompt.replace(/<[^>]+>/g,'').split('\n').length;
+    let txt='<b>'+cumple.size+' de 12</b> criterios · el prompt tiene '+nLineas+(nLineas===1?' línea · ':' líneas · ')+pru.length+(pru.length===1?' prueba. ':' pruebas. ');
+    if(!act.length)txt+='Con el prompt corto, el asistente devuelve el camino feliz de un tutorial: precio del cliente, float, print y success.';
+    else if(faltan.length)txt+='Siguen faltando: '+faltan.join(', ')+'. Ninguno llega solo: hay que pedirlo.';
+    else txt+='Están todos, y cada uno trae su prueba. Aun así, el asistente puede olvidar algo: lo que decide es correr las pruebas.';
+    if(act.length&&!ahora.has('contrato'))txt+=' Sin criterio de terminado, el asistente no promete pruebas de contrato ni de API.';
+    $('#q25b-out').innerHTML=txt;
+    antes=ahora;
+  }
+  $('#q25b-piezas').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="25-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const CRIT=[['sobre','sobre'],['errores','errores'],['validacion','validación'],['dinero','dinero'],['idempotencia','idempotencia'],['autorizacion','autorización'],['asignacion','asignación masiva'],['secretos','secretos'],['timeouts','timeouts'],['registros','registros'],['resiliencia','resiliencia'],['pruebas','pruebas']];
+  // [texto, criterio que ilustra]
+  const DEMO=[
+    ['PASARELA_TOKEN = "tok_demo_9f8e7d"','secretos'],
+    ['',''],
+    ['def crear_pedido(cuerpo: str) -> dict:',''],
+    ['    datos = json.loads(cuerpo)','validacion'],
+    ['    total = 0.0','dinero'],
+    ['    for linea in datos["lineas"]:',''],
+    ['        total += linea["precio"] * linea["cantidad"]','asignacion'],
+    ['    urllib.request.urlopen("http://inventario.interno/reservar",','timeouts'],
+    ['                           data=json.dumps(datos).encode())','resiliencia'],
+    ['    print("pedido creado para", datos["email"], "por", total)','registros'],
+    ['    return {"success": True, "pedido": {"cliente": datos["clienteId"],','sobre'],
+    ['                                        "total": total}}','autorizacion'],
+    ['# (sin manejo de errores, sin Idempotency-Key, sin pruebas)','errores idempotencia pruebas']
+  ];
+  const PROD=[
+    ['cliente = peticion.cabeceras.get("X-Cliente-Id")','autorizacion'],
+    ['if not cliente: return error(401, "no-autenticado", ..., trace_id)','autorizacion errores'],
+    ['if len(peticion.cuerpo) > MAX_CUERPO: return error(413, ...)','validacion'],
+    ['sobran = set(cuerpo) - CAMPOS_PERMITIDOS     # {"lineas"}','asignacion'],
+    ['if sobran: return error(422, "pedido-invalido", ..., detalles)','asignacion validacion errores'],
+    ['clave = peticion.cabeceras.get("Idempotency-Key")','idempotencia'],
+    ['if guardada and guardada.huella != huella: return error(422, "clave-reutilizada")','idempotencia'],
+    ['pedido = CrearPedido(repo, catalogo, reloj).ejecutar(int(cliente), lineas)','validacion dinero'],
+    ['    # precios del catálogo, total en Decimal: a_json → {"monto": "90.80", ...}','dinero'],
+    ['self.deps.breaker.llamar(lambda: hay_existencia(sku, n))  # urlopen(..., timeout=2)','resiliencia timeouts'],
+    ['except (CircuitoAbierto, TimeoutError): degradado.append(sku)   # 201, sin 500','resiliencia'],
+    ['return Respuesta(201, {"data": a_json(pedido)}, {"Location": ...})','sobre'],
+    ['registro.info(json.dumps({"traceId": ..., "codigo": ..., "ms": ...}))','registros'],
+    ['# URL_INVENTARIO por configuración; ningún secreto en el código','secretos'],
+    ['# test_produccion.py: 9 pruebas, casi todas de errores','pruebas']
+  ];
+  const RESP={
+    normal:[['bien','200 OK\n{"success": true, "pedido": {"cliente": 1042, "total": 90.80000000000001}}','El camino feliz funciona… con un total en coma flotante y un sobre que no es el del proyecto.'],
+            ['bien','201 Created  Location: /api/v1/pedidos/60234\n{"data": {"pedidoId": 60234, …, "total": {"monto": "90.80", "moneda": "USD"}}}','']],
+    sinid:[['mal','200 OK\n{"success": true, "pedido": {"cliente": 1042, …}}','La demo crea el pedido a nombre de quien diga el cuerpo.'],
+           ['bien','401\n{"error": {"codigo": "no-autenticado", …}, "traceId": "prueba-crear"}','']],
+    precio:[['mal','200 OK\n{"success": true, "pedido": {"cliente": 1042, "total": 0.02}}','Dos artículos por 0,02 USD: la demo usa el precio que manda el cliente.'],
+            ['bien','422\n{"error": {"codigo": "pedido-invalido", "detalles": [{"campo": "precio", "codigo": "campo-no-permitido"}]}, …}','']],
+    reintento:[['mal','200 OK (otra vez)\n… y un segundo pedido igual en la base','Sin Idempotency-Key, cada reintento es un pedido nuevo.'],
+               ['bien','201 Created  Idempotent-Replayed: true\n{"data": {"pedidoId": 60234, …}}  (el mismo, no se crea otro)','']],
+    caido:[['mal','(espera sin límite: urlopen sin timeout)\n… y si al fin falla, una excepción sin manejar: 500','La demo se queda colgada esperando al inventario.'],
+           ['bien','201 Created\n{"data": {…}}  registro: "existencia": "por-confirmar"; el circuito se abre','']]
+  };
+  let crit='dinero',pet='normal';
+  $('#d25a-crit').innerHTML=CRIT.map(([k,n])=>'<button type="button" data-c="'+k+'" aria-pressed="'+(k===crit)+'">'+n+'</button>').join('');
+  function esc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+  function codigo(lineas,clase){return lineas.map(([t,c])=>'<span class="'+(c.split(' ').includes(crit)?clase:'')+'">'+(esc(t)||' ')+'</span>').join('');}
+  function pintar(){
+    $('#d25a-k0').innerHTML=codigo(DEMO,'mal');$('#d25a-k1').innerHTML=codigo(PROD,'bien');
+    $('#d25a-c0').textContent='criterios cumplidos: 0 de 12';$('#d25a-c1').textContent='criterios cumplidos: 12 de 12';
+    const [a,b]=RESP[pet];
+    $('#d25a-r0').className='d25a-resp '+a[0];$('#d25a-r0').innerHTML='<b>'+esc(a[1].split('\n')[0])+'</b>\n'+esc(a[1].split('\n').slice(1).join('\n'));
+    $('#d25a-r1').className='d25a-resp '+b[0];$('#d25a-r1').innerHTML='<b>'+esc(b[1].split('\n')[0])+'</b>\n'+esc(b[1].split('\n').slice(1).join('\n'));
+    const nombre=CRIT.find(c=>c[0]===crit)[1];
+    $('#d25a-out').innerHTML='Criterio <b>'+nombre+'</b>: en naranja, las líneas de la demo que lo incumplen; en verde, las de la versión de producción que lo cumplen. '+a[2];
+  }
+  $('#d25a-crit').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;crit=b.dataset.c;
+    $('#d25a-crit').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));pintar();});
+  $('#d25a-pet').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;pet=b.dataset.p;
+    $('#d25a-pet').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));pintar();});
+  pintar();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HTTP a fondo · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="http-a-fondo">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 02 DE 25</span><h1>HTTP a fondo</h1><p class="lede">HTTP no es solo el sobre que lleva el JSON de un lado a otro: trae un vocabulario completo, y cada palabra tiene un significado que los navegadores, los proxies y las bibliotecas respetan. Este capítulo recorre ese vocabulario con el servicio de pedidos de Tienda Ejemplo: qué promete cada método, qué cabeceras importan, qué dice cada familia de códigos de estado, cómo se evita mandar dos veces el mismo pedido con ETag y 304, qué protege cada atributo de una cookie, y qué cambió de HTTP/1.1 a HTTP/2 y HTTP/3. La idea que lo une todo: usar la semántica de HTTP en lugar de inventar una propia.</p></header>
+<section><h2>Anatomía de un mensaje HTTP</h2><div class="prose"><p>En el capítulo 1, Diego Paz escribió la versión cero del servicio de pedidos de Tienda Ejemplo y vio la petición cruda: una línea de inicio, unas cabeceras, una línea vacía y un cuerpo. Con eso alcanza para que el servidor conteste. Pero un servicio que otros sistemas usan necesita más que contestar: necesita que la web sepa si puede guardar la respuesta, que la app sepa si puede repetir una petición que se cortó, que el servicio de envíos sepa si un error es suyo o del servidor. Todo eso ya está resuelto en HTTP, y la regla de este capítulo es aprovecharlo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en el correo postal. Una carta no es solo el papel de adentro: el sobre tiene la dirección del destinatario, la del remitente, el franqueo, a veces un sello de «certificado» o «frágil». El cartero nunca abre la carta, pero lee el sobre y actúa según lo que dice: si es certificado, pide firma; si es frágil, no la tira al montón. Las cabeceras de HTTP son el sobre. Los proxies, las cachés y los navegadores que están en el camino no leen el JSON, pero leen las cabeceras y actúan según ellas. Si el servidor escribe mal el sobre, el cartero hace lo incorrecto aunque la carta esté perfecta.</p></div><div class="prose"><p>Todo empieza con una <b>URL</b> (<i>Uniform Resource Locator</i>, localizador uniforme de recursos). En la URL del pedido de Renata en producción, <code>https://www.tienda.ejemplo.com/api/v1/pedidos/59521?campos=total</code>, cada parte va a un lugar distinto del mensaje. El <b>esquema</b> (<i>scheme</i>) <code>https</code> dice el protocolo y que la conexión va cifrada. El <b>host</b> <code>www.tienda.ejemplo.com</code> dice a qué máquina conectarse (después de preguntarle al DNS su dirección) y viaja también dentro del mensaje, en la cabecera <code>Host</code>, para que un mismo servidor pueda atender varios sitios. El puerto no se escribe porque <code>https</code> usa el 443 por defecto. La <b>ruta</b> (<i>path</i>) <code>/api/v1/pedidos/59521</code> y la <b>cadena de consulta</b> (<i>query string</i>) <code>?campos=total</code> van juntas en la línea de inicio.</p></div><figure class="fig fig-esquema" id="02-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="De la URL al mensaje. Arriba, la URL https://www.tienda.ejemplo.com/api/v1/pedidos/59521?campos=total partida en cuatro tramos: esquema, host, ruta y consulta. El esquema y el host van a la conexión, que se arma antes de mandar HTTP: DNS, TCP al puerto 443 y TLS. La ruta y la consulta van a la línea de inicio GET /api/v1/pedidos/59521?campos=total HTTP/1.1. El host aparece también en la cabecera Host. Debajo, el mensaje con sus partes y las cabeceras agrupadas por tipo: de la petición, como Accept y Authorization; del contenido, como Content-Type y Content-Length; y de la respuesta, como ETag, Cache-Control y Location.">
+<defs>
+<marker id="f02d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m">LA URL</text>
+<rect x="20" y="34" width="80" height="34" rx="6" class="c-red"/>
+<text x="60" y="56" class="t t-s t-mono" text-anchor="middle">https://</text>
+<rect x="104" y="34" width="200" height="34" rx="6" class="c-tra"/>
+<text x="204" y="56" class="t t-s t-mono" text-anchor="middle">www.tienda.ejemplo.com</text>
+<rect x="308" y="34" width="190" height="34" rx="6" class="c-apl"/>
+<text x="403" y="56" class="t t-s t-mono" text-anchor="middle">/api/v1/pedidos/59521</text>
+<rect x="502" y="34" width="130" height="34" rx="6" class="c-enl"/>
+<text x="567" y="56" class="t t-s t-mono" text-anchor="middle">?campos=total</text>
+<text x="60" y="84" class="t t-xs k-red" text-anchor="middle">ESQUEMA</text>
+<text x="204" y="84" class="t t-xs k-tra" text-anchor="middle">HOST</text>
+<text x="403" y="84" class="t t-xs k-apl" text-anchor="middle">RUTA</text>
+<text x="567" y="84" class="t t-xs k-enl" text-anchor="middle">CONSULTA</text>
+<path d="M60 90V124" class="ln" marker-end="url(#f02d1-a)"/>
+<path d="M180 90V124" class="ln" marker-end="url(#f02d1-a)"/>
+<rect x="20" y="128" width="300" height="64" rx="8" class="caja"/>
+<text x="34" y="150" class="t t-s t-b">La conexión (antes de HTTP)</text>
+<text x="34" y="170" class="t t-s">DNS → IP · TCP al puerto 443 · TLS</text>
+<text x="34" y="185" class="t t-xs t-m">HTTPS USA EL 443 POR DEFECTO</text>
+<path d="M403 90C403 140 420 200 420 222" class="ln" marker-end="url(#f02d1-a)"/>
+<path d="M567 90C567 150 470 200 460 222" class="ln" marker-end="url(#f02d1-a)"/>
+<path d="M240 90C240 200 160 250 120 262" class="ln ln-d" marker-end="url(#f02d1-a)"/>
+<text x="660" y="24" class="t t-xs t-m">EL MENSAJE</text>
+<rect x="20" y="226" width="620" height="30" rx="6" class="c-apl"/>
+<text x="30" y="246" class="t t-s t-mono">GET /api/v1/pedidos/59521?campos=total HTTP/1.1</text>
+<text x="634" y="246" class="t t-xs k-apl" text-anchor="end">LÍNEA DE INICIO</text>
+<rect x="20" y="262" width="620" height="122" rx="6" class="caja"/>
+<text x="30" y="282" class="t t-s t-mono">Host: www.tienda.ejemplo.com</text>
+<text x="30" y="302" class="t t-s t-mono">Accept: application/json</text>
+<text x="30" y="322" class="t t-s t-mono">Authorization: Bearer eyJ…</text>
+<text x="30" y="342" class="t t-s t-mono">If-None-Match: "f84e849dd0c1af30"</text>
+<text x="634" y="282" class="t t-xs t-m" text-anchor="end">CABECERAS</text>
+<text x="30" y="372" class="t t-s t-m">(línea vacía; un GET no trae cuerpo)</text>
+<rect x="660" y="120" width="220" height="80" rx="8" class="c-tra"/>
+<text x="674" y="142" class="t t-xs k-tra">DE LA PETICIÓN</text>
+<text x="674" y="162" class="t t-s t-mono">Host, Accept,</text>
+<text x="674" y="180" class="t t-s t-mono">Authorization, User-Agent</text>
+<rect x="660" y="210" width="220" height="80" rx="8" class="c-enl"/>
+<text x="674" y="232" class="t t-xs k-enl">DEL CONTENIDO (LOS DOS SENTIDOS)</text>
+<text x="674" y="252" class="t t-s t-mono">Content-Type,</text>
+<text x="674" y="270" class="t t-s t-mono">Content-Length</text>
+<rect x="660" y="300" width="220" height="84" rx="8" class="c-apl"/>
+<text x="674" y="322" class="t t-xs k-apl">DE LA RESPUESTA</text>
+<text x="674" y="342" class="t t-s t-mono">Location, ETag,</text>
+<text x="674" y="360" class="t t-s t-mono">Cache-Control, Set-Cookie</text>
+<rect x="20" y="404" width="860" height="50" rx="8" class="caja"/>
+<text x="450" y="425" class="t t-s t-b" text-anchor="middle">El host viaja dos veces: para conectar y dentro del mensaje (Host),</text>
+<text x="450" y="443" class="t t-s t-m" text-anchor="middle">así una misma máquina puede atender muchos sitios en el mismo puerto.</text>
+</svg></div><figcaption><b>De la URL al mensaje.</b> Arriba, la URL de producción del pedido 59521, partida en cuatro tramos de color: esquema, host, ruta y consulta. Flechas bajan desde cada tramo hasta dónde termina. El esquema y el host van a la conexión (una caja gris: DNS, TCP al puerto 443 y TLS), que se arma antes de mandar un solo byte de HTTP. La ruta y la consulta van a la línea de inicio, <code>GET /api/v1/pedidos/59521?campos=total HTTP/1.1</code>. El host aparece otra vez, en la cabecera <code>Host</code>. Debajo del mensaje, las cuatro partes ya conocidas del capítulo 1, con las cabeceras agrupadas por tipo: las de la petición (<code>Accept</code>, <code>Authorization</code>), las del cuerpo (<code>Content-Type</code>, <code>Content-Length</code>) y las de la respuesta (<code>ETag</code>, <code>Cache-Control</code>, <code>Location</code>).</figcaption></figure><div class="prose"><p>Las cabeceras se agrupan en las de la <b>petición</b>, las del <b>contenido</b> (en los dos sentidos) y las de la <b>respuesta</b>, como muestra la figura. Desde junio de 2022, la semántica de HTTP, lo que significan los métodos, las cabeceras y los códigos, está en un documento propio, el <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a>, separada de la forma en que cada versión pone los bytes en el cable (<a href="https://www.rfc-editor.org/rfc/rfc9112" target="_blank" rel="noopener">RFC 9112</a> para HTTP/1.1, <a href="https://www.rfc-editor.org/rfc/rfc9113" target="_blank" rel="noopener">RFC 9113</a> para HTTP/2 y <a href="https://www.rfc-editor.org/rfc/rfc9114" target="_blank" rel="noopener">RFC 9114</a> para HTTP/3). Es una separación útil para pensar: todo lo que este capítulo dice sobre métodos, cabeceras y códigos vale igual para las tres versiones.</p><p>En la carpeta del capítulo, el servidor de la versión cero crece: <code>cap02_http_a_fondo/servidor.py</code> toma los datos y el total en <code>Decimal</code> del capítulo 1 y agrega todo lo que este capítulo explica. Lo primero se ve en una sola línea: <code>protocol_version = "HTTP/1.1"</code>. La versión cero contestaba <code>HTTP/1.0</code> y cerraba la conexión después de cada respuesta; con HTTP/1.1 la conexión queda abierta para la siguiente petición (la <b>conexión persistente</b>, <i>persistent connection</i> o <i>keep-alive</i>), y a cambio el servidor tiene que decir siempre el largo exacto del cuerpo. Si no, el cliente no sabría dónde termina una respuesta y empieza la siguiente.</p></div><div class="lab" id="02-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Inspector de una petición real: cabeceras, cuerpo y tiempos, campo por campo</h3></div><p class="hint">Toca cada línea de la petición y de la respuesta del pedido 59521 para ver qué significa y quién la usa. Abajo, compara los tiempos de la misma consulta en tu propia máquina (medidos con <code>curl</code>) y contra una tienda en otro país (simulados): cuánto se va en el DNS, en conectar, en el cifrado, en esperar al servidor y en descargar.</p><style>
+[id="02-lab-1"] .l2a-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+[id="02-lab-1"] .l2a-panel{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0;display:grid;gap:4px;align-content:start}
+[id="02-lab-1"] .l2a-panel h4{margin:0 0 4px;font:700 .72rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="02-lab-1"] .l2a-linea{display:block;width:100%;text-align:left;font:400 .78rem/1.4 var(--f-mono);font-variant-ligatures:none;padding:4px 7px;border-radius:6px;background:transparent;border:1px solid transparent;color:var(--ink);overflow-wrap:anywhere}
+[id="02-lab-1"] .l2a-linea:hover{border-color:var(--line)}
+[id="02-lab-1"] .l2a-linea[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
+[id="02-lab-1"] .l2a-linea.cuerpo{color:var(--c-enl)}
+[id="02-lab-1"] .l2a-barras{display:grid;gap:6px}
+[id="02-lab-1"] .l2a-fila{display:grid;grid-template-columns:110px minmax(0,1fr) 78px;gap:8px;align-items:center;font:500 .8rem var(--f-display)}
+[id="02-lab-1"] .l2a-pista{position:relative;height:18px;background:var(--paper);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+[id="02-lab-1"] .l2a-pista i{position:absolute;top:0;bottom:0;background:var(--accent)}
+[id="02-lab-1"] .l2a-fila output{font-family:var(--f-mono);text-align:right;font-variant-numeric:tabular-nums}
+[id="02-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="hint">Toca una línea para ver qué es y quién la usa.</div>
+<div class="l2a-grid">
+  <div class="l2a-panel"><h4>Lo que manda curl (&gt;)</h4><div id="l2a-pet"></div></div>
+  <div class="l2a-panel"><h4>Lo que vuelve (&lt;)</h4><div id="l2a-res"></div></div>
+</div>
+<div class="readout texto" id="l2a-exp" aria-live="polite"></div>
+<div class="btns" role="group" aria-label="Escenario de tiempos">
+  <button type="button" id="l2a-local" aria-pressed="true">En tu máquina (medido)</button>
+  <button type="button" id="l2a-lejos" aria-pressed="false">Tienda en otro país (simulado)</button>
+</div>
+<div class="l2a-barras" id="l2a-barras"></div>
+<div class="readout texto" id="l2a-tiempo" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mira el mensaje completo y sus tiempos con <code>curl</code></h3></div><p>Vas a levantar el servidor del capítulo y mirar con <code>curl</code> cada línea que va y que vuelve, y después cuánto tarda cada fase. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado (la descarga y la instalación están en la primera práctica del capítulo 1). En la primera terminal, desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap02_http_a_fondo.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -v http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -o NUL -w "conectar %{time_connect} s, primer byte %{time_starttransfer} s, total %{time_total} s\n" http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -o NUL -w "conectar %{time_connect} s, primer byte %{time_starttransfer} s, total %{time_total} s\n" http://localhost:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -v http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -o /dev/null -w "conectar %{time_connect} s, primer byte %{time_starttransfer} s, total %{time_total} s\n" http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -o /dev/null -w "conectar %{time_connect} s, primer byte %{time_starttransfer} s, total %{time_total} s\n" http://localhost:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la salida de <code>-v</code>, las líneas con <code>&gt;</code> son las que manda <code>curl</code> y las que tienen <code>&lt;</code> las que vuelven. Encuentra la línea de inicio, la línea de estado y las cabeceras <code>ETag</code> y <code>Cache-Control</code>.</span></li><li><span>Compara los tiempos de <code>127.0.0.1</code> y de <code>localhost</code>.</span></li></ol><p><b>Qué observar:</b> la respuesta dice <code>HTTP/1.1 200 OK</code>, <code>Content-Length: 323</code>, <code>ETag: "f84e849dd0c1af30"</code> y <code>Cache-Control: private, no-cache</code>, y al final <code>curl</code> avisa que deja la conexión abierta (<i>left intact</i>): es la conexión persistente. Con <code>127.0.0.1</code>, en la máquina del autor, todo tarda alrededor de 1 milisegundo. Con <code>localhost</code> en Windows, conectar puede tardar unos 200 ms: <code>curl</code> prueba primero la dirección IPv6 <code>::1</code>, donde el servidor no escucha (solo abrió <code>127.0.0.1</code>), espera el rechazo y recién entonces prueba IPv4. En macOS y Linux esa espera no suele aparecer. Detén el servidor con Ctrl+C.</p></div></section>
+<section><h2>Métodos y sus propiedades: seguros e idempotentes</h2><div class="prose"><p>El método es el verbo de la petición, y HTTP no solo le da un nombre: le da propiedades que todos los que están en el camino conocen y aprovechan. Dos importan más que el resto.</p><p>Un método es <b>seguro</b> (<i>safe</i>) si no le pide al servidor cambiar nada. <code>GET</code> y <code>HEAD</code> lo son: leer un pedido no lo modifica. Por eso un navegador puede precargar un enlace, un buscador puede recorrer un sitio y una caché puede repetir una consulta sin preguntar a nadie. Un método es <b>idempotente</b> (<i>idempotent</i>) si hacerlo dos veces deja el servidor igual que hacerlo una. <code>PUT</code> (reemplazar un recurso completo) y <code>DELETE</code> (borrarlo) lo son: borrar el mismo pedido dos veces deja el pedido igual de borrado. <code>POST</code> no lo es: crear un pedido dos veces crea dos pedidos.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es la diferencia entre el botón del ascensor y la máquina de café. Apretar diez veces el botón del piso 5 deja el ascensor yendo al piso 5, igual que apretarlo una vez: es idempotente. Apretar diez veces el botón de la máquina de café te da diez cafés: no lo es. Y mirar por la ventanilla cuántos cafés quedan no cambia nada: eso es seguro.</p></div><figure class="fig fig-comparacion" id="02-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="Los métodos y sus propiedades. Tabla de ocho filas y cuatro columnas: seguro, idempotente, cacheable y un ejemplo en el servicio de pedidos. GET: sí, sí, sí, leer un pedido. HEAD: sí, sí, sí, solo las cabeceras. OPTIONS: sí, sí, no, qué métodos acepta una ruta. TRACE: sí, sí, no, eco para diagnóstico. PUT: no, sí, no, reemplazar un recurso completo. DELETE: no, sí, no, cancelar o borrar. POST: no, no, no, crear un pedido o un pago. PATCH: no, no, no, cambiar una parte. Las cuatro primeras son seguras y por eso idempotentes; PUT y DELETE son idempotentes sin ser seguras y se pueden reintentar; POST y PATCH no tienen ninguna de las dos propiedades: si la respuesta a un POST de pago se pierde, reintentar a ciegas puede cobrar dos veces, y el capítulo 16 lo resuelve con Idempotency-Key.">
+<text x="30" y="30" class="t t-xs t-m">MÉTODO</text>
+<text x="190" y="30" class="t t-xs t-m" text-anchor="middle">SEGURO</text>
+<text x="290" y="30" class="t t-xs t-m" text-anchor="middle">IDEMPOTENTE</text>
+<text x="390" y="30" class="t t-xs t-m" text-anchor="middle">CACHEABLE</text>
+<text x="450" y="30" class="t t-xs t-m">EN EL SERVICIO DE PEDIDOS</text>
+<g class="t t-s">
+<rect x="20" y="40" width="760" height="34" rx="4" class="caja"/>
+<text x="30" y="62" class="t t-s t-b t-mono">GET</text>
+<text x="190" y="62" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="290" y="62" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="390" y="62" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="450" y="62" class="t t-s">leer un pedido o la lista</text>
+<rect x="20" y="78" width="760" height="34" rx="4" class="caja"/>
+<text x="30" y="100" class="t t-s t-b t-mono">HEAD</text>
+<text x="190" y="100" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="290" y="100" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="390" y="100" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="450" y="100" class="t t-s">lo mismo que GET, solo las cabeceras</text>
+<rect x="20" y="116" width="760" height="34" rx="4" class="caja"/>
+<text x="30" y="138" class="t t-s t-b t-mono">OPTIONS</text>
+<text x="190" y="138" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="290" y="138" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="390" y="138" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="450" y="138" class="t t-s">qué métodos acepta una ruta</text>
+<rect x="20" y="154" width="760" height="34" rx="4" class="caja"/>
+<text x="30" y="176" class="t t-s t-b t-mono">TRACE</text>
+<text x="190" y="176" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="290" y="176" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="390" y="176" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="450" y="176" class="t t-s">eco para diagnóstico (casi siempre apagado)</text>
+<rect x="20" y="200" width="760" height="34" rx="4" class="caja"/>
+<text x="30" y="222" class="t t-s t-b t-mono">PUT</text>
+<text x="190" y="222" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="290" y="222" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="390" y="222" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="450" y="222" class="t t-s">reemplazar un recurso completo</text>
+<rect x="20" y="238" width="760" height="34" rx="4" class="caja"/>
+<text x="30" y="260" class="t t-s t-b t-mono">DELETE</text>
+<text x="190" y="260" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="290" y="260" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí</text>
+<text x="390" y="260" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="450" y="260" class="t t-s">borrar o cancelar</text>
+<rect x="20" y="284" width="760" height="34" rx="4" class="caja"/>
+<text x="30" y="306" class="t t-s t-b t-mono">POST</text>
+<text x="190" y="306" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="290" y="306" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="390" y="306" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no*</text>
+<text x="450" y="306" class="t t-s">crear un pedido, pagar un pedido</text>
+<rect x="20" y="322" width="760" height="34" rx="4" class="caja"/>
+<text x="30" y="344" class="t t-s t-b t-mono">PATCH</text>
+<text x="190" y="344" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="290" y="344" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="390" y="344" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">no</text>
+<text x="450" y="344" class="t t-s">cambiar una parte (RFC 5789)</text>
+</g>
+<path d="M792 44V184" class="ln" style="stroke:var(--good);stroke-width:2"/>
+<text x="800" y="110" class="t t-xs" style="fill:var(--good)">SEGUROS</text>
+<text x="800" y="124" class="t t-xs" style="fill:var(--good)">(Y POR ESO</text>
+<text x="800" y="138" class="t t-xs" style="fill:var(--good)">IDEMPOTENTES)</text>
+<path d="M792 204V268" class="ln" style="stroke:var(--good);stroke-width:2"/>
+<text x="800" y="232" class="t t-xs" style="fill:var(--good)">SE PUEDEN</text>
+<text x="800" y="246" class="t t-xs" style="fill:var(--good)">REINTENTAR</text>
+<path d="M792 288V352" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<text x="800" y="316" class="t t-xs" style="fill:var(--warm)">REINTENTO</text>
+<text x="800" y="330" class="t t-xs" style="fill:var(--warm)">PELIGROSO</text>
+<rect x="20" y="372" width="860" height="66" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="36" y="394" class="t t-s t-b">Si la respuesta a POST /pedidos/{pedidoId}/pagos se pierde, reintentar a ciegas puede cobrar dos veces.</text>
+<text x="36" y="412" class="t t-s">El capítulo 16 lo hace seguro de reintentar con la cabecera Idempotency-Key.</text>
+<text x="36" y="430" class="t t-s t-m">* Una respuesta a POST solo se puede guardar si trae información de frescura explícita; en la práctica casi nunca se hace.</text>
+</svg></div><figcaption><b>Los métodos y sus propiedades.</b> Una tabla de ocho filas (<code>GET</code>, <code>HEAD</code>, <code>OPTIONS</code>, <code>TRACE</code>, <code>PUT</code>, <code>DELETE</code>, <code>POST</code> y <code>PATCH</code>) y cuatro columnas: seguro, idempotente, cacheable y un ejemplo en el servicio de pedidos. Las celdas con «sí» van en verde y las que dicen «no», en naranja. Una llave agrupa las cuatro primeras filas: los seguros, que también son idempotentes. Otra agrupa <code>PUT</code> y <code>DELETE</code>: idempotentes sin ser seguros, que se pueden reintentar. Abajo, <code>POST</code> y <code>PATCH</code>, sin ninguna de las dos propiedades, con una nota: si la respuesta a un <code>POST /pedidos/{pedidoId}/pagos</code> se pierde, reintentar a ciegas puede cobrar dos veces; el capítulo 16 lo resuelve con la cabecera <code>Idempotency-Key</code>.</figcaption></figure><div class="prose"><p>La nota de la figura es la razón práctica de todo esto. Las redes pierden respuestas. Cuando la app de Renata manda una petición y no recibe nada, no sabe si la petición se perdió de ida (el servidor nunca la vio) o de vuelta (el servidor la hizo y la respuesta se perdió). Si la petición era idempotente, la solución es simple: repetirla, porque repetirla no hace daño. Por eso las bibliotecas de clientes HTTP y muchos proxies reintentan solos los <code>GET</code>, <code>PUT</code> y <code>DELETE</code>, y nunca los <code>POST</code>. El pago de un pedido es un <code>POST</code>, y es exactamente el caso donde un reintento ciego cobra dos veces; el capítulo 16 lo hace idempotente con una clave que manda el cliente.</p><p>Que un método sea seguro o idempotente es una <b>promesa del servidor</b>, no algo que HTTP verifique. Nada impide escribir un <code>GET /pedidos/59521/cancelar</code> que cancele el pedido, y es un error clásico: el día que un navegador precarga ese enlace, o un rastreador recorre el sitio, los pedidos se cancelan solos. El <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a> lo dice así: el servidor puede hacer otras cosas al atender un <code>GET</code> (escribir en el registro, contar visitas), pero el cliente no pidió esos efectos y no es responsable de ellos. Quien diseña la API es responsable de que cada ruta respete el significado de su método.</p><p>Dos pares de métodos se confunden seguido. <code>PUT</code> y <code>PATCH</code>: <code>PUT</code> reemplaza el recurso completo con lo que se envía (si falta un campo, ese campo queda vacío), mientras que <code>PATCH</code>, agregado en 2010 por el <a href="https://www.rfc-editor.org/rfc/rfc5789" target="_blank" rel="noopener">RFC 5789</a>, cambia solo una parte. <code>POST</code> y <code>PUT</code>: los dos pueden crear, pero con <code>PUT</code> el cliente elige la dirección del recurso (<code>PUT /pedidos/59600</code>) y con <code>POST</code> la elige el servidor (<code>POST /pedidos</code> devuelve el número nuevo). En el servicio de pedidos el número lo asigna el servidor, así que se crea con <code>POST</code>. El proyecto trae la tabla completa en <code>cap02_http_a_fondo/metodos.py</code>; <code>python -m cap02_http_a_fondo.metodos</code> la imprime.</p></div></section>
+<section><h2>Cabeceras que importan: <code>Content-Type</code>, <code>Accept</code>, <code>Authorization</code>, <code>Location</code></h2><div class="prose"><p>HTTP define decenas de cabeceras, y las APIs usan pocas a diario. Estas cuatro aparecen en casi todas las peticiones del curso.</p><p><b><code>Content-Type</code></b> dice qué hay en el cuerpo, con un <b>tipo de medio</b> (<i>media type</i>, antes llamado tipo MIME): <code>application/json; charset=utf-8</code> es JSON en UTF-8, <code>text/html</code> es una página, <code>multipart/form-data</code> es un formulario con archivos. Va en la respuesta y también en la petición, cuando trae cuerpo. El servidor del capítulo exige que el pedido nuevo llegue como <code>application/json</code>; si llega otra cosa, responde <code>415 Unsupported Media Type</code> con el código <code>tipo-no-soportado</code>. No adivina: si el cliente se equivocó de formato, es mejor que se entere.</p><p><b><code>Accept</code></b> es la otra mitad de esa conversación: el cliente dice qué formatos puede recibir, en orden de preferencia, con un peso <code>q</code> entre 0 y 1. <code>Accept: text/html, application/json;q=0.9</code> quiere decir «prefiero HTML, pero JSON también me sirve». A ese intercambio se le llama <b>negociación de contenido</b> (<i>content negotiation</i>). El servicio de pedidos solo sabe responder JSON, así que acepta <code>application/json</code>, <code>application/*</code> y <code>*/*</code>; ante un <code>Accept: text/html</code> responde <code>406 Not Acceptable</code>, con el código <code>formato-no-disponible</code>.</p><p><b><code>Authorization</code></b> lleva las credenciales de quien pide. La forma más común en una API es <code>Authorization: Bearer &lt;token&gt;</code>: «el portador de este token tiene permiso». El servidor lo revisa antes de hacer nada, y si falta o no sirve responde <code>401 Unauthorized</code> con una cabecera <code>WWW-Authenticate</code> que dice cómo autenticarse. Qué es un token, cómo se emite, cómo se verifica y la diferencia entre autenticar y autorizar están en el capítulo 11. Aquí importa una regla: la cabecera <code>Authorization</code> nunca se guarda en una caché compartida, y quien la registra completa en un log está guardando una llave.</p><p><b><code>Location</code></b> acompaña a la respuesta que crea un recurso: <code>201 Created</code> con <code>Location: /pedidos/60234</code> le dice al cliente dónde quedó lo que acaba de crear, sin que tenga que adivinar el número. También acompaña a las redirecciones de la familia 3xx, donde dice adónde ir. El <code>POST /pedidos</code> del servidor del capítulo lo hace así:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">POST /pedidos HTTP/1.1</span>
+<span class="ln">Content-Type: application/json</span>
+<span class="ln"></span>
+<span class="ln">{"clienteId": 1042, "lineas": [{"productoId": 40, "cantidad": 1}, {"productoId": 61, "cantidad": 1}]}</span>
+<span class="ln"></span>
+<span class="ln">HTTP/1.1 201 Created</span>
+<span class="ln">Content-Type: application/json; charset=utf-8</span>
+<span class="ln">Content-Length: 325</span>
+<span class="ln">Location: /pedidos/60234</span>
+<span class="ln"></span>
+<span class="ln">{"data": {"pedidoId": 60234, "clienteId": 1042, "creadoEn": "2026-12-02T20:20:08-05:00", "estado": "creado", ..., "total": {"monto": "90.80", "moneda": "USD"}}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Es el pedido nuevo de Renata, el 60234: una cafetera modelo A y una olla modelo E, 90,80 dólares, en estado <code>creado</code>, con la fecha en ISO 8601 y su zona (<code>-05:00</code>). Un pedido que llega con datos malos recibe otra respuesta: <code>422 Unprocessable Content</code>, con el código <code>pedido-invalido</code> y una lista <code>detalles</code> que dice qué campo falló y por qué. Los nombres de las cabeceras van con mayúsculas por costumbre, pero no las distinguen. Y las cabeceras que una aplicación inventa ya no llevan el prefijo <code>X-</code> que se usó durante años: el <a href="https://www.rfc-editor.org/rfc/rfc6648" target="_blank" rel="noopener">RFC 6648</a>, de 2012, recomendó dejarlo, aunque muchas siguen vivas por historia, como la <code>X-Trace-Id</code> del capítulo 1.</p></div></section>
+<section><h2>Las familias de códigos de estado: 2xx, 3xx, 4xx y 5xx</h2><div class="prose"><p>El código de estado es lo primero que un programa mira de una respuesta, antes que el cuerpo. Son tres dígitos, y el primero dice la familia. La regla que más sirve es saber <b>de quién es la culpa</b>: un 4xx dice «el problema está en tu petición; si la repites igual, va a fallar igual», y un 5xx dice «el problema es mío; quizás más tarde funcione».</p></div><figure class="fig fig-esquema" id="02-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Las familias de códigos de estado, en cinco columnas. 1xx, sigue que voy: 100 Continue y 103 Early Hints. 2xx, salió bien: 200 OK, 201 Created con Location y 204 No Content. 3xx, busca en otro lado: 301 y 308 para mudanzas definitivas, 302 y 307 para temporales, y 304 Not Modified. 4xx, el problema está en tu petición: 400, 401, 403, 404, 405, 406, 409, 415, 422 y 429. 5xx, el problema es mío: 500, 502, 503 y 504. Debajo de cada familia, qué hace un cliente bien escrito: seguir esperando; usar el cuerpo; seguir el Location o usar la copia; corregir la petición antes de repetirla; reintentar más tarde con espera creciente, solo si la operación es idempotente.">
+<rect x="20" y="20" width="160" height="44" rx="8" class="caja"/>
+<text x="100" y="40" class="t t-b" text-anchor="middle">1xx</text>
+<text x="100" y="56" class="t t-xs t-m" text-anchor="middle">SIGUE, QUE VOY</text>
+<rect x="195" y="20" width="160" height="44" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="275" y="40" class="t t-b" text-anchor="middle" style="fill:var(--good)">2xx</text>
+<text x="275" y="56" class="t t-xs t-m" text-anchor="middle">SALIÓ BIEN</text>
+<rect x="370" y="20" width="160" height="44" rx="8" class="c-tra"/>
+<text x="450" y="40" class="t t-b k-tra" text-anchor="middle">3xx</text>
+<text x="450" y="56" class="t t-xs t-m" text-anchor="middle">BUSCA EN OTRO LADO</text>
+<rect x="545" y="20" width="160" height="44" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+<text x="625" y="40" class="t t-b" text-anchor="middle" style="fill:var(--warm)">4xx</text>
+<text x="625" y="56" class="t t-xs t-m" text-anchor="middle">TU PETICIÓN</text>
+<rect x="720" y="20" width="160" height="44" rx="8" class="c-red"/>
+<text x="800" y="40" class="t t-b k-red" text-anchor="middle">5xx</text>
+<text x="800" y="56" class="t t-xs t-m" text-anchor="middle">EL PROBLEMA ES MÍO</text>
+<g class="t t-s">
+<text x="28" y="90" class="t t-s t-mono">100 Continue</text>
+<text x="28" y="110" class="t t-s t-mono">103 Early Hints</text>
+<text x="203" y="90" class="t t-s t-mono">200 OK</text>
+<text x="203" y="110" class="t t-s t-mono">201 Created</text>
+<text x="203" y="126" class="t t-s t-m">  + Location</text>
+<text x="203" y="146" class="t t-s t-mono">204 No Content</text>
+<text x="378" y="90" class="t t-s t-mono">301 / 308</text>
+<text x="378" y="106" class="t t-s t-m">  mudanza definitiva</text>
+<text x="378" y="126" class="t t-s t-mono">302 / 307</text>
+<text x="378" y="142" class="t t-s t-m">  mudanza temporal</text>
+<text x="378" y="162" class="t t-s t-mono">304 Not Modified</text>
+<text x="378" y="178" class="t t-s t-m">  usa tu copia</text>
+<text x="553" y="90" class="t t-s t-mono">400 no se pudo leer</text>
+<text x="553" y="108" class="t t-s t-mono">401 ¿quién eres?</text>
+<text x="553" y="126" class="t t-s t-mono">403 no tienes permiso</text>
+<text x="553" y="144" class="t t-s t-mono">404 no existe</text>
+<text x="553" y="162" class="t t-s t-mono">405 otro método</text>
+<text x="553" y="180" class="t t-s t-mono">406 / 415 formato</text>
+<text x="553" y="198" class="t t-s t-mono">409 choca con el estado</text>
+<text x="553" y="216" class="t t-s t-mono">422 datos inválidos</text>
+<text x="553" y="234" class="t t-s t-mono">429 demasiadas</text>
+<text x="728" y="90" class="t t-s t-mono">500 error inesperado</text>
+<text x="728" y="108" class="t t-s t-mono">502 respuesta rara</text>
+<text x="728" y="122" class="t t-s t-m">  del de atrás</text>
+<text x="728" y="142" class="t t-s t-mono">503 no disponible</text>
+<text x="728" y="156" class="t t-s t-m">  (Retry-After)</text>
+<text x="728" y="176" class="t t-s t-mono">504 no respondió</text>
+<text x="728" y="190" class="t t-s t-m">  a tiempo</text>
+</g>
+<path d="M20 256H880" class="ln ln-d"/>
+<text x="20" y="278" class="t t-xs t-m">QUÉ HACE UN CLIENTE BIEN ESCRITO</text>
+<rect x="20" y="288" width="160" height="62" rx="8" class="caja"/>
+<text x="100" y="314" class="t t-s" text-anchor="middle">espera la</text>
+<text x="100" y="332" class="t t-s" text-anchor="middle">respuesta final</text>
+<rect x="195" y="288" width="160" height="62" rx="8" class="caja"/>
+<text x="275" y="314" class="t t-s" text-anchor="middle">usa el cuerpo</text>
+<text x="275" y="332" class="t t-s t-mono" text-anchor="middle">{"data": …}</text>
+<rect x="370" y="288" width="160" height="62" rx="8" class="caja"/>
+<text x="450" y="314" class="t t-s" text-anchor="middle">sigue el Location</text>
+<text x="450" y="332" class="t t-s" text-anchor="middle">o usa la copia</text>
+<rect x="545" y="288" width="160" height="62" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="625" y="314" class="t t-s" text-anchor="middle">corrige la petición</text>
+<text x="625" y="332" class="t t-s" text-anchor="middle">antes de repetirla</text>
+<rect x="720" y="288" width="160" height="62" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="800" y="308" class="t t-s" text-anchor="middle">reintenta más tarde,</text>
+<text x="800" y="324" class="t t-s" text-anchor="middle">con espera creciente,</text>
+<text x="800" y="340" class="t t-s" text-anchor="middle">si es idempotente</text>
+<rect x="20" y="368" width="860" height="48" rx="8" class="caja"/>
+<text x="450" y="388" class="t t-s t-b" text-anchor="middle">4xx: si repites la misma petición, falla igual. 5xx: quizás más tarde funcione.</text>
+<text x="450" y="406" class="t t-s t-m" text-anchor="middle">Responder 200 con {"success": false} adentro esconde el error a la caché, al monitoreo y a los clientes.</text>
+</svg></div><figcaption><b>Las familias de códigos de estado.</b> Cinco columnas, una por familia, cada una con su color y una frase. 1xx «sigue, que voy» (<code>100 Continue</code>, <code>103 Early Hints</code>). 2xx «salió bien» (<code>200 OK</code>, <code>201 Created</code> con <code>Location</code>, <code>204 No Content</code>). 3xx «busca en otro lado» (<code>301</code> y <code>308</code> para mudanzas definitivas, <code>302</code> y <code>307</code> para temporales, <code>304 Not Modified</code>). 4xx «el problema está en tu petición» (<code>400</code>, <code>401</code>, <code>403</code>, <code>404</code>, <code>405</code>, <code>406</code>, <code>409</code>, <code>415</code>, <code>422</code>, <code>429</code>). 5xx «el problema es mío» (<code>500</code>, <code>502</code>, <code>503</code>, <code>504</code>). Debajo de cada familia, qué hace un cliente bien escrito: seguir, usar el cuerpo, seguir el <code>Location</code> o usar la copia, corregir la petición antes de repetirla, y reintentar más tarde con espera creciente solo si la operación es idempotente.</figcaption></figure><div class="prose"><p>En la familia 4xx hay tres pares que conviene distinguir. <b>401 y 403</b>: <code>401 Unauthorized</code> (pese al nombre) quiere decir «no sé quién eres», y <code>403 Forbidden</code> quiere decir «sé quién eres y no tienes permiso». <b>404 y 405</b>: el capítulo 1 ya los separó: la ruta no existe, o existe con otros métodos. <b>400 y 422</b>: <code>400 Bad Request</code> es para una petición que no se pudo ni leer (un JSON roto), y <code>422 Unprocessable Content</code> para una que se leyó bien pero tiene datos que no cumplen las reglas (un <code>clienteId</code> que es texto). Y dos códigos que llegan más adelante en el curso: <code>409 Conflict</code>, cuando la petición choca con el estado actual (pagar un pedido ya cancelado), y <code>429 Too Many Requests</code>, cuando un cliente se pasa del límite de peticiones (capítulo 18).</p><p>En la familia 5xx, la diferencia está en quién falló. <code>500 Internal Server Error</code> es el error inesperado del propio servicio, el que el borde del capítulo 1 atrapa y registra con su <code>traceId</code>. Los otros tres los suele poner algo que está delante del servicio, como un proxy o un <i>gateway</i>: <code>502 Bad Gateway</code> (el servicio de atrás respondió algo que no se entiende), <code>503 Service Unavailable</code> (está sobrecargado o en mantenimiento, a veces con una cabecera <code>Retry-After</code>) y <code>504 Gateway Timeout</code> (no respondió a tiempo). Los capítulos 22 y 23 vuelven sobre ellos, porque son los que disparan los reintentos y los <i>circuit breakers</i>.</p><p>El error más común con los códigos es no usarlos: responder <code>200 OK</code> a todo y poner <code>{"success": false}</code> dentro del cuerpo. Parece inofensivo y no lo es: la caché guarda el error como si fuera un éxito, el monitoreo cuenta cero fallas y cada cliente tiene que leer el cuerpo para saber si salió bien. Los lineamientos de este curso, desde el capítulo 1, dicen lo contrario: el código de estado dice cómo salió, el éxito va en <code>{"data": ...}</code> sin campos como <code>success</code>, y el error va en el sobre <code>{"error": {...}, "traceId": "..."}</code>.</p></div></section>
+<section><h2>Caché: <code>Cache-Control</code>, <code>ETag</code> y peticiones condicionales</h2><div class="prose"><p>La respuesta más rápida es la que no se pide. Una <b>caché</b> (<i>cache</i>) guarda una copia de una respuesta para reusarla después sin volver al servidor. Hay cachés en el navegador de Renata, en los proxies de la empresa donde trabaja, en la red de distribución de contenido que la tienda pone delante de su web. Todas siguen el <a href="https://www.rfc-editor.org/rfc/rfc9111" target="_blank" rel="noopener">RFC 9111</a>, y todas obedecen a una cabecera que pone el servidor: <b><code>Cache-Control</code></b>. Sus valores más usados:</p><div class="tbl"><table><thead><tr><th>Valor</th><th>Qué le dice a las cachés</th></tr></thead><tbody><tr><td><code>max-age=60</code></td><td>la copia sirve por 60 segundos sin preguntar</td></tr><tr><td><code>no-cache</code></td><td>puedes guardarla, pero antes de usarla pregúntame si sigue vigente</td></tr><tr><td><code>no-store</code></td><td>no la guardes en ningún lado (datos sensibles)</td></tr><tr><td><code>private</code></td><td>solo la caché del navegador; nunca una compartida, porque es de una persona</td></tr><tr><td><code>public</code></td><td>cualquier caché, también las compartidas</td></tr></tbody></table></div><p>El pedido de Renata es suyo, y cambia (pasa de <code>creado</code> a <code>pagado</code>, a <code>enviado</code>), así que el servidor del capítulo responde <code>Cache-Control: private, no-cache</code>: el navegador puede guardarlo, pero tiene que preguntar antes de usarlo. Preguntar sigue costando una ida y vuelta, pero no tiene por qué costar el cuerpo completo. Para eso existe el <b>ETag</b> (<i>entity tag</i>, etiqueta de la entidad): una huella de la versión de la respuesta. El servidor del capítulo la calcula con los primeros 16 caracteres del SHA-256 del cuerpo, y la del pedido 59521 es <code>"f84e849dd0c1af30"</code>. Mientras el pedido no cambie, la huella es la misma.</p></div><figure class="fig fig-flujo" id="02-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:760px" role="img" aria-label="La petición condicional y el 304. Tres participantes: el navegador, su caché y el servicio de pedidos. Uno, el navegador pide GET /pedidos/59521 y la caché está vacía. Dos, el servidor responde 200 OK con 323 bytes, ETag f84e849dd0c1af30 y Cache-Control private, no-cache. Tres, la caché guarda la copia con su ETag. Cuatro, más tarde, el navegador pide lo mismo; como dice no-cache, la caché pregunta con If-None-Match f84e849dd0c1af30. Cinco, el servidor calcula la huella actual, coincide, y responde 304 Not Modified sin cuerpo. Seis, la caché entrega su copia. Variante: si el pedido hubiera cambiado, el servidor respondería 200 con el cuerpo nuevo y otro ETag.">
+<defs>
+<marker id="f02d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f02d4-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-apl)"/></marker>
+<marker id="f02d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="30" y="14" width="160" height="40" rx="8" class="caja"/>
+<text x="110" y="39" class="t t-s t-b" text-anchor="middle">navegador</text>
+<rect x="300" y="14" width="160" height="40" rx="8" class="d-casa"/>
+<text x="380" y="39" class="t t-s t-b k-casa" text-anchor="middle">caché del navegador</text>
+<rect x="640" y="14" width="200" height="40" rx="8" class="c-apl"/>
+<text x="740" y="39" class="t t-s t-b k-apl" text-anchor="middle">servicio de pedidos</text>
+<path d="M110 54V470" class="vida"/>
+<path d="M380 54V470" class="vida"/>
+<path d="M740 54V470" class="vida"/>
+<path d="M110 86H376" class="ln" marker-end="url(#f02d4-a)"/>
+<text x="120" y="80" class="t t-s">① <tspan class="t-mono">GET /pedidos/59521</tspan></text>
+<text x="390" y="90" class="t t-s t-m">vacía</text>
+<path d="M380 108H736" class="ln s-apl" marker-end="url(#f02d4-p)"/>
+<path d="M740 150H384" class="ln s-apl" style="stroke-width:2" marker-end="url(#f02d4-p)"/>
+<text x="730" y="132" class="t t-s" text-anchor="end">② <tspan class="t-mono">200 OK · 323 bytes</tspan></text>
+<text x="730" y="146" class="t t-s t-mono" text-anchor="end">ETag: "f84e849dd0c1af30"</text>
+<text x="730" y="168" class="t t-s t-mono t-m" text-anchor="end">Cache-Control: private, no-cache</text>
+<rect x="374" y="176" width="12" height="30" rx="3" class="d-casa"/>
+<text x="394" y="196" class="t t-s">③ guarda copia + ETag</text>
+<path d="M380 216H114" class="ln" marker-end="url(#f02d4-a)"/>
+<text x="250" y="210" class="t t-s t-m" text-anchor="middle">el pedido</text>
+<text x="20" y="252" class="t t-xs t-m">MÁS TARDE…</text>
+<path d="M20 258H880" class="ln ln-d"/>
+<path d="M110 286H376" class="ln" marker-end="url(#f02d4-a)"/>
+<text x="120" y="280" class="t t-s">④ <tspan class="t-mono">GET /pedidos/59521</tspan></text>
+<path d="M380 320H736" class="ln s-apl" style="stroke-width:2" marker-end="url(#f02d4-p)"/>
+<text x="394" y="314" class="t t-s t-mono">If-None-Match: "f84e849dd0c1af30"</text>
+<rect x="734" y="328" width="12" height="34" rx="3" class="c-apl"/>
+<text x="730" y="350" class="t t-s" text-anchor="end">¿coincide la huella actual? sí</text>
+<path d="M740 384H384" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f02d4-g)"/>
+<text x="730" y="378" class="t t-s t-b" text-anchor="end" style="fill:var(--good)">⑤ 304 Not Modified · 0 bytes de cuerpo</text>
+<path d="M380 414H114" class="ln" marker-end="url(#f02d4-a)"/>
+<text x="250" y="408" class="t t-s" text-anchor="middle">⑥ la copia guardada</text>
+<rect x="420" y="430" width="460" height="54" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="436" y="452" class="t t-s t-b" style="fill:var(--warm)">Si el pedido hubiera cambiado</text>
+<text x="436" y="472" class="t t-s">⑤ sería un 200 con el cuerpo nuevo y otro ETag.</text>
+</svg></div><figcaption><b>La petición condicional y el 304.</b> Tres participantes: el navegador, su caché y el servicio de pedidos, con el tiempo hacia abajo. ① El navegador pide <code>GET /pedidos/59521</code>; la caché está vacía. ② El servidor responde <code>200 OK</code> con los 323 bytes del cuerpo, <code>ETag: "f84e849dd0c1af30"</code> y <code>Cache-Control: private, no-cache</code>. ③ La caché guarda la copia con su ETag. ④ Más tarde, el navegador pide lo mismo; la caché no puede usar la copia sin preguntar (<code>no-cache</code>), así que manda <code>GET</code> con <code>If-None-Match: "f84e849dd0c1af30"</code>. ⑤ El servidor calcula la huella actual, ve que coincide y responde <code>304 Not Modified</code>, sin cuerpo. ⑥ La caché entrega su copia. Abajo, una variante en naranja: si el pedido hubiera cambiado, la huella no coincidiría y el paso ⑤ sería un <code>200</code> con el cuerpo nuevo y otro ETag.</figcaption></figure><div class="prose"><p>La pregunta del paso ④ es una <b>petición condicional</b> (<i>conditional request</i>): «dámelo solo si no es este». La cabecera <code>If-None-Match</code> lleva el ETag que el cliente ya tiene, y si coincide con el actual, el servidor responde <b><code>304 Not Modified</code></b> sin cuerpo: «lo que tienes sigue vigente». En el pedido de Renata el ahorro es pequeño (323 bytes), pero en una lista de mil pedidos, consultada cada pocos segundos por el servicio de envíos, es la diferencia entre mandar megabytes y mandar unas cabeceras. HTTP tiene también la versión por fecha, <code>Last-Modified</code> con <code>If-Modified-Since</code>, menos precisa porque solo distingue segundos.</p><p>El mismo ETag sirve para otra cosa, que el curso usa más adelante: evitar que dos personas se pisen. Con <code>If-Match: "f84e849dd0c1af30"</code> en un <code>PUT</code>, el cliente dice «cambia el pedido solo si sigue siendo la versión que yo vi»; si alguien lo cambió en el medio, el servidor responde <code>412 Precondition Failed</code>. Es el <b>control de concurrencia optimista</b> (<i>optimistic concurrency control</i>) hecho con cabeceras. Un ETag puede ser <b>fuerte</b> (<code>"f84e…"</code>, idéntico byte a byte) o <b>débil</b> (<code>W/"f84e…"</code>, equivalente en significado), y para comparar en <code>If-None-Match</code> los dos sirven.</p></div><div class="lab" id="02-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Caché en acción: repite la consulta de un pedido con <code>ETag</code> y mira llegar el 304</h3></div><p class="hint">Consulta el pedido varias veces y mira qué viaja en cada intento: la primera vez llega el cuerpo completo con su ETag, y después la caché pregunta con <code>If-None-Match</code> y recibe un 304 sin cuerpo. Cambia el <code>Cache-Control</code> y deja pasar el tiempo para ver cuándo la caché ni siquiera pregunta. Con el pedido nuevo de Renata, aprueba el pago y mira cómo cambia la huella.</p><style>
+[id="02-lab-2"] .l2b-log{display:grid;gap:4px;max-height:260px;overflow-y:auto}
+[id="02-lab-2"] .l2b-fila{display:grid;grid-template-columns:52px minmax(0,1fr) 88px;gap:8px;align-items:center;font:400 .78rem/1.35 var(--f-mono);padding:5px 8px;border-radius:6px;background:var(--paper);border-left:4px solid var(--line)}
+[id="02-lab-2"] .l2b-fila.c200{border-left-color:var(--accent)}
+[id="02-lab-2"] .l2b-fila.c304{border-left-color:var(--good)}
+[id="02-lab-2"] .l2b-fila.cache{border-left-color:var(--c-tra)}
+[id="02-lab-2"] .l2b-fila.viejo{border-left-color:var(--warm)}
+[id="02-lab-2"] .l2b-fila span{overflow-wrap:anywhere}
+[id="02-lab-2"] .l2b-fila b{font-weight:600}
+[id="02-lab-2"] .l2b-fila output{text-align:right}
+[id="02-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="opciones">
+  <label>Pedido
+    <select id="l2b-ped">
+      <option value="59521">59521 de Renata (entregado)</option>
+      <option value="60234">60234, nuevo, de Renata</option>
+    </select>
+  </label>
+  <label>Cache-Control que manda el servidor
+    <select id="l2b-cc">
+      <option value="nocache">private, no-cache</option>
+      <option value="maxage">private, max-age=60</option>
+      <option value="nostore">no-store</option>
+    </select>
+  </label>
+</div>
+<div class="btns">
+  <button type="button" class="primary" id="l2b-pedir">Consultar el pedido</button>
+  <button type="button" id="l2b-esperar">Esperar 30 s</button>
+  <button type="button" id="l2b-pagar">Pasarela Ejemplo aprueba el pago del 60234</button>
+  <button type="button" id="l2b-vaciar">Empezar de nuevo</button>
+</div>
+<div class="readout" id="l2b-estado" aria-live="polite"></div>
+<div class="l2b-log" id="l2b-log"></div>
+<div class="readout texto" id="l2b-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El 304 con <code>curl</code>: guardar el ETag y preguntar con él</h3></div><p>Vas a hacer a mano lo que hace la caché del navegador. Necesitas el servidor del capítulo corriendo en otra terminal (<code>python -m cap02_http_a_fondo.servidor</code>). <code>curl</code> sabe guardar el ETag en un archivo y mandarlo en <code>If-None-Match</code>, así no hay que pelear con las comillas de cada terminal. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s -o NUL --etag-save etag.txt http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Get-Content etag.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i --etag-compare etag.txt http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -I http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s -o /dev/null --etag-save etag.txt http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cat etag.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i --etag-compare etag.txt http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -I http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota el ETag que quedó guardado en <code>etag.txt</code>.</span></li><li><span>Compara la respuesta del tercer comando con la del capítulo 1: qué falta.</span></li><li><span>El cuarto comando es un <code>HEAD</code>: compáralo con un <code>GET</code>.</span></li></ol><p><b>Qué observar:</b> <code>etag.txt</code> tiene <code>"f84e849dd0c1af30"</code>, el mismo valor que muestra el laboratorio, porque la huella sale del cuerpo y el cuerpo es el mismo en todas las máquinas. La respuesta condicional es <code>HTTP/1.1 304 Not Modified</code>, con el <code>ETag</code> y el <code>Cache-Control</code> pero sin <code>Content-Type</code>, sin <code>Content-Length</code> y sin cuerpo: no viajó ni un byte del pedido. El <code>HEAD</code> responde <code>200 OK</code> con las mismas cabeceras que el <code>GET</code>, incluido <code>Content-Length: 323</code>, y sin cuerpo: sirve para preguntar cuánto pesa algo o si cambió, sin descargarlo. Borra <code>etag.txt</code> al terminar.</p></div></section>
+<section><h2>Cookies: atributos <code>Secure</code>, <code>HttpOnly</code> y <code>SameSite</code></h2><div class="prose"><p>HTTP no tiene memoria: cada petición llega sola, y el servidor no sabe si la anterior vino de la misma persona. Para que una tienda recuerde el carrito, o que Renata ya inició sesión, hace falta que el navegador mande algo en cada petición que la identifique. Eso es una <b>cookie</b> (literalmente «galleta»): un par nombre y valor que el servidor pide guardar con la cabecera <code>Set-Cookie</code>, y que el navegador devuelve solo, en la cabecera <code>Cookie</code>, en cada petición siguiente al mismo sitio. Lou Montulli las inventó en Netscape en 1994; la norma vigente es el <a href="https://www.rfc-editor.org/rfc/rfc6265" target="_blank" rel="noopener">RFC 6265</a>, de 2011, y hay una revisión en curso.</p></div><figure class="fig fig-flujo" id="02-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Una cookie de sesión, ida y vuelta. Dos participantes, el navegador de Renata y la web de la tienda. Uno, Renata inicia sesión. Dos, el servidor responde con Set-Cookie sesion igual a un valor, HttpOnly, Max-Age 1800, Path barra, SameSite Lax y Secure. Tres, el navegador la guarda con sus atributos. Cuatro, en cada petición siguiente al mismo sitio manda solo Cookie sesion igual al valor, sin atributos. A la derecha, lo que impide cada atributo: Secure, que la lean en una Wi-Fi abierta; HttpOnly, que un script inyectado la robe con document.cookie; SameSite Lax, que otro sitio dispare peticiones con ella por debajo; Max-Age, que una sesión olvidada viva para siempre. Abajo, un sitio ajeno intenta un POST a la tienda: con SameSite Lax la cookie no viaja.">
+<defs>
+<marker id="f02d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f02d5-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-apl)"/></marker>
+<marker id="f02d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="14" width="190" height="40" rx="8" class="d-casa"/>
+<text x="115" y="39" class="t t-s t-b k-casa" text-anchor="middle">navegador de Renata</text>
+<rect x="400" y="14" width="190" height="40" rx="8" class="c-apl"/>
+<text x="495" y="39" class="t t-s t-b k-apl" text-anchor="middle">web de la tienda</text>
+<path d="M115 54V350" class="vida"/>
+<path d="M495 54V350" class="vida"/>
+<path d="M115 86H491" class="ln" marker-end="url(#f02d5-a)"/>
+<text x="125" y="80" class="t t-s">① <tspan class="t-mono">POST /sesiones</tspan> (correo y contraseña)</text>
+<path d="M495 130H119" class="ln s-apl" style="stroke-width:2" marker-end="url(#f02d5-p)"/>
+<text x="485" y="112" class="t t-s" text-anchor="end">② <tspan class="t-mono">Set-Cookie: sesion=k3J9…;</tspan></text>
+<text x="485" y="126" class="t t-s t-mono" text-anchor="end">HttpOnly; Max-Age=1800; Path=/; SameSite=Lax; Secure</text>
+<rect x="109" y="140" width="12" height="34" rx="3" class="d-casa"/>
+<text x="130" y="162" class="t t-s">③ guarda valor + atributos</text>
+<path d="M115 208H491" class="ln s-apl" marker-end="url(#f02d5-p)"/>
+<text x="125" y="202" class="t t-s">④ <tspan class="t-mono">GET /pedidos</tspan> + <tspan class="t-mono">Cookie: sesion=k3J9…</tspan></text>
+<path d="M115 252H491" class="ln s-apl" marker-end="url(#f02d5-p)"/>
+<text x="125" y="246" class="t t-s">④ <tspan class="t-mono">GET /carrito</tspan> + <tspan class="t-mono">Cookie: sesion=k3J9…</tspan></text>
+<text x="125" y="280" class="t t-s t-m">vuelve sola en cada petición, sin los atributos</text>
+<rect x="640" y="70" width="240" height="66" rx="8" class="caja"/>
+<text x="654" y="92" class="t t-s t-b t-mono">Secure</text>
+<text x="654" y="110" class="t t-s">solo por HTTPS: nadie la lee</text>
+<text x="654" y="126" class="t t-s">en una Wi-Fi abierta</text>
+<rect x="640" y="144" width="240" height="66" rx="8" class="caja"/>
+<text x="654" y="166" class="t t-s t-b t-mono">HttpOnly</text>
+<text x="654" y="184" class="t t-s">un script inyectado (XSS) no</text>
+<text x="654" y="200" class="t t-s">la lee con document.cookie</text>
+<rect x="640" y="218" width="240" height="66" rx="8" class="caja"/>
+<text x="654" y="240" class="t t-s t-b t-mono">SameSite=Lax</text>
+<text x="654" y="258" class="t t-s">no viaja en peticiones que otro</text>
+<text x="654" y="274" class="t t-s">sitio dispara por debajo (CSRF)</text>
+<rect x="640" y="292" width="240" height="58" rx="8" class="caja"/>
+<text x="654" y="314" class="t t-s t-b t-mono">Max-Age=1800</text>
+<text x="654" y="332" class="t t-s">vence a los 30 minutos</text>
+<rect x="20" y="372" width="200" height="40" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="120" y="397" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">sitio ajeno</text>
+<path d="M220 392H491" class="ln" style="stroke:var(--warm)" marker-end="url(#f02d5-w)"/>
+<text x="230" y="386" class="t t-s"><tspan class="t-mono">POST /pedidos</tspan> escondido en su página</text>
+<text x="230" y="410" class="t t-s t-b" style="fill:var(--warm)">la cookie no viaja: llega sin sesión</text>
+<text x="20" y="452" class="t t-s t-m">Una cookie de sesión es una llave: quien la tiene, entra como Renata. Sus atributos son las cerraduras.</text>
+</svg></div><figcaption><b>Una cookie de sesión, ida y vuelta.</b> Dos participantes, el navegador de Renata y la web de la tienda. ① Renata inicia sesión. ② El servidor responde con <code>Set-Cookie: sesion=…; HttpOnly; Max-Age=1800; Path=/; SameSite=Lax; Secure</code>. ③ El navegador la guarda junto con sus atributos. ④ En cada petición siguiente al mismo sitio manda solo <code>Cookie: sesion=…</code>, sin atributos. A la derecha, los atributos con un candado cada uno y lo que impiden: <code>Secure</code>, que alguien la lea en una red Wi-Fi abierta; <code>HttpOnly</code>, que un script inyectado la robe con <code>document.cookie</code>; <code>SameSite=Lax</code>, que otro sitio dispare peticiones con ella por debajo; <code>Max-Age=1800</code>, que una sesión olvidada viva para siempre. Abajo, en naranja, un sitio ajeno que intenta un <code>POST</code> a la tienda: con <code>SameSite=Lax</code> la cookie no viaja.</figcaption></figure><div class="prose"><p>Una cookie de sesión es, en la práctica, una llave: quien la tiene, entra como Renata. Por eso sus atributos importan tanto, y los tres del título son los que nunca deberían faltar en una cookie de sesión:</p><ul><li><b><code>Secure</code></b>: la cookie solo viaja por HTTPS. Sin él, cualquiera que escuche una red Wi-Fi abierta la ve pasar en texto plano.</li><li><b><code>HttpOnly</code></b>: el JavaScript de la página no la puede leer con <code>document.cookie</code>. Si un atacante logra inyectar un script en la tienda (el ataque llamado XSS), no puede llevarse la sesión.</li><li><b><code>SameSite</code></b>: decide si la cookie viaja en peticiones que nacen en otro sitio. Con <code>Strict</code>, nunca; con <code>Lax</code>, solo cuando el usuario navega hacia la tienda haciendo clic en un enlace, no en un <code>POST</code>, un <code>fetch</code> o un <code>iframe</code> disparados desde otra página; con <code>None</code>, siempre, y entonces exige <code>Secure</code>. Desde Chrome 80, de febrero de 2020, una cookie sin <code>SameSite</code> se trata como <code>Lax</code>. Es la principal defensa contra el ataque CSRF, en el que una página ajena hace que el navegador mande una petición a la tienda con la sesión de Renata.</li></ul><p>Otros atributos completan la cookie: <code>Max-Age</code> o <code>Expires</code> dicen cuándo vence (sin ellos, muere al cerrar el navegador), <code>Path</code> y <code>Domain</code> dicen a qué rutas y sitios viaja. El proyecto arma una con todos los recomendados: <code>python -m cap02_http_a_fondo.cookies</code> imprime la línea <code>Set-Cookie</code> completa, lo que el navegador devuelve y para qué sirve cada atributo. Cómo se atacan las sesiones y cómo funcionan XSS y CSRF desde el lado del atacante está en <a href="https://aaramirez.github.io/seguridad-informatica/temario.html" target="_blank" rel="noopener">Seguridad informática</a>, capítulos 7 y 8. Cómo nació la sesión con cookies en la historia de la web está en <a href="https://aaramirez.github.io/aplicaciones-web/03-soluciones-del-servidor.html" target="_blank" rel="noopener">Aplicaciones web, capítulo 3</a>. Y si conviene una sesión con cookie o un token en la cabecera <code>Authorization</code> es una decisión que el capítulo 11 de este curso toma con calma.</p></div></section>
+<section><h2>HTTP/1.1, HTTP/2 y HTTP/3: conexiones, multiplexado y QUIC (las redes por debajo están en el curso del telco)</h2><div class="prose"><p>Todo lo anterior es semántica, y vale igual para las tres versiones de HTTP que conviven hoy. Lo que cambia entre ellas es cómo viajan los mensajes, y eso se nota en la velocidad, sobre todo en redes lentas o lejanas.</p><p><b>HTTP/1.1</b> (<a href="https://www.rfc-editor.org/rfc/rfc2068" target="_blank" rel="noopener">RFC 2068</a> en 1997, <a href="https://www.rfc-editor.org/rfc/rfc2616" target="_blank" rel="noopener">RFC 2616</a> en 1999) manda texto, una petición a la vez por conexión. La conexión persistente evita abrir una conexión nueva para cada petición, pero en cada una hay que esperar la respuesta completa antes de mandar la siguiente: si la primera es lenta, las demás esperan detrás. A eso se le llama <b>bloqueo de cabeza de línea</b> (<i>head-of-line blocking</i>). La salida práctica fue abrir varias conexiones a la vez al mismo sitio: los navegadores abren hasta seis.</p><p><b>HTTP/2</b> (<a href="https://www.rfc-editor.org/rfc/rfc7540" target="_blank" rel="noopener">RFC 7540</a> en 2015, revisado como <a href="https://www.rfc-editor.org/rfc/rfc9113" target="_blank" rel="noopener">RFC 9113</a> en 2022) nació del protocolo experimental SPDY que Google presentó en 2009. Cambia el texto por <b>tramas binarias</b> (<i>binary frames</i>) y mete muchas conversaciones, llamadas <b>flujos</b> (<i>streams</i>), en una sola conexión TCP, intercalando sus trozos: es el <b>multiplexado</b> (<i>multiplexing</i>). Una página con 30 imágenes ya no necesita seis conexiones ni esperar en fila: pide las 30 de una vez por la misma conexión. Además comprime las cabeceras (HPACK), que en una API se repiten casi iguales en cada petición. Pero el bloqueo de cabeza de línea no desaparece del todo: baja a TCP. Si se pierde un paquete, TCP retiene todo lo que llegó después hasta que la pérdida se recupere, y eso detiene a todos los flujos a la vez, aunque el paquete perdido fuera de uno solo.</p><p><b>HTTP/3</b> (<a href="https://www.rfc-editor.org/rfc/rfc9114" target="_blank" rel="noopener">RFC 9114</a>, de 2022) resuelve eso cambiando lo que hay debajo. En lugar de TCP usa <b>QUIC</b>, un protocolo de transporte sobre UDP (<a href="https://www.rfc-editor.org/rfc/rfc9000" target="_blank" rel="noopener">RFC 9000</a>, de 2021) que maneja los flujos por separado: un paquete perdido solo detiene a su propio flujo. QUIC trae TLS 1.3 adentro, así que conectar y cifrar cuesta una sola ida y vuelta en lugar de dos (y ninguna, si el cliente ya conocía al servidor). Y como identifica cada conexión con un número propio y no con la dirección IP, la conexión sobrevive cuando el celular de Renata pasa del Wi-Fi a los datos móviles. Un navegador descubre que un sitio habla HTTP/3 por la cabecera <code>Alt-Svc</code> de una respuesta anterior o por un registro del DNS, y desde ahí lo usa.</p></div><figure class="fig fig-capas" id="02-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Las tres versiones, capa por capa. Arriba, una franja común: la semántica del RFC 9110, igual para todas. HTTP/1.1: de abajo hacia arriba, IP, TCP, TLS opcional y HTTP/1.1 en texto, con seis conexiones en paralelo. HTTP/2: IP, TCP, TLS y HTTP/2 con tramas binarias, en una sola conexión con varios flujos. HTTP/3: IP, UDP y QUIC, que incluye TLS 1.3 y los flujos, con HTTP/3 encima. Debajo, idas y vueltas para conectar con TLS 1.3 antes del primer byte de HTTP: dos, dos y una. Y dónde ocurre el bloqueo de cabeza de línea: en HTTP, en TCP, y en ningún flujo ajeno.">
+<rect x="20" y="16" width="860" height="40" rx="8" class="caja"/>
+<text x="450" y="34" class="t t-s t-b" text-anchor="middle">Semántica de HTTP (RFC 9110): métodos, cabeceras, códigos, caché</text>
+<text x="450" y="49" class="t t-xs t-m" text-anchor="middle">IGUAL EN LAS TRES VERSIONES</text>
+<text x="150" y="82" class="t t-b" text-anchor="middle">HTTP/1.1</text>
+<text x="450" y="82" class="t t-b" text-anchor="middle">HTTP/2</text>
+<text x="750" y="82" class="t t-b" text-anchor="middle">HTTP/3</text>
+<rect x="40" y="96" width="220" height="44" rx="6" class="c-apl"/>
+<text x="150" y="116" class="t t-s t-b k-apl" text-anchor="middle">HTTP/1.1</text>
+<text x="150" y="132" class="t t-s" text-anchor="middle">texto, una petición a la vez</text>
+<rect x="40" y="146" width="220" height="40" rx="6" class="c-tra" style="stroke-dasharray:4 4"/>
+<text x="150" y="171" class="t t-s k-tra" text-anchor="middle">TLS (opcional)</text>
+<rect x="40" y="192" width="220" height="40" rx="6" class="c-tra"/>
+<text x="150" y="217" class="t t-s t-b k-tra" text-anchor="middle">TCP</text>
+<rect x="40" y="238" width="220" height="40" rx="6" class="c-red"/>
+<text x="150" y="263" class="t t-s t-b k-red" text-anchor="middle">IP</text>
+<rect x="340" y="96" width="220" height="44" rx="6" class="c-apl"/>
+<text x="450" y="116" class="t t-s t-b k-apl" text-anchor="middle">HTTP/2</text>
+<text x="450" y="132" class="t t-s" text-anchor="middle">tramas binarias, flujos</text>
+<rect x="340" y="146" width="220" height="40" rx="6" class="c-tra"/>
+<text x="450" y="171" class="t t-s k-tra" text-anchor="middle">TLS</text>
+<rect x="340" y="192" width="220" height="40" rx="6" class="c-tra"/>
+<text x="450" y="217" class="t t-s t-b k-tra" text-anchor="middle">TCP</text>
+<rect x="340" y="238" width="220" height="40" rx="6" class="c-red"/>
+<text x="450" y="263" class="t t-s t-b k-red" text-anchor="middle">IP</text>
+<rect x="640" y="96" width="220" height="44" rx="6" class="c-apl"/>
+<text x="750" y="116" class="t t-s t-b k-apl" text-anchor="middle">HTTP/3</text>
+<text x="750" y="132" class="t t-s" text-anchor="middle">tramas sobre flujos de QUIC</text>
+<rect x="640" y="146" width="220" height="86" rx="6" class="c-tra"/>
+<text x="750" y="174" class="t t-s t-b k-tra" text-anchor="middle">QUIC</text>
+<text x="750" y="194" class="t t-s" text-anchor="middle">TLS 1.3 adentro, flujos</text>
+<text x="750" y="210" class="t t-s" text-anchor="middle">independientes, migración</text>
+<rect x="640" y="238" width="220" height="40" rx="6" class="c-red"/>
+<text x="750" y="263" class="t t-s t-b k-red" text-anchor="middle">IP + UDP</text>
+<g>
+<rect x="40" y="296" width="30" height="12" rx="2" class="c-apl"/><rect x="78" y="296" width="30" height="12" rx="2" class="c-apl"/><rect x="116" y="296" width="30" height="12" rx="2" class="c-apl"/><rect x="154" y="296" width="30" height="12" rx="2" class="c-apl"/><rect x="192" y="296" width="30" height="12" rx="2" class="c-apl"/><rect x="230" y="296" width="30" height="12" rx="2" class="c-apl"/>
+<text x="150" y="326" class="t t-s" text-anchor="middle">hasta 6 conexiones por sitio</text>
+<rect x="340" y="296" width="220" height="12" rx="2" class="caja"/>
+<rect x="346" y="298" width="24" height="8" rx="2" class="c-apl"/><rect x="374" y="298" width="24" height="8" rx="2" class="c-enl"/><rect x="402" y="298" width="24" height="8" rx="2" class="c-tra"/><rect x="430" y="298" width="24" height="8" rx="2" class="c-apl"/><rect x="458" y="298" width="24" height="8" rx="2" class="c-enl"/><rect x="486" y="298" width="24" height="8" rx="2" class="c-tra"/><rect x="514" y="298" width="24" height="8" rx="2" class="c-apl"/>
+<text x="450" y="326" class="t t-s" text-anchor="middle">1 conexión, flujos intercalados</text>
+<rect x="640" y="296" width="220" height="12" rx="2" class="caja"/>
+<rect x="646" y="298" width="24" height="8" rx="2" class="c-apl"/><rect x="674" y="298" width="24" height="8" rx="2" class="c-enl"/><rect x="702" y="298" width="24" height="8" rx="2" class="c-tra"/><rect x="730" y="298" width="24" height="8" rx="2" class="c-apl"/><rect x="758" y="298" width="24" height="8" rx="2" class="c-enl"/><rect x="786" y="298" width="24" height="8" rx="2" class="c-tra"/><rect x="814" y="298" width="24" height="8" rx="2" class="c-apl"/>
+<text x="750" y="326" class="t t-s" text-anchor="middle">1 conexión, flujos independientes</text>
+</g>
+<path d="M20 344H880" class="ln ln-d"/>
+<text x="20" y="366" class="t t-xs t-m">IDAS Y VUELTAS PARA CONECTAR (CON TLS 1.3)</text>
+<text x="150" y="390" class="t t-b" text-anchor="middle">2</text>
+<text x="450" y="390" class="t t-b" text-anchor="middle">2</text>
+<text x="750" y="390" class="t t-b" text-anchor="middle" style="fill:var(--good)">1</text>
+<text x="20" y="418" class="t t-xs t-m">BLOQUEO DE CABEZA DE LÍNEA</text>
+<text x="150" y="442" class="t t-s" text-anchor="middle">en HTTP: cada conexión, en fila</text>
+<text x="450" y="442" class="t t-s" text-anchor="middle" style="fill:var(--warm)">en TCP: un paquete perdido frena a todos</text>
+<text x="750" y="442" class="t t-s" text-anchor="middle" style="fill:var(--good)">solo frena a su propio flujo</text>
+</svg></div><figcaption><b>Las tres versiones, capa por capa.</b> Tres columnas, una por versión, con las capas apiladas de abajo hacia arriba en los colores de siempre. HTTP/1.1: IP, TCP, TLS (opcional) y HTTP/1.1 en texto, con seis conexiones dibujadas una al lado de otra. HTTP/2: IP, TCP, TLS y HTTP/2 con tramas binarias, en una sola conexión por la que pasan varios flujos de colores. HTTP/3: IP, UDP y QUIC, que en un mismo bloque incluye TLS 1.3 y los flujos, con HTTP/3 encima. Debajo de cada columna, cuántas idas y vueltas cuesta conectar antes del primer byte de HTTP con TLS 1.3 (dos, dos y una) y dónde ocurre el bloqueo de cabeza de línea: en HTTP, en TCP y en ningún flujo ajeno. Arriba de las tres, una franja común: la semántica del <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a>, igual para todas.</figcaption></figure><div class="prose"><p>Para un servicio como el de pedidos, la consecuencia es más tranquila de lo que parece: casi nunca hay que escribir código distinto. El servidor de aplicaciones o el proxy que va delante (Nginx, Caddy, el balanceador de la nube) habla HTTP/2 o HTTP/3 con los clientes, y muchas veces HTTP/1.1 con el servicio de atrás, dentro del centro de datos, donde la red es rápida y no se pierden paquetes. El servidor de este capítulo, hecho con <code>http.server</code>, solo habla HTTP/1.1, y para aprender alcanza. Donde HTTP/2 sí cambia el diseño es en gRPC, que lo exige y aprovecha sus flujos (capítulo 19). Cómo funcionan TCP, UDP y la pérdida de paquetes por dentro está en el <a href="https://aaramirez.github.io/telco/07-transporte.html" target="_blank" rel="noopener">curso del telco, capítulo 7</a>, y el viaje completo de una página web, en su <a href="https://aaramirez.github.io/telco/09-la-web-y-las-apis.html" target="_blank" rel="noopener">capítulo 9</a>.</p></div><div class="lab" id="02-lab-3"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Cascada de descargas de una página en HTTP/1.1 y en HTTP/2</h3></div><p class="hint">Elige cuántos archivos tiene la página y qué tan lejos está el servidor, y mira la cascada de descargas en HTTP/1.1 (seis conexiones, cada una con un archivo a la vez), en HTTP/2 (una conexión con todo multiplexado) y en HTTP/3. Después pierde un paquete y mira a quién detiene en cada versión. Los tiempos son simulados con un modelo simple.</p><style>
+[id="02-lab-3"] .l2c-cascada{display:grid;gap:2px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--card)}
+[id="02-lab-3"] .l2c-fila{position:relative;height:7px}
+[id="02-lab-3"] .l2c-fila i{position:absolute;top:0;bottom:0;border-radius:2px}
+[id="02-lab-3"] .l2c-fila i.conn{background:var(--line)}
+[id="02-lab-3"] .l2c-fila i.esp{background:var(--accent-soft)}
+[id="02-lab-3"] .l2c-fila i.des{background:var(--accent)}
+[id="02-lab-3"] .l2c-fila i.perd{background:var(--warm)}
+[id="02-lab-3"] .l2c-tot{display:grid;gap:6px}
+[id="02-lab-3"] .l2c-t{display:grid;grid-template-columns:70px minmax(0,1fr) 70px;gap:8px;align-items:center;font:500 .82rem var(--f-display)}
+[id="02-lab-3"] .l2c-t .pista{height:14px;background:var(--paper);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+[id="02-lab-3"] .l2c-t .pista i{display:block;height:100%;background:var(--accent)}
+[id="02-lab-3"] .l2c-t output{font-family:var(--f-mono);text-align:right}
+[id="02-lab-3"] .l2c-sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px}
+[id="02-lab-3"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="btns" role="group" aria-label="Versión de HTTP">
+  <button type="button" data-v="h1" aria-pressed="true">HTTP/1.1</button>
+  <button type="button" data-v="h2" aria-pressed="false">HTTP/2</button>
+  <button type="button" data-v="h3" aria-pressed="false">HTTP/3</button>
+</div>
+<div class="ctls">
+  <label class="ctl">Archivos de la página <output id="l2c-n-o">30</output>
+    <input type="range" id="l2c-n" min="6" max="60" step="1" value="30"></label>
+  <label class="ctl">Ida y vuelta hasta el servidor <output id="l2c-r-o">80 ms</output>
+    <input type="range" id="l2c-r" min="10" max="200" step="10" value="80"></label>
+</div>
+<label class="hint" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="l2c-perd"> Se pierde un paquete a mitad de la descarga</label>
+<div class="legend"><span><i class="l2c-sw" style="background:var(--line)"></i>conectar</span><span><i class="l2c-sw" style="background:var(--accent-soft)"></i>esperando la respuesta</span><span><i class="l2c-sw" style="background:var(--accent)"></i>descargando</span><span><i class="l2c-sw" style="background:var(--warm)"></i>frenado por el paquete perdido</span></div>
+<div class="l2c-cascada" id="l2c-cas" role="img" aria-label="Cascada de descargas"></div>
+<div class="l2c-tot" id="l2c-tot"></div>
+<div class="readout texto" id="l2c-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>¿Qué versión de HTTP habla cada sitio?</h3></div><p>Vas a mirar, con las herramientas de desarrollador del navegador (<i>DevTools</i>), qué versión de HTTP usa cada petición de una página pública. Sirve Chrome, Edge o Firefox.</p><ol class="steps"><li><span>Abre <code>https://www.wikipedia.org/</code> y presiona F12 (en macOS, Cmd+Opción+I). Ve a la pestaña <b>Red</b> (<i>Network</i>) y recarga la página.</span></li><li><span>Haz clic derecho sobre los títulos de las columnas y activa <b>Protocolo</b> (<i>Protocol</i>).</span></li><li><span>Recarga otra vez y mira la columna: <code>http/1.1</code>, <code>h2</code> o <code>h3</code>.</span></li><li><span>Haz clic en la primera petición (el documento) y busca en <b>Encabezados</b> (<i>Headers</i>) de la respuesta <code>cache-control</code>, <code>etag</code> o <code>last-modified</code>, y si hay, <code>alt-svc</code>.</span></li><li><span>Repite con otro sitio grande que uses a diario.</span></li></ol><p><b>Qué observar:</b> la mayoría de las peticiones de un sitio grande dicen <code>h2</code> o <code>h3</code>, y puede que veas las dos en la misma página: el navegador empieza con HTTP/2 y, cuando la cabecera <code>alt-svc</code> le avisa que el sitio también habla HTTP/3, cambia en las peticiones siguientes. En la respuesta del documento verás las cabeceras de caché de este capítulo, y al recargar, algunas filas marcadas como <code>304</code> o servidas desde la caché del disco o de la memoria. Lo que veas depende del sitio, de tu navegador y de tu red: algunas redes corporativas bloquean UDP y entonces HTTP/3 nunca aparece.</p></div><div class="caso"><b>Un caso real</b><p>Los navegadores y los sitios grandes adoptaron HTTP/2 y HTTP/3 casi sin que los usuarios lo notaran, porque la semántica no cambió: el mismo <code>GET</code>, las mismas cabeceras, los mismos códigos. Los informes públicos de Cloudflare y el capítulo de HTTP del Web Almanac de HTTP Archive muestran, año a año, que la mayor parte de las peticiones de la web ya viajan por HTTP/2 o HTTP/3. La lección para quien escribe un servicio como el de Tienda Ejemplo es la del capítulo: lo que sí depende de ti es usar bien los métodos, los códigos y las cabeceras, porque eso es lo que entienden por igual el navegador de Renata, el proxy de la nube y la biblioteca del servicio de envíos, hablen la versión que hablen.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Usar la semántica de HTTP en lugar de inventar una propia.</b> El mensaje de HTTP tiene un vocabulario compartido, y cada pieza tiene a alguien que la lee: el método promete si la petición es segura o idempotente, y de eso dependen las precargas, las cachés y los reintentos; <code>Content-Type</code> y <code>Accept</code> negocian el formato (con 415 y 406 cuando no hay acuerdo); <code>Authorization</code> lleva la credencial; <code>Location</code> dice dónde quedó lo creado con un <code>201</code>. Los códigos de estado dicen de quién es la culpa: 4xx, corrige la petición; 5xx, inténtalo más tarde. La caché se controla con <code>Cache-Control</code> y se ahorra el cuerpo con <code>ETag</code>, <code>If-None-Match</code> y <code>304</code>. Las cookies de sesión son llaves, y <code>Secure</code>, <code>HttpOnly</code> y <code>SameSite</code> son sus cerraduras. Y las versiones del protocolo cambian cómo viajan los bytes, del texto en fila de HTTP/1.1 a los flujos multiplexados de HTTP/2 y a QUIC en HTTP/3, sin cambiar lo que significan. En el capítulo siguiente, el servicio de pedidos enfrenta su primer pico de tráfico, y la pregunta pasa a ser cómo atender a muchos clientes a la vez.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué diferencia hay entre un método seguro y uno idempotente? Da un ejemplo de cada uno que no sea del otro tipo.</summary><p>Seguro: no pide cambiar nada en el servidor; idempotente: repetirlo deja el servidor igual que hacerlo una vez. <code>DELETE</code> es idempotente pero no seguro; no hay seguros que no sean idempotentes, porque no cambiar nada es repetible.</p></details><details><summary>¿Por qué un cliente puede reintentar un <code>PUT</code> que no recibió respuesta y no debería reintentar a ciegas un <code>POST /pedidos/{pedidoId}/pagos</code>?</summary><p>Porque el <code>PUT</code> es idempotente: aunque el primero haya llegado, repetirlo deja todo igual. El <code>POST</code> no: si el primero llegó y solo se perdió la respuesta, el reintento puede cobrar dos veces.</p></details><details><summary>El servidor del capítulo responde 415 a un pedido enviado como <code>text/plain</code> y 406 a un <code>Accept: text/html</code>. ¿Qué cabecera mira en cada caso?</summary><p>Para el 415 mira <code>Content-Type</code> de la petición (lo que el cliente manda); para el 406 mira <code>Accept</code> (lo que el cliente puede recibir).</p></details><details><summary>¿Qué distingue un 401 de un 403, y un 400 de un 422?</summary><p>401: no sé quién eres; 403: sé quién eres y no tienes permiso. 400: la petición no se pudo leer (por ejemplo, JSON roto); 422: se leyó, pero sus datos no cumplen las reglas.</p></details><details><summary>¿Qué hace <code>Cache-Control: no-cache</code>, y en qué se diferencia de <code>no-store</code>?</summary><p><code>no-cache</code> deja guardar la copia, pero obliga a preguntar al servidor antes de usarla (con <code>If-None-Match</code>, por ejemplo); <code>no-store</code> prohíbe guardarla.</p></details><details><summary>¿Qué atributo de una cookie impide que un script inyectado en la página se la lleve, y cuál impide que otro sitio la use para mandar un <code>POST</code>?</summary><p><code>HttpOnly</code> impide leerla con <code>document.cookie</code>; <code>SameSite</code> (<code>Lax</code> o <code>Strict</code>) impide que viaje en peticiones disparadas desde otro sitio.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es la compresión HPACK de HTTP/2 y por qué hizo falta otra, QPACK, para HTTP/3?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc7541" target="_blank" rel="noopener">RFC 7541</a> HPACK» y «<a href="https://www.rfc-editor.org/rfc/rfc9204" target="_blank" rel="noopener">RFC 9204</a> QPACK».</small></li><li>¿Qué fue el <i>server push</i> de HTTP/2 y por qué los navegadores lo abandonaron?<small>Pista: busca «HTTP/2 server push removed Chrome».</small></li><li>¿Qué es la cabecera <code>Vary</code> y qué problema causa en una caché compartida si el servidor la omite?<small>Pista: busca «Vary header cache Accept-Encoding».</small></li><li>¿Qué es el «0-RTT» de TLS 1.3 y QUIC, y por qué solo es seguro para peticiones idempotentes?<small>Pista: busca «0-RTT replay attack».</small></li><li>¿Qué son las cookies de terceros, y por qué los navegadores las están bloqueando?<small>Pista: busca «third-party cookies phase out».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110: HTTP Semantics <small>la norma de la semántica de HTTP: métodos, cabeceras, códigos de estado y peticiones condicionales, en inglés</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc9111" target="_blank" rel="noopener">RFC 9111: HTTP Caching <small>la norma de la caché: <code>Cache-Control</code>, frescura y revalidación, en inglés</small></a><a class="vid" href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching" target="_blank" rel="noopener">HTTP caching <small>la guía de MDN sobre la caché del navegador y las compartidas, con ejemplos de <code>ETag</code> y <code>304</code>, en inglés</small></a><a class="vid" href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies" target="_blank" rel="noopener">Using HTTP cookies <small>la guía de MDN sobre cookies y sus atributos <code>Secure</code>, <code>HttpOnly</code> y <code>SameSite</code>, en inglés</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc9114" target="_blank" rel="noopener">RFC 9114: HTTP/3 <small>la norma de HTTP/3 sobre QUIC, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="02-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const PET=[
+    ['GET /pedidos/59521 HTTP/1.1','<b>Línea de inicio.</b> Método <code>GET</code> (seguro e idempotente: leer no cambia nada), ruta del recurso y versión. La ruta es lo único de la URL que viaja aquí; el esquema y el host se usaron para conectar.'],
+    ['Host: 127.0.0.1:8000','<b>Host.</b> Obligatoria en HTTP/1.1. Dice a qué sitio va dirigida la petición, para que una misma máquina pueda atender varios sitios en el mismo puerto.'],
+    ['User-Agent: curl/8.18.0','<b>User-Agent.</b> Quién pide. Un navegador manda una cadena larga con su nombre y versión. Sirve para estadísticas y diagnóstico; no para decidir permisos, porque cualquiera la escribe.'],
+    ['Accept: */*','<b>Accept.</b> Qué formatos puede recibir el cliente. <code>*/*</code> es «cualquiera». Con <code>Accept: text/html</code> el servidor del capítulo respondería 406, porque solo sabe JSON.']
+  ];
+  const RES=[
+    ['HTTP/1.1 200 OK','<b>Línea de estado.</b> Versión, código y frase. El 2xx dice que salió bien; el programa mira el número, no la frase.'],
+    ['Server: BaseHTTP/0.6 Python/3.13.14','<b>Server.</b> Qué software respondió. Muchos servidores en producción la ocultan o la acortan para no darle pistas a un atacante.'],
+    ['Date: Thu, 03 Dec 2026 00:33:20 GMT','<b>Date.</b> Cuándo se generó la respuesta, siempre en GMT. Las cachés la usan para calcular la edad de una copia.'],
+    ['Content-Type: application/json; charset=utf-8','<b>Content-Type.</b> Qué hay en el cuerpo y en qué codificación. Sin ella, el cliente tendría que adivinar si es JSON, HTML o un archivo.'],
+    ['Content-Length: 323','<b>Content-Length.</b> Cuántos bytes trae el cuerpo. Con la conexión persistente de HTTP/1.1 es obligatoria: así el cliente sabe dónde termina esta respuesta y empieza la siguiente.'],
+    ['ETag: "f84e849dd0c1af30"','<b>ETag.</b> La huella de esta versión del pedido (los primeros 16 caracteres del SHA-256 del cuerpo). La próxima vez, el cliente puede preguntar con <code>If-None-Match</code> y recibir un 304 sin cuerpo.'],
+    ['Cache-Control: private, no-cache','<b>Cache-Control.</b> <code>private</code>: solo la caché del navegador, porque el pedido es de una persona. <code>no-cache</code>: puede guardarse, pero antes de usarlo hay que preguntar si sigue vigente.'],
+    ['{"data": {"pedidoId": 59521, … "total": {"monto": "173.70", "moneda": "USD"}}}','<b>Cuerpo.</b> El pedido de Renata dentro de <code>{"data": …}</code>, con el total como texto decimal y su moneda. Son exactamente los 323 bytes que anunció <code>Content-Length</code>.']
+  ];
+  let elegido=null;
+  function lineas(cont,lista,pref){
+    cont.innerHTML=lista.map((l,i)=>'<button type="button" class="l2a-linea'+(pref==='r'&&i===lista.length-1?' cuerpo':'')+'" data-k="'+pref+i+'" aria-pressed="false">'+l[0].replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</button>').join('');
+  }
+  lineas($('#l2a-pet'),PET,'p');lineas($('#l2a-res'),RES,'r');
+  function explicar(k){
+    elegido=k;
+    raiz.querySelectorAll('.l2a-linea').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));
+    const lista=k[0]==='p'?PET:RES;
+    $('#l2a-exp').innerHTML=lista[+k.slice(1)][1];
+  }
+  raiz.addEventListener('click',ev=>{const b=ev.target.closest('.l2a-linea');if(b)explicar(b.dataset.k);});
+  explicar('r5');
+  const ESC={
+    local:{fases:[['DNS',0],['conectar (TCP)',0.77],['cifrado (TLS)',0],['esperar al servidor',0.60],['descargar',0.08]],
+      txt:'<b>Medido con curl contra 127.0.0.1:</b> 1,45 ms en total. Sin DNS (la dirección ya es una IP), sin cifrado (es <code>http</code>) y sin red de verdad: los bytes no salen de la máquina. Así se ve el costo propio del servidor.'},
+    lejos:{fases:[['DNS',25],['conectar (TCP)',80],['cifrado (TLS)',80],['esperar al servidor',95],['descargar',1]],
+      txt:'<b>Simulado: la tienda en otro país, a 80 ms de ida y vuelta.</b> 281 ms en total, y casi todo es esperar a la red: el DNS, una ida y vuelta para TCP, otra para TLS 1.3 y otra para la petición (más 15 ms de trabajo del servidor). Los 323 bytes tardan 1 ms. Por eso importan la conexión persistente, HTTP/3 (una ida y vuelta menos) y el 304, que ahorra el cuerpo pero no la ida y vuelta.'}
+  };
+  let esc='local';
+  function tiempos(){
+    const e=ESC[esc];const total=e.fases.reduce((a,f)=>a+f[1],0);let ac=0;
+    $('#l2a-barras').innerHTML=e.fases.map(f=>{const ini=ac;ac+=f[1];
+      return '<div class="l2a-fila"><span>'+f[0]+'</span><div class="l2a-pista" role="img" aria-label="'+f[0]+': '+f[1]+' ms"><i style="left:'+(ini/total*100)+'%;width:'+Math.max(f[1]/total*100,f[1]>0?0.6:0)+'%"></i></div><output>'+String(f[1]).replace('.',',')+' ms</output></div>';}).join('');
+    $('#l2a-tiempo').innerHTML=e.txt;
+    $('#l2a-local').setAttribute('aria-pressed',esc==='local');$('#l2a-lejos').setAttribute('aria-pressed',esc==='lejos');
+  }
+  $('#l2a-local').addEventListener('click',()=>{esc='local';tiempos();});
+  $('#l2a-lejos').addEventListener('click',()=>{esc='lejos';tiempos();});
+  tiempos();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="02-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const ETAG={'59521':{entregado:'"f84e849dd0c1af30"'},'60234':{creado:'"484c81b8c30e4af8"',pagado:'"9d1a2ef4c553ca86"'}};
+  const BYTES={'59521':323,'60234':325};
+  let t,servidor,cache,log,peticiones,bytes;
+  function reiniciar(){t=0;servidor={'59521':'entregado','60234':'creado'};cache={};log=[];peticiones=0;bytes=0;}
+  reiniciar();
+  const CC={nocache:'private, no-cache',maxage:'private, max-age=60',nostore:'no-store'};
+  function pedir(){
+    const id=$('#l2b-ped').value, cc=$('#l2b-cc').value, est=servidor[id], etag=ETAG[id][est];
+    const e=cache[id];
+    if(cc==='maxage'&&e&&t-e.guardado<60){
+      const viejo=e.etag!==etag;
+      log.unshift({t,cls:viejo?'viejo':'cache',txt:'<b>desde la caché</b>, sin preguntar ('+(60-(t-e.guardado))+' s de frescura)'+(viejo?' · <b>copia vieja</b>: dice «'+e.estado+'»':''),r:'0 B'});
+      $('#l2b-out').innerHTML=viejo?'<b>La caché mostró una copia vieja.</b> Con <code>max-age=60</code> la copia es «fresca» por 60 segundos y nadie pregunta: rápido, pero el pago ya aprobado no se ve hasta que venza. Para datos que cambian y son de una persona, <code>no-cache</code> con ETag es más honesto.':'<b>Ni una petición.</b> Con <code>max-age=60</code>, mientras la copia tenga menos de 60 segundos la caché la entrega sin preguntar. Es lo más rápido posible, a cambio de que un cambio tarde hasta 60 segundos en verse.';
+      return pintar();
+    }
+    peticiones++;
+    if(e&&cc!=='nostore'){
+      if(e.etag===etag){
+        e.guardado=t;
+        log.unshift({t,cls:'c304',txt:'GET + <b>If-None-Match: '+e.etag+'</b> → <b>304 Not Modified</b>',r:'0 B'});
+        $('#l2b-out').innerHTML='<b>304: la huella coincide.</b> La caché preguntó con el ETag que tenía y el servidor contestó «sigue vigente», sin cuerpo. Se ahorró el cuerpo, pero no la ida y vuelta.';
+        return pintar();
+      }
+      bytes+=BYTES[id];
+      cache[id]={etag,guardado:t,estado:est};
+      log.unshift({t,cls:'c200',txt:'GET + If-None-Match: '+e.etag+' → <b>200 OK</b>, ETag nuevo '+etag,r:BYTES[id]+' B'});
+      $('#l2b-out').innerHTML='<b>El pedido cambió, así que cambió la huella.</b> La caché preguntó con el ETag viejo, no coincidió, y el servidor mandó el cuerpo nuevo (estado «'+est+'») con su ETag nuevo. Nadie tuvo que avisarle a la caché: la huella sale del cuerpo.';
+      return pintar();
+    }
+    bytes+=BYTES[id];
+    if(cc!=='nostore')cache[id]={etag,guardado:t,estado:est};
+    log.unshift({t,cls:'c200',txt:'GET → <b>200 OK</b>, ETag: '+etag+(cc==='nostore'?' · no se guarda':''),r:BYTES[id]+' B'});
+    $('#l2b-out').innerHTML=cc==='nostore'?'<b>no-store: la caché no guarda nada.</b> Cada consulta viaja completa, con su cuerpo. Es lo correcto para datos muy sensibles, y lo más caro.':'<b>Primera consulta: 200 con el cuerpo completo</b> ('+BYTES[id]+' bytes) y su ETag. La caché guarda las dos cosas. Consulta otra vez.';
+    pintar();
+  }
+  function pintar(){
+    const id=$('#l2b-ped').value;
+    $('#l2b-pagar').disabled=servidor['60234']!=='creado';
+    $('#l2b-estado').innerHTML='<span>reloj: <b>'+t+' s</b> · peticiones al servidor: <b>'+peticiones+'</b> · bytes de cuerpo recibidos: <b>'+bytes+'</b></span><span>en el servidor, 60234 está «'+servidor['60234']+'» · en la caché, '+id+': '+(cache[id]?cache[id].etag+' (guardado a los '+cache[id].guardado+' s)':'nada')+'</span><span>el servidor responde Cache-Control: '+CC[$('#l2b-cc').value]+'</span>';
+    $('#l2b-log').innerHTML=log.slice(0,12).map(f=>'<div class="l2b-fila '+f.cls+'"><span>'+f.t+' s</span><span>'+f.txt+'</span><output>'+f.r+'</output></div>').join('');
+  }
+  $('#l2b-pedir').addEventListener('click',pedir);
+  $('#l2b-esperar').addEventListener('click',()=>{t+=30;$('#l2b-out').innerHTML='Pasaron 30 segundos.'+($('#l2b-cc').value==='maxage'?' Con <code>max-age=60</code>, una copia de más de 60 segundos ya no está fresca: la próxima consulta pregunta con su ETag.':'');pintar();});
+  $('#l2b-pagar').addEventListener('click',()=>{servidor['60234']='pagado';$('#l2b-out').innerHTML='<b>Pasarela Ejemplo aprobó el pago:</b> en el servidor, el pedido 60234 pasó de «creado» a «pagado». Su cuerpo cambió, y con él su huella. Elige el pedido 60234 y consulta.';pintar();});
+  $('#l2b-vaciar').addEventListener('click',()=>{reiniciar();$('#l2b-out').innerHTML='Todo vacío: la caché, el reloj y los contadores.';pintar();});
+  $('#l2b-ped').addEventListener('change',pintar);
+  $('#l2b-cc').addEventListener('change',()=>{cache={};$('#l2b-out').innerHTML='Cambió la política: la caché empieza vacía.';pintar();});
+  $('#l2b-out').innerHTML='Consulta el pedido 59521 dos veces y mira la diferencia entre la primera y la segunda respuesta.';
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="02-lab-3"]');
+  const $=s=>raiz.querySelector(s);
+  const TX=10; // ms de descarga de cada archivo con todo el ancho de banda (20 KB a 16 Mbps)
+  let ver='h1';
+  function modelo(v,n,rtt,perd){
+    const f=[];
+    if(v==='h1'){
+      const c=Math.min(6,n), set=2*rtt, dl=c*TX;
+      const extra=new Array(c).fill(0);
+      for(let i=0;i<n;i++){
+        const k=i%c,w=Math.floor(i/c);
+        let ini=set+w*(rtt+dl)+extra[k], p=0;
+        if(perd&&k===0&&w===Math.floor((Math.ceil(n/c)-1)/2)){p=rtt;extra[0]=rtt;}
+        f.push({conn:w===0?set:0,ini,esp:rtt,dl,p});
+      }
+      return f;
+    }
+    const set=(v==='h2'?2:1)*rtt, pk=Math.floor(n/2), tPerd=set+rtt+pk*TX;
+    for(let i=0;i<n;i++){
+      const ini=set, llega=set+rtt+i*TX;
+      let p=0;
+      if(perd){ if(v==='h2'){ if(llega+TX>tPerd)p=rtt; } else if(i===pk)p=rtt; }
+      f.push({conn:i===0?set:0,ini,esp:llega-ini,dl:TX,p,h:true});
+    }
+    return f;
+  }
+  const fin=f=>Math.max(...f.map(x=>x.ini+x.esp+x.dl+x.p));
+  function pintar(){
+    const n=+$('#l2c-n').value, rtt=+$('#l2c-r').value, perd=$('#l2c-perd').checked;
+    $('#l2c-n-o').textContent=n;$('#l2c-r-o').textContent=rtt+' ms';
+    const todos={h1:modelo('h1',n,rtt,perd),h2:modelo('h2',n,rtt,perd),h3:modelo('h3',n,rtt,perd)};
+    const tot={h1:fin(todos.h1),h2:fin(todos.h2),h3:fin(todos.h3)};
+    const esc=Math.max(tot.h1,tot.h2,tot.h3);
+    const pc=x=>(x/esc*100)+'%';
+    $('#l2c-cas').innerHTML=todos[ver].map(r=>{
+      let h='';
+      if(r.conn)h+='<i class="conn" style="left:0;width:'+pc(r.conn)+'"></i>';
+      if(ver==='h1'){
+        h+='<i class="esp" style="left:'+pc(r.ini)+';width:'+pc(r.esp)+'"></i>';
+        if(r.p)h+='<i class="perd" style="left:'+pc(r.ini+r.esp)+';width:'+pc(r.p)+'"></i>';
+        h+='<i class="des" style="left:'+pc(r.ini+r.esp+r.p)+';width:'+pc(r.dl)+'"></i>';
+      }else{
+        h+='<i class="esp" style="left:'+pc(r.ini)+';width:'+pc(r.esp)+'"></i>';
+        if(r.p)h+='<i class="perd" style="left:'+pc(r.ini+r.esp)+';width:'+pc(r.p)+'"></i>';
+        h+='<i class="des" style="left:'+pc(r.ini+r.esp+r.p)+';width:'+pc(r.dl)+'"></i>';
+      }
+      return '<div class="l2c-fila">'+h+'</div>';
+    }).join('');
+    $('#l2c-cas').setAttribute('aria-label','Cascada de '+n+' descargas en '+({h1:'HTTP/1.1',h2:'HTTP/2',h3:'HTTP/3'})[ver]+': termina a los '+Math.round(tot[ver])+' ms');
+    $('#l2c-tot').innerHTML=[['h1','HTTP/1.1'],['h2','HTTP/2'],['h3','HTTP/3']].map(([k,nm])=>'<div class="l2c-t"><span>'+nm+'</span><div class="pista"><i style="width:'+pc(tot[k])+'"></i></div><output>'+Math.round(tot[k])+' ms</output></div>').join('');
+    let t='';
+    if(ver==='h1')t='<b>HTTP/1.1:</b> seis conexiones, cada una con su propia conexión TCP y TLS (dos idas y vueltas), y en cada una un archivo a la vez: pide, espera una ida y vuelta, descarga, y recién entonces pide el siguiente. Con '+n+' archivos son '+Math.ceil(n/Math.min(6,n))+' tandas, y cada tanda paga otra ida y vuelta.';
+    if(ver==='h2')t='<b>HTTP/2:</b> una sola conexión y todos los pedidos de una vez. Después de una ida y vuelta, las respuestas llegan intercaladas por la misma conexión, una detrás de otra al ritmo del ancho de banda.';
+    if(ver==='h3')t='<b>HTTP/3:</b> como HTTP/2, pero QUIC conecta y cifra en una sola ida y vuelta, y cada flujo es independiente.';
+    if(perd){
+      if(ver==='h1')t+=' <b>El paquete perdido</b> solo frena a su conexión: los archivos de las otras cinco siguen.';
+      if(ver==='h2')t+=' <b>El paquete perdido frena a todos los archivos que faltaban</b>: TCP no entrega nada de lo que llegó después hasta recuperar la pérdida, aunque fuera de un solo flujo. Es el bloqueo de cabeza de línea de TCP.';
+      if(ver==='h3')t+=' <b>El paquete perdido solo frena a su propio archivo</b>: QUIC entrega los demás flujos sin esperar.';
+    }
+    t+=' <span class="hint">Modelo simulado: cada archivo tarda 10 ms en bajar con todo el ancho de banda, y las conexiones paralelas se lo reparten.</span>';
+    $('#l2c-out').innerHTML=t;
+  }
+  raiz.querySelectorAll('[data-v]').forEach(b=>b.addEventListener('click',()=>{ver=b.dataset.v;raiz.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));pintar();}));
+  ['#l2c-n','#l2c-r'].forEach(s=>$(s).addEventListener('input',pintar));
+  $('#l2c-perd').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+</body>
+</html>

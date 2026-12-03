@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mensajería · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="mensajeria">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 20 DE 25</span><h1>Mensajería: colas y publicar/suscribir</h1><p class="lede">Cuando se crea un pedido, tres servicios tienen algo que hacer: pagos cobra, inventario reserva y notificaciones avisa a la clienta. Si pedidos los llama uno por uno y el servidor de correo está caído, el pedido falla por un correo. Este capítulo cambia las llamadas por mensajes: colas punto a punto y publicar/suscribir, RabbitMQ con sus intercambios y enlaces, Kafka con sus particiones y grupos de consumidores, las confirmaciones, los reintentos y la cola de mensajes muertos, las tres garantías de entrega, el orden por clave de partición y los esquemas que cambian sin romper a nadie. Todo con un broker en memoria del proyecto que respeta esa semántica.</p></header>
+<section><h2>Por qué un mensaje y no una llamada: desacoplar en el tiempo</h2><div class="prose"><p>En el capítulo 6, Diego Paz partió el servicio de pedidos en cinco: <code>pedidos</code>, <code>pagos</code>, <code>inventario</code>, <code>envios</code> y <code>notificaciones</code>. La primera versión hablaba como hablaba el monolito, con llamadas: al crear un pedido, <code>pedidos</code> llamaba por HTTP a <code>inventario</code> para reservar, a <code>pagos</code> para cobrar y a <code>notificaciones</code> para enviar el correo de «Recibimos tu pedido». Una noche, el servidor de correo dejó de responder. <code>notificaciones</code> tardaba 30 segundos en rendirse, <code>pedidos</code> esperaba esos 30 segundos y la app de la tienda mostraba un error. Nadie pudo comprar durante una hora, y la causa era un correo que podía haber salido diez minutos después.</p></div><div class="analogia"><b>Imagínalo así</b><p>Llamar por teléfono obliga a que el otro conteste en ese momento: si no está, no hay conversación, y tú te quedas esperando con el teléfono en la mano. Dejar un mensaje en un buzón no: lo dejas y sigues con tu día, y el otro lo escucha cuando puede, aunque esté ocupado o de viaje. El buzón no hace que el otro trabaje más rápido; hace que su ausencia no te detenga. La mensajería entre servicios es ese buzón.</p></div><div class="prose"><p>El problema tiene nombre: <b>acoplamiento temporal</b> (<i>temporal coupling</i>). Con una llamada síncrona, los dos servicios tienen que estar vivos y rápidos <b>al mismo tiempo</b>. Si el llamado se cae, el que llama falla; si se pone lento, el que llama se pone lento. Con cinco servicios en cadena, la disponibilidad de la operación es el producto de las disponibilidades de todos: cinco servicios que funcionan el 99 % del tiempo dan una operación que funciona alrededor del 95 %.</p><p>La alternativa es la <b>mensajería</b> (<i>messaging</i>): <code>pedidos</code> no llama a nadie; escribe un <b>mensaje</b> (<i>message</i>) que dice «se creó el pedido 59521» y lo entrega a un <b>broker de mensajes</b> (<i>message broker</i>), un servidor intermediario que lo guarda. Los servicios interesados lo leen cuando pueden. Quien escribe es el <b>productor</b> (<i>producer</i>) y quien lee, el <b>consumidor</b> (<i>consumer</i>). El productor no sabe quiénes consumen ni si están vivos, y por eso un servidor de correo caído ya no detiene una compra: el mensaje espera en el broker hasta que <code>notificaciones</code> vuelve.</p></div><figure class="fig fig-flujo" id="20-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 460" style="min-width:760px" role="img" aria-label="Una llamada que espera frente a un mensaje que se deja. A la izquierda, con llamadas: la app llama a pedidos, pedidos llama a inventario y pagos, que responden bien, y a notificaciones, que espera 30 segundos al servidor de correo caído; la espera se propaga hasta la app, que recibe un error. A la derecha, con mensajes: la app llama a pedidos, pedidos guarda el pedido, publica pedido.creado en el broker y responde 201 de inmediato; los consumidores leen del broker a su ritmo, y el mensaje de notificaciones, que está caído, espera en la cola hasta que vuelve. Abajo: la llamada acopla en el tiempo; el mensaje, no.">
+<defs>
+<marker id="f20d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f20d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<text x="20" y="20" class="t t-b">Con llamadas</text>
+<text x="470" y="20" class="t t-b">Con mensajes</text>
+<path d="M450 10V420" class="ln ln-d"/>
+
+<rect x="20" y="34" width="70" height="34" rx="7" class="caja"/><text x="55" y="56" class="t t-s t-b" text-anchor="middle">app</text>
+<rect x="115" y="34" width="90" height="34" rx="7" class="c-red"/><text x="160" y="56" class="t t-s t-b k-red" text-anchor="middle">pedidos</text>
+<rect x="222" y="34" width="96" height="34" rx="7" class="c-enl"/><text x="270" y="50" class="t t-xs t-b k-enl" text-anchor="middle">inventario</text><text x="270" y="62" class="t t-xs t-b k-apl" text-anchor="middle">y pagos</text>
+<rect x="334" y="34" width="104" height="34" rx="7" class="c-tra"/><text x="386" y="56" class="t t-xs t-b k-tra" text-anchor="middle">notificaciones</text>
+<path d="M55 68V400M160 68V400M270 68V400M386 68V400" class="vida"/>
+<path d="M55 100H156" class="ln" marker-end="url(#f20d1-a)"/><text x="62" y="94" class="t t-xs">① crear pedido</text>
+<path d="M160 128H266" class="ln" marker-end="url(#f20d1-a)"/><text x="166" y="122" class="t t-xs">② reservar, cobrar</text>
+<path d="M270 148H164" class="ln" marker-end="url(#f20d1-a)"/><text x="262" y="143" class="t t-xs" text-anchor="end">ok</text>
+<path d="M160 180H382" class="ln" marker-end="url(#f20d1-a)"/><text x="166" y="174" class="t t-xs">③ enviar el correo</text>
+<rect x="380" y="190" width="12" height="150" rx="3" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<rect x="154" y="186" width="12" height="160" rx="3" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<rect x="49" y="106" width="12" height="276" rx="3" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="288" y="228" class="t t-xs" style="fill:var(--warm)">el correo</text>
+<text x="288" y="242" class="t t-xs" style="fill:var(--warm)">no responde:</text>
+<text x="288" y="256" class="t t-xs t-b" style="fill:var(--warm)">30 s esperando</text>
+<path d="M386 340H170" class="ln" style="stroke:var(--warm)" marker-end="url(#f20d1-w)"/><text x="376" y="334" class="t t-xs" text-anchor="end" style="fill:var(--warm)">④ error</text>
+<path d="M160 370H65" class="ln" style="stroke:var(--warm)" marker-end="url(#f20d1-w)"/><text x="150" y="364" class="t t-xs" text-anchor="end" style="fill:var(--warm)">⑤ error</text>
+<text x="20" y="398" class="t t-xs t-m">la app esperó todo</text>
+
+<rect x="470" y="34" width="70" height="34" rx="7" class="caja"/><text x="505" y="56" class="t t-s t-b" text-anchor="middle">app</text>
+<rect x="565" y="34" width="90" height="34" rx="7" class="c-red"/><text x="610" y="56" class="t t-s t-b k-red" text-anchor="middle">pedidos</text>
+<rect x="680" y="34" width="90" height="34" rx="7" class="d-inet"/><text x="725" y="56" class="t t-s t-b k-inet" text-anchor="middle">broker</text>
+<rect x="790" y="34" width="100" height="34" rx="7" class="caja"/><text x="840" y="50" class="t t-xs t-b" text-anchor="middle">consumidores</text><text x="840" y="62" class="t t-xs t-m" text-anchor="middle">de cada servicio</text>
+<path d="M505 68V400M610 68V400M725 68V400M840 68V400" class="vida"/>
+<path d="M505 100H606" class="ln" marker-end="url(#f20d1-a)"/><text x="512" y="94" class="t t-xs">① crear pedido</text>
+<path d="M610 128H721" class="ln" marker-end="url(#f20d1-a)"/><text x="616" y="122" class="t t-xs">② pedido.creado</text>
+<path d="M610 156H509" class="ln s-enl" style="stroke-width:1.8" marker-end="url(#f20d1-a)"/><text x="600" y="150" class="t t-xs t-b k-enl" text-anchor="end">③ 201, de inmediato</text>
+<path d="M725 196H836" class="ln" marker-end="url(#f20d1-a)"/><text x="732" y="190" class="t t-xs">④ pagos lee</text>
+<path d="M725 226H836" class="ln" marker-end="url(#f20d1-a)"/><text x="732" y="220" class="t t-xs">④ inventario lee</text>
+<rect x="719" y="236" width="12" height="110" rx="3" class="d-inet"/>
+<text x="740" y="270" class="t t-xs k-inet">el mensaje de</text>
+<text x="740" y="284" class="t t-xs k-inet">notificaciones</text>
+<text x="740" y="298" class="t t-xs k-inet">espera en su cola</text>
+<path d="M725 356H836" class="ln s-tra" style="stroke-width:1.8" marker-end="url(#f20d1-a)"/><text x="732" y="350" class="t t-xs k-tra">⑤ cuando vuelve, lo lee</text>
+<text x="470" y="398" class="t t-xs t-m">la app no esperó a nadie</text>
+<text x="450" y="446" class="t t-s" text-anchor="middle">La llamada acopla en el tiempo: los dos tienen que estar vivos a la vez. El mensaje, no.</text>
+</svg></div><figcaption><b>Una llamada que espera frente a un mensaje que se deja.</b> Dos diagramas de secuencia lado a lado. A la izquierda, con llamadas: la app llama a <code>pedidos</code>, <code>pedidos</code> llama a <code>inventario</code> (ok), a <code>pagos</code> (ok) y a <code>notificaciones</code>, que espera 30 segundos al servidor de correo caído; la barra de espera, en naranja, se propaga hacia arriba hasta la app, que recibe un error. A la derecha, con mensajes: la app llama a <code>pedidos</code>, <code>pedidos</code> guarda el pedido y publica <code>pedido.creado</code> en el broker, y responde <code>201</code> a la app de inmediato; los tres consumidores leen del broker a su ritmo, y <code>notificaciones</code>, caído, deja su mensaje esperando en la cola hasta que vuelve. Abajo, la regla: la llamada acopla en el tiempo; el mensaje, no.</figcaption></figure><div class="prose"><p>No todo se puede volver mensaje. Si la app necesita saber <b>ahora</b> si el pago se aprobó para mostrar «Gracias por tu compra», esa respuesta es síncrona por naturaleza. La mensajería sirve para lo que puede pasar después: avisar, reservar, preparar el envío, alimentar la analítica. Y cambia la manera de pensar los errores: ya no hay una excepción que sube hasta el usuario, sino un mensaje que se reintenta, se queda esperando o termina apartado. El resto del capítulo trata de eso.</p></div></section>
+<section><h2>Colas punto a punto y publicar/suscribir</h2><div class="prose"><p>Hay dos formas básicas de repartir mensajes, y la diferencia está en <b>cuántos</b> consumidores reciben cada uno.</p><p>En una <b>cola punto a punto</b> (<i>point-to-point queue</i>), cada mensaje lo procesa <b>un solo</b> consumidor. Si hay varios consumidores leyendo la misma cola, se reparten los mensajes: es el patrón de los <b>consumidores que compiten</b> (<i>competing consumers</i>). Sirve para repartir trabajo. Si a <code>notificaciones</code> le llegan 2.000 avisos por minuto en una oferta, se levantan tres copias del consumidor sobre la misma cola y cada una toma un tercio. Si una se cae, las otras siguen, y lo que la caída no alcanzó a terminar vuelve a la cola para otra.</p><p>En <b>publicar/suscribir</b> (<i>publish/subscribe</i>, o <i>pub/sub</i>), cada mensaje llega a <b>todos</b> los suscriptores: cada uno recibe su propia copia. Sirve para avisar un hecho a quien le interese. <code>pedido.creado</code> le importa a <code>pagos</code>, a <code>inventario</code> y a <code>notificaciones</code>, y cada uno hace algo distinto con él. El productor no sabe cuántos suscriptores hay: el día que alguien agrega un servicio de fidelización que da puntos por cada compra, se suscribe y empieza a recibir, sin que nadie toque <code>pedidos</code>.</p></div><figure class="fig fig-esquema" id="20-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="Punto a punto y publicar/suscribir. Arriba, punto a punto: un productor deja los mensajes 1 a 6 en una cola y tres copias del consumidor de notificaciones los toman, cada mensaje una sola vez: 1 y 4 a la primera, 2 y 5 a la segunda, 3 y 6 a la tercera; repartir trabajo. Abajo, publicar/suscribir: pedidos publica pedido.creado una vez y el mensaje se copia en tres colas, una por servicio suscrito, pagos, inventario y notificaciones, cada una con su consumidor; avisar un hecho a todos los interesados. A la derecha: en la práctica, publicar/suscribir entre servicios y consumidores que compiten dentro de cada uno.">
+<defs>
+<marker id="f20d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="24" class="t t-b">Punto a punto: cada mensaje lo procesa un solo consumidor</text>
+<rect x="20" y="70" width="100" height="40" rx="8" class="c-red"/><text x="70" y="94" class="t t-s t-b k-red" text-anchor="middle">pedidos</text>
+<path d="M120 90H170" class="ln" marker-end="url(#f20d2-a)"/>
+<rect x="170" y="72" width="230" height="36" rx="18" class="d-inet"/>
+<g class="t t-s t-b t-mono" text-anchor="middle">
+<rect x="184" y="80" width="26" height="20" rx="4" class="caja"/><text x="197" y="94">6</text>
+<rect x="218" y="80" width="26" height="20" rx="4" class="caja"/><text x="231" y="94">5</text>
+<rect x="252" y="80" width="26" height="20" rx="4" class="caja"/><text x="265" y="94">4</text>
+<rect x="286" y="80" width="26" height="20" rx="4" class="caja"/><text x="299" y="94">3</text>
+<rect x="320" y="80" width="26" height="20" rx="4" class="caja"/><text x="333" y="94">2</text>
+<rect x="354" y="80" width="26" height="20" rx="4" class="caja"/><text x="367" y="94">1</text>
+</g>
+<text x="285" y="126" class="t t-xs t-mono t-m" text-anchor="middle">notificaciones.eventos</text>
+<path d="M400 90C440 90 440 50 476 50M400 90H476M400 90C440 90 440 130 476 130" class="ln" marker-end="url(#f20d2-a)"/>
+<rect x="480" y="36" width="170" height="28" rx="6" class="c-tra"/><text x="565" y="54" class="t t-xs t-b k-tra" text-anchor="middle">consumidor 1 · msj 1 y 4</text>
+<rect x="480" y="76" width="170" height="28" rx="6" class="c-tra"/><text x="565" y="94" class="t t-xs t-b k-tra" text-anchor="middle">consumidor 2 · msj 2 y 5</text>
+<rect x="480" y="116" width="170" height="28" rx="6" class="c-tra"/><text x="565" y="134" class="t t-xs t-b k-tra" text-anchor="middle">consumidor 3 · msj 3 y 6</text>
+<text x="20" y="168" class="t t-s t-m">Sirve para repartir trabajo entre consumidores que compiten.</text>
+<path d="M20 190H880" class="ln ln-d"/>
+<text x="20" y="220" class="t t-b">Publicar/suscribir: cada suscriptor recibe su copia</text>
+<rect x="20" y="290" width="100" height="40" rx="8" class="c-red"/><text x="70" y="308" class="t t-s t-b k-red" text-anchor="middle">pedidos</text><text x="70" y="322" class="t t-xs t-m" text-anchor="middle">publica 1 vez</text>
+<path d="M120 310H170" class="ln" marker-end="url(#f20d2-a)"/>
+<path d="M170 310L200 290L230 310L200 330Z" class="d-inet"/>
+<text x="200" y="350" class="t t-xs t-m" text-anchor="middle">copia</text>
+<path d="M230 310C260 310 260 250 290 250M230 310H290M230 310C260 310 260 370 290 370" class="ln" marker-end="url(#f20d2-a)"/>
+<rect x="294" y="236" width="170" height="28" rx="14" class="d-inet"/><text x="379" y="254" class="t t-xs t-mono" text-anchor="middle">pagos.pedidos</text>
+<rect x="294" y="296" width="170" height="28" rx="14" class="d-inet"/><text x="379" y="314" class="t t-xs t-mono" text-anchor="middle">inventario.pedidos</text>
+<rect x="294" y="356" width="170" height="28" rx="14" class="d-inet"/><text x="379" y="374" class="t t-xs t-mono" text-anchor="middle">notificaciones.eventos</text>
+<path d="M464 250H496M464 310H496M464 370H496" class="ln" marker-end="url(#f20d2-a)"/>
+<rect x="500" y="236" width="120" height="28" rx="6" class="c-apl"/><text x="560" y="254" class="t t-xs t-b k-apl" text-anchor="middle">pagos cobra</text>
+<rect x="500" y="296" width="120" height="28" rx="6" class="c-enl"/><text x="560" y="314" class="t t-xs t-b k-enl" text-anchor="middle">inventario reserva</text>
+<rect x="500" y="356" width="120" height="28" rx="6" class="c-tra"/><text x="560" y="374" class="t t-xs t-b k-tra" text-anchor="middle">notificaciones avisa</text>
+<text x="20" y="408" class="t t-s t-m">Sirve para avisar un hecho a todos los interesados; el productor no sabe cuántos son.</text>
+<rect x="680" y="236" width="200" height="148" rx="10" class="caja"/>
+<text x="780" y="258" class="t t-xs t-m" text-anchor="middle">EN LA PRÁCTICA, LAS DOS</text>
+<text x="696" y="284" class="t t-s">publicar/suscribir</text>
+<text x="696" y="300" class="t t-s">entre servicios, y</text>
+<text x="696" y="324" class="t t-s">punto a punto dentro</text>
+<text x="696" y="340" class="t t-s">de cada servicio, con</text>
+<text x="696" y="356" class="t t-s">varios consumidores</text>
+<text x="696" y="372" class="t t-s">por cola</text>
+</svg></div><figcaption><b>Punto a punto y publicar/suscribir.</b> Dos franjas. Arriba, punto a punto: un productor deja los mensajes 1 a 6 en una cola, y tres copias del consumidor de <code>notificaciones</code> los toman, cada mensaje una sola vez (1 y 4 a la primera, 2 y 5 a la segunda, 3 y 6 a la tercera); la etiqueta dice «repartir trabajo». Abajo, publicar/suscribir: <code>pedidos</code> publica <code>pedido.creado</code> una vez y el mensaje se copia en tres colas, una por servicio suscrito (<code>pagos</code>, <code>inventario</code>, <code>notificaciones</code>), cada una con su consumidor; la etiqueta dice «avisar un hecho a todos los interesados». A la derecha, la combinación que se usa en la práctica: publicar/suscribir entre servicios, y dentro de cada servicio, varios consumidores que compiten por su cola.</figcaption></figure><div class="prose"><p>En la práctica se usan las dos a la vez: publicar/suscribir <b>entre</b> servicios, para que cada uno reciba su copia, y punto a punto <b>dentro</b> de cada servicio, para repartir su copia entre sus consumidores. Ese diseño tiene una consecuencia que conviene ver con los ojos: si una cola recibe más rápido de lo que sus consumidores procesan, crece. La <b>profundidad de la cola</b> (<i>queue depth</i>), cuántos mensajes esperan, es la primera métrica que se vigila en un sistema con mensajes.</p></div><div class="lab" id="20-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Mensajes que fluyen entre productores y consumidores: agrega consumidores, apaga uno y mira la cola</h3></div><p class="hint">Ajusta cuántos pedidos por segundo publica <code>pedidos</code> y cuántos consumidores de <code>notificaciones</code> leen la cola, y cambia entre punto a punto y publicar/suscribir. Mira crecer o vaciarse la cola. Después apaga un consumidor mientras procesa: el mensaje que tenía sin confirmar vuelve a la cola y lo toma otro. La simulación usa una semilla fija y dice cuántos mensajes se procesaron, cuántos esperan y cuántos se entregaron dos veces.</p><style>
+[id="20-lab-1"] .m20a-colas{display:grid;gap:10px;margin-top:10px}
+[id="20-lab-1"] .m20a-cola{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="20-lab-1"] .m20a-cola h4{margin:0 0 6px;font:700 .9rem var(--f-mono);overflow-wrap:anywhere}
+[id="20-lab-1"] .m20a-tubo{display:flex;flex-wrap:wrap;gap:3px;min-height:22px;padding:4px;border-radius:6px;background:var(--paper)}
+[id="20-lab-1"] .m20a-msg{display:inline-block;min-width:24px;height:18px;border-radius:4px;background:var(--accent-soft);border:1px solid var(--accent);font:600 .62rem/16px var(--f-mono);text-align:center;color:var(--ink);padding:0 2px}
+[id="20-lab-1"] .m20a-msg.re{background:var(--warm-soft);border-color:var(--warm)}
+[id="20-lab-1"] .m20a-mas{font:600 .72rem/18px var(--f-mono);color:var(--muted);padding:0 4px}
+[id="20-lab-1"] .m20a-cons{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+[id="20-lab-1"] .m20a-c{border:1px solid var(--line);border-radius:6px;padding:3px 7px;font:500 .74rem var(--f-mono);background:var(--paper)}
+[id="20-lab-1"] .m20a-c.ocupado{border-color:var(--good);background:var(--good-soft)}
+[id="20-lab-1"] .m20a-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+[id="20-lab-1"] .readout.texto{display:block;line-height:1.55;margin-top:10px}
+</style>
+<p class="hint">Simulación con semilla fija: cada paso son 0,5 segundos. <code>pedidos</code> publica <code>pedido.creado</code> y cada consumidor tarda entre 1 y 2 segundos por mensaje (unos 0,67 mensajes por segundo). Los números de cada cuadro son los identificadores de los mensajes; en naranja, los reentregados.</p>
+<div class="btns" id="m20a-modo" role="group" aria-label="Forma de repartir">
+  <button type="button" data-m="p2p" aria-pressed="true">punto a punto</button>
+  <button type="button" data-m="pub" aria-pressed="false">publicar/suscribir</button>
+</div>
+<div class="ctls" style="margin-top:8px">
+  <label class="ctl" for="m20a-tasa">Pedidos por segundo <input type="range" id="m20a-tasa" min="0" max="6" step="0.5" value="2"><output id="m20a-tasa-o">2</output></label>
+  <label class="ctl" for="m20a-n">Consumidores por cola <input type="range" id="m20a-n" min="0" max="6" step="1" value="2"><output id="m20a-n-o">2</output></label>
+</div>
+<div class="m20a-row">
+  <div class="btns">
+    <button type="button" id="m20a-play" aria-pressed="false">Reproducir</button>
+    <button type="button" id="m20a-paso">Paso (0,5 s)</button>
+    <button type="button" id="m20a-caer">Apagar un consumidor</button>
+    <button type="button" id="m20a-reini">Reiniciar</button>
+  </div>
+</div>
+<div class="m20a-colas" id="m20a-colas"></div>
+<div class="readout texto" id="m20a-out" aria-live="polite"></div></div></section>
+<section><h2>RabbitMQ: intercambios, colas y enlaces</h2><div class="prose"><p><b>RabbitMQ</b> es uno de los brokers de colas más usados. Apareció en 2007, está escrito en Erlang y su modelo viene del protocolo <b>AMQP</b> (<i>Advanced Message Queuing Protocol</i>, protocolo avanzado de colas de mensajes) en su versión 0-9-1; desde la versión 4.0, de 2024, habla también AMQP 1.0 de forma nativa. Su vocabulario tiene tres piezas, y entenderlas es entender casi todo lo demás.</p><p>Un productor nunca escribe directamente en una cola: publica en un <b>intercambio</b> (<i>exchange</i>), con una <b>clave de enrutamiento</b> (<i>routing key</i>), por ejemplo <code>pedido.creado</code>. El intercambio no guarda nada; solo decide a qué colas copiar el mensaje. Una <b>cola</b> (<i>queue</i>) sí guarda los mensajes, en orden, hasta que un consumidor los procesa. Y un <b>enlace</b> (<i>binding</i>) es la regla que une un intercambio con una cola, con su propia <b>clave de enlace</b> (<i>binding key</i>). Hay cuatro tipos de intercambio:</p><ul><li><b>direct</b>: copia en las colas cuya clave de enlace es igual a la clave de enrutamiento. Sirve para mandar a una cola precisa: los pagos con <code>tarjeta</code> a una, los de <code>transferencia</code> a otra.</li><li><b>fanout</b>: copia en todas las colas enlazadas, sin mirar la clave. Es publicar/suscribir puro.</li><li><b>topic</b>: la clave tiene palabras separadas por puntos y el enlace usa comodines: <code>*</code> es exactamente una palabra y <code>#</code> es cero o más. <code>pedido.*</code> recibe <code>pedido.creado</code> y <code>pedido.cancelado</code>, pero no <code>pago.aprobado</code>; <code>#</code> recibe todo.</li><li><b>headers</b>: decide por las cabeceras del mensaje en lugar de la clave. Se usa poco.</li></ul><p>Además existe el <b>intercambio por defecto</b>, sin nombre, que entrega a la cola cuyo nombre coincide con la clave: es lo que usa quien «escribe en una cola» sin saberlo.</p><p>La tienda de Diego queda así en el broker en memoria del proyecto, que habla con este vocabulario sin instalar nada:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">b.declarar_intercambio("tienda", "topic")</span>
+<span class="ln">b.declarar_cola("pagos.pedidos")</span>
+<span class="ln">b.declarar_cola("inventario.pedidos")</span>
+<span class="ln">b.declarar_cola("notificaciones.eventos", max_intentos=3, cola_muertos="notificaciones.muertos")</span>
+<span class="ln">b.enlazar("tienda", "pagos.pedidos", "pedido.creado")</span>
+<span class="ln">b.enlazar("tienda", "inventario.pedidos", "pedido.*")</span>
+<span class="ln">b.enlazar("tienda", "notificaciones.eventos", "#")   # notificaciones quiere todo</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-arquitectura" id="20-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="La topología de la tienda en RabbitMQ. A la izquierda, dos productores: pedidos, que publica pedido.creado, y pagos, que publica pago.aprobado. En el centro, el intercambio tienda de tipo topic. De él salen tres enlaces con su clave: pedido.creado hacia la cola pagos.pedidos, pedido.* hacia inventario.pedidos y # hacia notificaciones.eventos. Cada cola tiene a su derecha su consumidor. Debajo de notificaciones.eventos, una línea punteada naranja lleva a notificaciones.muertos, después de 3 entregas fallidas. Lectura: pedido.creado llega a las tres colas; pago.aprobado, solo a la de notificaciones.">
+<defs>
+<marker id="f20d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f20d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<text x="20" y="22" class="t t-xs t-m">PRODUCTORES</text>
+<text x="230" y="22" class="t t-xs t-m">INTERCAMBIO</text>
+<text x="420" y="22" class="t t-xs t-m">ENLACES (CLAVE)</text>
+<text x="560" y="22" class="t t-xs t-m">COLAS</text>
+<text x="770" y="22" class="t t-xs t-m">CONSUMIDORES</text>
+<rect x="20" y="70" width="130" height="44" rx="8" class="c-red"/><text x="85" y="90" class="t t-s t-b k-red" text-anchor="middle">pedidos</text><text x="85" y="106" class="t t-xs t-mono" text-anchor="middle">pedido.creado</text>
+<rect x="20" y="180" width="130" height="44" rx="8" class="c-apl"/><text x="85" y="200" class="t t-s t-b k-apl" text-anchor="middle">pagos</text><text x="85" y="216" class="t t-xs t-mono" text-anchor="middle">pago.aprobado</text>
+<path d="M150 92C190 92 200 140 226 146M150 202C190 202 200 158 226 152" class="ln" marker-end="url(#f20d3-a)"/>
+<path d="M230 150L280 110L330 150L280 190Z" class="d-inet"/>
+<text x="280" y="146" class="t t-s t-b t-mono" text-anchor="middle">tienda</text>
+<text x="280" y="162" class="t t-xs t-m" text-anchor="middle">topic</text>
+<path d="M330 150C380 150 390 70 556 70" class="ln" marker-end="url(#f20d3-a)"/>
+<path d="M330 150H556" class="ln" marker-end="url(#f20d3-a)"/>
+<path d="M330 150C380 150 390 230 556 230" class="ln" marker-end="url(#f20d3-a)"/>
+<rect x="408" y="52" width="110" height="22" rx="4" class="caja"/><text x="463" y="67" class="t t-xs t-mono" text-anchor="middle">pedido.creado</text>
+<rect x="420" y="128" width="86" height="22" rx="4" class="caja"/><text x="463" y="143" class="t t-xs t-mono" text-anchor="middle">pedido.*</text>
+<rect x="438" y="220" width="50" height="22" rx="4" class="caja"/><text x="463" y="235" class="t t-xs t-mono" text-anchor="middle">#</text>
+<rect x="560" y="54" width="180" height="32" rx="16" class="d-inet"/><text x="650" y="74" class="t t-xs t-mono" text-anchor="middle">pagos.pedidos</text>
+<rect x="560" y="134" width="180" height="32" rx="16" class="d-inet"/><text x="650" y="154" class="t t-xs t-mono" text-anchor="middle">inventario.pedidos</text>
+<rect x="560" y="214" width="180" height="32" rx="16" class="d-inet"/><text x="650" y="234" class="t t-xs t-mono" text-anchor="middle">notificaciones.eventos</text>
+<path d="M740 70H766M740 150H766M740 230H766" class="ln" marker-end="url(#f20d3-a)"/>
+<rect x="770" y="54" width="110" height="32" rx="6" class="c-apl"/><text x="825" y="74" class="t t-s t-b k-apl" text-anchor="middle">pagos</text>
+<rect x="770" y="134" width="110" height="32" rx="6" class="c-enl"/><text x="825" y="154" class="t t-s t-b k-enl" text-anchor="middle">inventario</text>
+<rect x="770" y="214" width="110" height="32" rx="6" class="c-tra"/><text x="825" y="234" class="t t-xs t-b k-tra" text-anchor="middle">notificaciones</text>
+<path d="M650 246V296" class="ln ln-d" style="stroke:var(--warm)" marker-end="url(#f20d3-w)"/>
+<text x="660" y="276" class="t t-xs" style="fill:var(--warm)">después de 3 entregas fallidas</text>
+<rect x="560" y="300" width="180" height="32" rx="16" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="650" y="320" class="t t-xs t-mono" text-anchor="middle">notificaciones.muertos</text>
+<text x="20" y="362" class="t t-s">pedido.creado coincide con los tres enlaces: llega a las tres colas.</text>
+<text x="20" y="382" class="t t-s">pago.aprobado solo coincide con #: llega a notificaciones.eventos.</text>
+</svg></div><figcaption><b>La topología de la tienda en RabbitMQ.</b> A la izquierda, dos productores: <code>pedidos</code>, que publica <code>pedido.creado</code>, y <code>pagos</code>, que publica <code>pago.aprobado</code>. En el centro, el intercambio <code>tienda</code>, de tipo <code>topic</code>, como un rombo gris. De él salen tres enlaces, cada uno con su clave escrita sobre la línea: <code>pedido.creado</code> hacia la cola <code>pagos.pedidos</code>, <code>pedido.*</code> hacia <code>inventario.pedidos</code> y <code>#</code> hacia <code>notificaciones.eventos</code>. Cada cola es un tubo con mensajes y tiene a su derecha su consumidor, del color de su servicio. Debajo de <code>notificaciones.eventos</code>, una línea punteada naranja lleva a <code>notificaciones.muertos</code>, rotulada «después de 3 entregas fallidas». Abajo, la lectura: <code>pedido.creado</code> llega a las tres colas; <code>pago.aprobado</code>, solo a la de notificaciones.</figcaption></figure><div class="prose"><p>Con RabbitMQ de verdad, lo mismo se escribe con una biblioteca cliente (<code>pika</code> en Python, <code>amqplib</code> en Node, la de Spring AMQP en Java), y las colas se declaran con opciones que el broker del proyecto simplifica: si sobreviven a un reinicio (<i>durable</i>), si sus mensajes se guardan en disco, si son <b>colas quorum</b> (<i>quorum queues</i>), replicadas en varios nodos con un algoritmo de consenso, o <b>streams</b>, un tipo de cola que se puede releer y que se parece al registro de Kafka.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El broker del proyecto: tres colas, una cola de muertos y un tópico con particiones</h3></div><p>Vas a correr la demo del capítulo, que publica <code>pedido.creado</code> y <code>pago.aprobado</code> en el intercambio <code>tienda</code>, procesa cada cola y después escribe los eventos de dos pedidos en un tópico de tres particiones. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado (la instalación está en el capítulo 19, o en el README del proyecto); este capítulo no necesita bibliotecas extra. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap20_mensajeria.demo</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En el bloque de colas, mira a qué colas llegó cada mensaje y el estado de cada cola antes de procesar.</span></li><li><span>Sigue las seis líneas de <code>notificaciones: falla</code>: qué mensaje, qué intento y a dónde fue.</span></li><li><span>En el bloque del tópico, anota la partición de cada clave.</span></li></ol><p><b>Qué observar:</b> <code>pedido.creado</code> llega a las tres colas y <code>pago.aprobado</code> solo a <code>notificaciones.eventos</code>, por las claves de enlace. <code>pagos</code> e <code>inventario</code> confirman su mensaje, y la cola de notificaciones, con el correo caído, reintenta cada mensaje tres veces y lo deja en <code>notificaciones.muertos</code> con su motivo: «el servidor de correo no responde». En el tópico, los cuatro eventos del pedido 59521 caen todos en la partición 1, con desplazamientos 0 a 3, y los dos del pedido 60234 en la partición 0. Es el mismo cálculo que hace el cliente Java de Kafka, y las pruebas del capítulo lo comprueban con los casos de sus pruebas oficiales.</p></div></section>
+<section><h2>Kafka entre servicios: tópicos, particiones y grupos de consumidores</h2><div class="prose"><p><b>Apache Kafka</b> nació en LinkedIn y se abrió en 2011. Se parece a un broker de colas, pero por dentro es otra cosa: un <b>registro de solo agregar</b> (<i>append-only log</i>). Un mensaje no se borra cuando alguien lo lee; queda en el registro durante el tiempo de <b>retención</b> (<i>retention</i>) que se configure, días o semanas, y cada consumidor lleva la cuenta de hasta dónde leyó. Cómo se usa Kafka como plataforma de datos (ventanas, tiempo del evento, Flink, el lago) está en <a href="https://aaramirez.github.io/ingenieria-de-datos/08-streaming.html" target="_blank" rel="noopener">Ingeniería de datos, cap. 8 «Streaming»</a>; aquí interesa entre servicios, y con el mismo vocabulario:</p><ul><li><b>Tópico</b> o tema (<i>topic</i>): un registro con nombre, como <code>pedidos</code>.</li><li><b>Partición</b> (<i>partition</i>): cada tópico se divide en varios registros independientes, que pueden vivir en servidores distintos. Dentro de una partición, el orden está garantizado; entre particiones, no.</li><li><b>Desplazamiento</b> (<i>offset</i>): la posición de un mensaje dentro de su partición: 0, 1, 2…</li><li><b>Clave</b> (<i>key</i>): el productor elige la partición con un <i>hash</i> de la clave. Si la clave es el <code>pedidoId</code>, todos los eventos del pedido 59521 caen en la misma partición y se leen en orden.</li><li><b>Grupo de consumidores</b> (<i>consumer group</i>): dentro de un grupo, cada partición la lee <b>un solo</b> consumidor, y así el grupo se reparte el trabajo; grupos distintos leen el mismo tópico por separado, cada uno con sus desplazamientos.</li></ul></div><figure class="fig fig-esquema" id="20-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="El tópico pedidos, con tres particiones y dos grupos. A la izquierda, pedidos publica con clave pedidoId; el cálculo murmur2 de 59521 módulo 3 da 1, y el de 60234 da 0. En el centro, tres particiones como filas de celdas numeradas por desplazamiento: la partición 0 con 60234 creado y pagado; la 1 con 59521 creado, pagado, enviado y entregado; la 2 vacía. A la derecha, dos grupos: envios, con envios-1 que lee las particiones 0 y 1 y envios-2 que lee la 2; y analitica, de Natalia, con un consumidor que lee las tres. Las marcas debajo de las celdas indican hasta dónde confirmó cada grupo: leer no borra.">
+<defs>
+<marker id="f20d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="60" width="150" height="44" rx="8" class="c-red"/><text x="95" y="80" class="t t-s t-b k-red" text-anchor="middle">pedidos</text><text x="95" y="96" class="t t-xs t-m" text-anchor="middle">clave = pedidoId</text>
+<rect x="20" y="214" width="196" height="70" rx="8" class="caja"/>
+<text x="30" y="234" class="t t-xs t-m">PARTICIONADOR</text>
+<text x="30" y="254" class="t t-xs t-mono">murmur2("59521") % 3 = 1</text>
+<text x="30" y="272" class="t t-xs t-mono">murmur2("60234") % 3 = 0</text>
+<path d="M95 104V214" class="ln ln-d"/>
+<path d="M170 82C200 82 205 72 226 72M170 82C200 82 205 162 226 162" class="ln" marker-end="url(#f20d4-a)"/>
+<text x="230" y="40" class="t t-xs t-m">TÓPICO pedidos · DESPLAZAMIENTOS 0, 1, 2…</text>
+<text x="232" y="76" class="t t-s t-b">P0</text>
+<g class="t t-xs" text-anchor="middle">
+<rect x="260" y="54" width="90" height="36" rx="4" class="c-red"/><text x="305" y="68" class="t-mono">60234</text><text x="305" y="83">0 · creado</text>
+<rect x="352" y="54" width="90" height="36" rx="4" class="c-red"/><text x="397" y="68" class="t-mono">60234</text><text x="397" y="83">1 · pagado</text>
+</g>
+<text x="232" y="166" class="t t-s t-b">P1</text>
+<g class="t t-xs" text-anchor="middle">
+<rect x="260" y="144" width="90" height="36" rx="4" class="c-red"/><text x="305" y="158" class="t-mono">59521</text><text x="305" y="173">0 · creado</text>
+<rect x="352" y="144" width="90" height="36" rx="4" class="c-red"/><text x="397" y="158" class="t-mono">59521</text><text x="397" y="173">1 · pagado</text>
+<rect x="444" y="144" width="90" height="36" rx="4" class="c-red"/><text x="489" y="158" class="t-mono">59521</text><text x="489" y="173">2 · enviado</text>
+<rect x="536" y="144" width="90" height="36" rx="4" class="c-red"/><text x="581" y="158" class="t-mono">59521</text><text x="581" y="173">3 · entregado</text>
+</g>
+<text x="232" y="254" class="t t-s t-b">P2</text>
+<rect x="260" y="236" width="366" height="28" rx="4" class="caja apagado"/><text x="443" y="254" class="t t-xs t-m" text-anchor="middle">sin eventos</text>
+
+<path d="M260 96H442" style="stroke:var(--c-fis);stroke-width:3"/>
+<path d="M260 102H350" style="stroke:var(--c-tra);stroke-width:3"/>
+<path d="M260 186H626" style="stroke:var(--c-fis);stroke-width:3"/>
+<path d="M260 192H442" style="stroke:var(--c-tra);stroke-width:3"/>
+<rect x="680" y="50" width="200" height="120" rx="10" class="caja"/>
+<text x="692" y="70" class="t t-s t-b k-fis">grupo envios</text>
+<rect x="692" y="80" width="176" height="30" rx="6" class="c-fis"/><text x="780" y="99" class="t t-xs t-b" text-anchor="middle">envios-1 · lee P0 y P1</text>
+<rect x="692" y="120" width="176" height="30" rx="6" class="c-fis"/><text x="780" y="139" class="t t-xs t-b" text-anchor="middle">envios-2 · lee P2</text>
+<rect x="680" y="196" width="200" height="80" rx="10" class="caja"/>
+<text x="692" y="216" class="t t-s t-b k-tra">grupo analitica (Natalia)</text>
+<rect x="692" y="226" width="176" height="30" rx="6" class="c-tra"/><text x="780" y="245" class="t t-xs t-b" text-anchor="middle">analitica-1 · lee P0, P1 y P2</text>
+<text x="230" y="300" class="t t-xs t-m">Rayas debajo de las celdas: hasta dónde confirmó cada grupo (naranja: envios · morada: analitica).</text>
+<text x="20" y="336" class="t t-s">Dentro de un grupo, cada partición tiene un solo dueño: con 3 particiones, un 4.º consumidor de envios no tendría trabajo.</text>
+<text x="20" y="358" class="t t-s">Entre grupos, cada uno lee todo con sus propios desplazamientos: leer no borra.</text>
+<text x="20" y="380" class="t t-s">Orden garantizado dentro de una partición: los cuatro eventos del 59521 se leen en el orden en que se escribieron.</text>
+</svg></div><figcaption><b>El tópico pedidos, con tres particiones y dos grupos.</b> A la izquierda, <code>pedidos</code> publica con clave <code>pedidoId</code>; una caja pequeña muestra el cálculo: <code>murmur2("59521") % 3 = 1</code> y <code>murmur2("60234") % 3 = 0</code>. En el centro, las tres particiones como filas de celdas numeradas por desplazamiento: la partición 0 con <code>60234 creado</code> y <code>60234 pagado</code>; la 1 con <code>59521 creado</code>, <code>pagado</code>, <code>enviado</code> y <code>entregado</code>; la 2 vacía. A la derecha, dos grupos: <code>envios</code>, con dos consumidores (<code>envios-1</code> lee las particiones 0 y 1, <code>envios-2</code> la 2), y <code>analitica</code>, de Natalia, con un solo consumidor que lee las tres. Debajo de cada partición, una marca por grupo indica hasta dónde confirmó cada uno: leer no borra.</figcaption></figure><div class="prose"><p>Los grupos de consumidores son la versión de Kafka de las dos formas de repartir. Dentro del grupo <code>envios</code>, los consumidores compiten, como en una cola punto a punto. Entre grupos, cada uno recibe todo, como en publicar/suscribir: Natalia Herrera, la ingeniera de datos de la tienda, lee el mismo tópico <code>pedidos</code> con su grupo <code>analitica</code> para el tablero de ventas, sin que Diego cambie nada y sin quitarle mensajes a <code>envios</code>. Y como el registro se guarda, un servicio nuevo puede leer los eventos desde el principio de la retención: algo imposible en una cola que borra al confirmar.</p><p>La regla «una partición, un consumidor por grupo» tiene una consecuencia práctica: las particiones son el <b>techo de paralelismo</b> del grupo. Con tres particiones, un cuarto consumidor en <code>envios</code> se queda sin trabajo. Y cuando un consumidor entra o sale, el grupo se <b>rebalancea</b> (<i>rebalance</i>): reparte otra vez las particiones, y el nuevo dueño de cada una sigue desde el último desplazamiento <b>confirmado</b> (<i>committed</i>), no desde el último leído. En la demo, <code>envios-1</code> lee los seis eventos sin confirmar, entra <code>envios-2</code>, y <code>envios-1</code> vuelve a leer los mismos seis. Nadie perdió nada, pero hubo duplicados: es la entrega al menos una vez, que vuelve más abajo.</p><div class="tbl"><table><thead><tr><th></th><th>Colas (RabbitMQ)</th><th>Registro (Kafka)</th></tr></thead><tbody><tr><td>Al confirmar un mensaje</td><td>se borra</td><td>queda; avanza el desplazamiento del grupo</td></tr><tr><td>Releer lo de ayer</td><td>no</td><td>sí, dentro de la retención</td></tr><tr><td>Repartir trabajo</td><td>consumidores que compiten por la cola</td><td>un consumidor por partición dentro del grupo</td></tr><tr><td>Orden</td><td>por cola, si hay un solo consumidor</td><td>por partición, siempre</td></tr><tr><td>Enrutar por contenido</td><td>intercambios y enlaces</td><td>se elige el tópico; el filtro lo hace el consumidor</td></tr><tr><td>Mensaje que falla</td><td>reintento y cola de muertos en el broker</td><td>lo resuelve el consumidor (tópicos de reintento)</td></tr></tbody></table></div><p>Ninguno es mejor en todo. RabbitMQ brilla en enrutar tareas y en reintentar mensaje por mensaje; Kafka, en guardar un historial de eventos que muchos leen a su ritmo. En la nube hay servicios administrados de los dos estilos, como Amazon SQS y SNS, Google Cloud Pub/Sub o Azure Service Bus, y alternativas abiertas como NATS o Apache Pulsar: todos son ejemplos públicos con las mismas ideas.</p></div></section>
+<section><h2>Confirmaciones, reintentos y la cola de mensajes muertos</h2><div class="prose"><p>Un broker no sabe si un consumidor terminó su trabajo hasta que el consumidor se lo dice. Ese aviso es la <b>confirmación</b> (<i>acknowledgement</i>, o <i>ack</i>): «procesé este mensaje, puedes borrarlo». Mientras no llega, el mensaje queda <b>sin confirmar</b> (<i>unacked</i>): entregado, pero no olvidado. Si el consumidor se cae o se desconecta, el broker devuelve sus mensajes sin confirmar a la cola y se los da a otro, marcados como <b>reentregados</b> (<i>redelivered</i>). Si el consumidor puede decir que no, envía un <b>rechazo</b> (<i>negative acknowledgement</i>, o <i>nack</i>), con o sin pedido de volver a encolar.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una encomienda con firma de recibido. El repartidor no la da por entregada cuando la deja en la puerta, sino cuando alguien firma. Si nadie firma, vuelve al depósito y sale otra vez al día siguiente. Y si después de tres intentos nadie la recibe, no sigue dando vueltas para siempre: va a un estante aparte, el de «no entregadas», donde alguien la revisa a mano.</p></div><div class="prose"><p>Reintentar es la respuesta correcta para un fallo pasajero: el servidor de correo tardó, la base estaba ocupada. Pero hay mensajes que fallan <b>siempre</b>: un JSON mal formado, un pedido que no existe, un campo con un valor imposible. Se les dice <b>mensajes venenosos</b> (<i>poison messages</i>), y si se reencolan sin límite, el consumidor se pasa la vida reintentándolos y la cola se atasca detrás. La salida es una <b>cola de mensajes muertos</b> (<i>dead letter queue</i>, <i>DLQ</i>): después de cierto número de entregas fallidas, el mensaje se aparta a otra cola, con cabeceras que dicen de dónde vino y por qué falló, para que una persona o un proceso lo revise.</p><p>En el broker del proyecto, el ciclo completo cabe en dos métodos:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def rechazar(self, entrega, motivo=""):</span>
+<span class="ln">    m, c = entrega.mensaje, self.colas[entrega.cola]</span>
+<span class="ln">    if m.entregas &gt;= c.max_intentos and c.cola_muertos:</span>
+<span class="ln">        m.cabeceras["x-motivo"] = motivo</span>
+<span class="ln">        self.colas[c.cola_muertos].listos.append(m)      # a la cola de muertos</span>
+<span class="ln">        return c.cola_muertos</span>
+<span class="ln">    c.listos.appendleft(m)                                # vuelve a la cola</span>
+<span class="ln">    return c.nombre</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="20-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="La vida de un mensaje en una cola. En cola pasa a entregado sin confirmar con recibir, que suma una entrega. Desde ahí, ack lleva a borrado; nack o el consumidor que se cae devuelven el mensaje a la cola marcado como reentregado; y nack con 3 o más entregas lleva a la cola de muertos, con las cabeceras x-motivo y x-cola-original. Debajo, la línea de tiempo del mensaje e59521-creado en la demo: tres intentos fallidos y a notificaciones.muertos. Nota: en Kafka no hay un estado sin confirmar por mensaje; el consumidor confirma un desplazamiento y arma los reintentos y la cola de muertos con tópicos aparte.">
+<defs>
+<marker id="f20d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f20d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f20d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="90" width="140" height="50" rx="25" class="d-inet"/><text x="90" y="120" class="t t-s t-b" text-anchor="middle">En cola</text>
+<path d="M160 115H286" class="ln" marker-end="url(#f20d5-a)"/>
+<text x="170" y="106" class="t t-xs t-mono">recibir</text><text x="170" y="132" class="t t-xs t-m">entregas + 1</text>
+<rect x="290" y="86" width="190" height="58" rx="29" class="caja"/><text x="385" y="112" class="t t-s t-b" text-anchor="middle">Entregado,</text><text x="385" y="128" class="t t-s t-b" text-anchor="middle">sin confirmar</text>
+<path d="M480 100C540 80 580 50 636 50" class="ln" style="stroke:var(--good);stroke-width:1.8" marker-end="url(#f20d5-g)"/>
+<text x="520" y="62" class="t t-xs t-b t-mono" style="fill:var(--good)">ack</text>
+<rect x="640" y="28" width="150" height="44" rx="22" style="fill:var(--good-soft);stroke:var(--good)"/><text x="715" y="55" class="t t-s t-b" text-anchor="middle">Borrado</text>
+<path d="M385 144C385 200 90 200 90 144" class="ln" style="stroke:var(--warm);stroke-width:1.6" marker-end="url(#f20d5-w)"/>
+<text x="150" y="214" class="t t-xs" style="fill:var(--warm)">nack, o el consumidor se cae: vuelve al frente, reentregado = sí</text>
+<path d="M480 130C540 150 580 180 636 180" class="ln" style="stroke:var(--warm);stroke-width:1.8" marker-end="url(#f20d5-w)"/>
+<text x="500" y="168" class="t t-xs t-mono" style="fill:var(--warm)">nack con entregas ≥ 3</text>
+<rect x="640" y="150" width="240" height="68" rx="12" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="760" y="172" class="t t-s t-b" text-anchor="middle">Cola de muertos</text>
+<text x="652" y="192" class="t t-xs t-mono">x-motivo: el servidor de correo…</text>
+<text x="652" y="208" class="t t-xs t-mono">x-cola-original: notificaciones…</text>
+<text x="20" y="262" class="t t-xs t-m">EL MENSAJE e59521-creado EN LA DEMO (MÁXIMO 3 ENTREGAS)</text>
+<path d="M40 300H760" class="ln"/>
+<g text-anchor="middle">
+<circle cx="120" cy="300" r="9" style="fill:var(--warm)"/><text x="120" y="328" class="t t-xs">entrega 1: falla</text>
+<circle cx="300" cy="300" r="9" style="fill:var(--warm)"/><text x="300" y="328" class="t t-xs">entrega 2: falla</text>
+<circle cx="480" cy="300" r="9" style="fill:var(--warm)"/><text x="480" y="328" class="t t-xs">entrega 3: falla</text>
+<rect x="610" y="288" width="150" height="24" rx="12" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="685" y="304" class="t t-xs t-mono">notificaciones.muertos</text>
+</g>
+<rect x="20" y="352" width="860" height="52" rx="8" class="caja"/>
+<text x="34" y="374" class="t t-s"><tspan class="t-b">En Kafka</tspan> no hay un estado «sin confirmar» por mensaje: el consumidor confirma un desplazamiento.</text>
+<text x="34" y="394" class="t t-s">Los reintentos y la cola de muertos los arma el consumidor, publicando en tópicos aparte (pedidos.reintento, pedidos.muertos).</text>
+</svg></div><figcaption><b>La vida de un mensaje en una cola.</b> Un diagrama de estados de izquierda a derecha. «En cola» pasa a «Entregado, sin confirmar» con la flecha <code>recibir</code> (entregas + 1). Desde ahí salen tres flechas: <code>ack</code> en verde lleva a «Borrado»; <code>nack</code> o «el consumidor se cae» en naranja vuelve a «En cola», rotulada «reentregado = sí»; y «nack con entregas ≥ 3» lleva a «Cola de muertos», con las cabeceras <code>x-motivo</code> y <code>x-cola-original</code>. Debajo, una línea de tiempo del mensaje <code>e59521-creado</code> en la demo: intento 1 falla, intento 2 falla, intento 3 falla, a <code>notificaciones.muertos</code>. Abajo, una nota: en Kafka no hay un estado «sin confirmar» por mensaje; el consumidor confirma un desplazamiento, y los reintentos y la cola de muertos los arma el propio consumidor con tópicos aparte.</figcaption></figure><div class="prose"><p>En RabbitMQ, la cola de muertos se arma con un <b>intercambio de mensajes muertos</b> (<i>dead letter exchange</i>, <i>DLX</i>), declarado como argumento de la cola, y las colas quorum cuentan las entregas de cada mensaje y aplican un <b>límite de entregas</b> (<i>delivery limit</i>). En Kafka, que no tiene estado por mensaje, el patrón es del consumidor: si un mensaje falla, lo publica en un tópico de reintento (<code>pedidos.reintento</code>), confirma y sigue; otro consumidor lee el tópico de reintento más tarde, y si vuelve a fallar, lo publica en <code>pedidos.muertos</code>. Frameworks como Spring Kafka traen ese patrón armado.</p><p>Una cola de muertos que nadie mira es un basurero. Lo mínimo es una alarma cuando recibe algo, una forma de inspeccionar cada mensaje con su motivo y una herramienta para devolverlo a la cola original una vez corregida la causa. Y conviene espaciar los reintentos: reintentar tres veces en el mismo segundo no le da tiempo al servidor de correo de volver. Los reintentos con espera exponencial están en el capítulo 22.</p></div><div class="lab" id="20-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un consumidor que falla: el mensaje vuelve, se reintenta y termina en la cola de muertos</h3></div><p class="hint">Elige qué tipo de fallo tiene el consumidor de <code>notificaciones</code> (ninguno, pasajero en el primer intento, o permanente: un mensaje venenoso) y el máximo de intentos con el deslizador. Avanza paso a paso y mira por qué estado pasa cada mensaje: en cola, sin confirmar, confirmado, reentregado o en la cola de muertos, con las cabeceras que lleva. Después marca «sin cola de muertos» y mira qué le pasa a la cola detrás del mensaje venenoso.</p><style>
+[id="20-lab-2"] .m20b-cas{display:flex;flex-wrap:wrap;gap:6px 18px;font:500 .86rem var(--f-display);margin:8px 0}
+[id="20-lab-2"] .m20b-cas label{display:flex;gap:6px;align-items:center}
+[id="20-lab-2"] .m20b-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:10px}
+[id="20-lab-2"] .m20b-caja{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="20-lab-2"] .m20b-caja h4{margin:0 0 6px;font:700 .85rem var(--f-mono);overflow-wrap:anywhere}
+[id="20-lab-2"] .m20b-caja.muertos{border-color:var(--warm)}
+[id="20-lab-2"] ul.m20b-l{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+[id="20-lab-2"] ul.m20b-l li{border:1px solid var(--line);border-left-width:4px;border-radius:6px;padding:4px 7px;font:500 .74rem/1.4 var(--f-mono);overflow-wrap:anywhere}
+[id="20-lab-2"] li.e-cola{border-left-color:var(--accent)}
+[id="20-lab-2"] li.e-sin{border-left-color:var(--good);background:var(--good-soft)}
+[id="20-lab-2"] li.e-ok{border-left-color:var(--good);opacity:.55}
+[id="20-lab-2"] li.e-re{border-left-color:var(--warm)}
+[id="20-lab-2"] li.e-dlq{border-left-color:var(--warm);background:var(--warm-soft)}
+[id="20-lab-2"] ol.m20b-bit{margin:0;padding-left:20px;font:500 .74rem/1.5 var(--f-mono);max-height:220px;overflow:auto}
+[id="20-lab-2"] .m20b-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+[id="20-lab-2"] .readout.texto{display:block;line-height:1.55;margin-top:10px}
+</style>
+<p class="hint">Cuatro mensajes en la cola <code>notificaciones.eventos</code> del broker en memoria del proyecto (simulado). Cada «Paso» es una entrega: el consumidor recibe el primer mensaje, lo procesa y lo confirma (ack) o lo rechaza (nack). Mismo comportamiento que <code>BrokerColas.procesar</code>.</p>
+<div class="ctls">
+  <label class="ctl" for="m20b-falla">El consumidor
+    <select id="m20b-falla">
+      <option value="ninguna">no falla</option>
+      <option value="pasajero">falla una vez con m1 (pasajero)</option>
+      <option value="veneno" selected>falla siempre con m2 (venenoso)</option>
+      <option value="correo">falla con todos (correo caído)</option>
+    </select>
+  </label>
+  <label class="ctl" for="m20b-max">Máximo de entregas antes de la cola de muertos <input type="range" id="m20b-max" min="1" max="5" step="1" value="3"><output id="m20b-max-o">3</output></label>
+</div>
+<div class="m20b-cas"><label><input type="checkbox" id="m20b-sindlq"> sin cola de muertos (reencolar siempre)</label></div>
+<div class="m20b-row btns">
+  <button type="button" id="m20b-paso">Paso</button>
+  <button type="button" id="m20b-todo">Hasta el final</button>
+  <button type="button" id="m20b-reini">Reiniciar</button>
+</div>
+<div class="m20b-grid">
+  <div class="m20b-caja"><h4>notificaciones.eventos</h4><ul class="m20b-l" id="m20b-cola"></ul></div>
+  <div class="m20b-caja muertos"><h4 id="m20b-dlq-t">notificaciones.muertos</h4><ul class="m20b-l" id="m20b-dlq"></ul></div>
+  <div class="m20b-caja"><h4>bitácora del consumidor</h4><ol class="m20b-bit" id="m20b-bit"></ol></div>
+</div>
+<div class="readout texto" id="m20b-out" aria-live="polite"></div></div></section>
+<section><h2>Al menos una vez, a lo sumo una vez y exactamente una vez</h2><div class="prose"><p>Con confirmaciones de por medio, siempre hay un momento incómodo: el consumidor hizo su trabajo, pero todavía no confirmó. Si se cae justo ahí, el broker no tiene cómo saber si el trabajo se hizo. De esa ventana salen las tres <b>garantías de entrega</b> (<i>delivery guarantees</i>), que en el fondo son tres respuestas a la pregunta «¿cuándo confirmo?».</p><p><b>A lo sumo una vez</b> (<i>at-most-once</i>): el consumidor confirma <b>antes</b> de procesar. Si se cae después de confirmar y antes de terminar, el mensaje se pierde: nadie lo vuelve a entregar. Sirve cuando perder alguno no importa: una métrica, una posición de GPS que se reemplaza a los dos segundos.</p><p><b>Al menos una vez</b> (<i>at-least-once</i>): el consumidor confirma <b>después</b> de procesar. Si se cae después de terminar y antes de confirmar, el mensaje vuelve y se procesa otra vez: un duplicado. Nunca se pierde nada. Es lo que usan casi todos los sistemas, y es lo que hace el broker del proyecto por defecto.</p><p><b>Exactamente una vez</b> (<i>exactly-once</i>): cada mensaje tiene efecto una sola vez, aunque haya caídas. Entre dos sistemas que no comparten una transacción, no se puede lograr solo con el broker: es un primo del <b>problema de los dos generales</b> (<i>two generals' problem</i>), que muestra que dos partes que se comunican por un canal que puede perder mensajes nunca pueden estar seguras de haberse puesto de acuerdo. Lo que sí se logra es el <b>efecto</b> de exactamente una vez: entrega al menos una vez y un <b>consumidor idempotente</b> (<i>idempotent consumer</i>), que reconoce un mensaje que ya procesó y no repite su efecto. Kafka ofrece exactamente una vez desde 2017 <b>dentro de su propio mundo</b>, con productores idempotentes y transacciones que escriben el resultado y confirman el desplazamiento juntos; hacia afuera (una base, un correo, Pasarela Ejemplo), vuelve a ser al menos una vez más idempotencia.</p></div><figure class="fig fig-comparacion" id="20-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 360" style="min-width:760px" role="img" aria-label="Cuándo se confirma y qué pasa si el consumidor se cae. Tres filas con la misma línea de tiempo: recibir el mensaje del pago 04, procesar enviando el correo, confirmar, y un rayo que marca la caída. A lo sumo una vez: confirma antes de procesar y se cae entre los dos; el correo del pago 04 nunca sale, perdido. Al menos una vez: confirma después y se cae entre procesar y confirmar; el mensaje vuelve y el correo sale dos veces, duplicado. Al menos una vez con consumidor idempotente: al volver, el consumidor encuentra el identificador en su tabla de procesados y solo confirma; un correo. Cifras de garantias.py.">
+<defs>
+<marker id="f20d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<symbol id="f20d6-rayo" viewBox="0 0 20 30"><path d="M12 0L2 17h7l-3 13 12-19h-7z" style="fill:var(--warm)"/></symbol>
+</defs>
+<text x="20" y="24" class="t t-xs t-m">DIEZ PAGOS; EL CONSUMIDOR SE CAE MIENTRAS ATIENDE EL PAGO 04</text>
+
+<text x="20" y="66" class="t t-s t-b">A lo sumo una vez</text>
+<text x="20" y="82" class="t t-xs t-m">confirma antes</text>
+<g transform="translate(180 50)">
+<rect x="0" y="0" width="90" height="30" rx="6" class="caja"/><text x="45" y="20" class="t t-xs" text-anchor="middle">recibir</text>
+<path d="M90 15H116" class="ln" marker-end="url(#f20d6-a)"/>
+<rect x="120" y="0" width="90" height="30" rx="6" class="c-enl"/><text x="165" y="20" class="t t-xs t-b" text-anchor="middle">confirmar</text>
+<use href="#f20d6-rayo" x="222" y="0" width="20" height="30"/>
+<rect x="254" y="0" width="120" height="30" rx="6" class="caja apagado"/><text x="314" y="20" class="t t-xs" text-anchor="middle">enviar correo</text>
+</g>
+<text x="590" y="62" class="t t-s t-b" style="fill:var(--warm)">pago 04 perdido</text>
+<text x="590" y="80" class="t t-xs t-m">el broker ya lo borró: nadie lo reentrega</text>
+
+<text x="20" y="166" class="t t-s t-b">Al menos una vez</text>
+<text x="20" y="182" class="t t-xs t-m">confirma después</text>
+<g transform="translate(180 150)">
+<rect x="0" y="0" width="90" height="30" rx="6" class="caja"/><text x="45" y="20" class="t t-xs" text-anchor="middle">recibir</text>
+<path d="M90 15H116" class="ln" marker-end="url(#f20d6-a)"/>
+<rect x="120" y="0" width="120" height="30" rx="6" class="c-tra"/><text x="180" y="20" class="t t-xs t-b" text-anchor="middle">enviar correo</text>
+<use href="#f20d6-rayo" x="252" y="0" width="20" height="30"/>
+<rect x="284" y="0" width="90" height="30" rx="6" class="caja apagado"/><text x="329" y="20" class="t t-xs" text-anchor="middle">confirmar</text>
+<path d="M180 30C180 52 45 52 45 34" class="ln ln-d" marker-end="url(#f20d6-a)"/>
+<text x="62" y="60" class="t t-xs t-m">vuelve a la cola y se procesa otra vez</text>
+</g>
+<text x="590" y="162" class="t t-s t-b" style="fill:var(--warm)">pago 04 duplicado</text>
+<text x="590" y="180" class="t t-xs t-m">Renata recibe dos correos iguales</text>
+
+<text x="20" y="266" class="t t-s t-b">Al menos una vez</text>
+<text x="20" y="282" class="t t-xs t-m">+ consumidor idempotente</text>
+<g transform="translate(180 250)">
+<rect x="0" y="0" width="90" height="30" rx="6" class="caja"/><text x="45" y="20" class="t t-xs" text-anchor="middle">recibir</text>
+<path d="M90 15H116" class="ln" marker-end="url(#f20d6-a)"/>
+<rect x="120" y="0" width="120" height="30" rx="6" class="c-tra"/><text x="180" y="20" class="t t-xs t-b" text-anchor="middle">correo + anotar id</text>
+<use href="#f20d6-rayo" x="252" y="0" width="20" height="30"/>
+<rect x="284" y="0" width="90" height="30" rx="6" class="caja apagado"/><text x="329" y="20" class="t t-xs" text-anchor="middle">confirmar</text>
+<path d="M180 30C180 52 45 52 45 34" class="ln ln-d" marker-end="url(#f20d6-a)"/>
+<text x="62" y="60" class="t t-xs t-m">vuelve; el id ya está anotado: solo confirma</text>
+</g>
+<text x="590" y="262" class="t t-s t-b" style="fill:var(--good)">un correo, nada perdido</text>
+<text x="590" y="280" class="t t-xs t-m">el efecto de «exactamente una vez»</text>
+<text x="20" y="346" class="t t-xs t-m">Mismo resultado que python -m cap20_mensajeria.garantias.</text>
+</svg></div><figcaption><b>Cuándo se confirma, y qué pasa si el consumidor se cae.</b> Tres filas, una por garantía, con la misma línea de tiempo: recibir el mensaje del pago 04, procesar (enviar el correo), confirmar, y un rayo naranja que marca la caída. Fila 1, a lo sumo una vez: confirmar va antes de procesar y el rayo cae entre los dos; resultado: el correo del pago 04 nunca sale (perdido). Fila 2, al menos una vez: confirmar va después y el rayo cae entre procesar y confirmar; el mensaje vuelve y el correo sale dos veces (duplicado). Fila 3, al menos una vez con consumidor idempotente: igual que la fila 2, pero al volver el mensaje el consumidor encuentra su identificador en la tabla de procesados y solo confirma; resultado: un correo. A la derecha de cada fila, la cuenta de <code>garantias.py</code>: perdidos, duplicados.</figcaption></figure><div class="prose"><p>La conclusión práctica del capítulo es una regla de diseño: <b>todo consumidor de un sistema al menos una vez tiene que ser idempotente</b>. Para eso cada mensaje necesita un identificador único que viaje con él (el <code>id</code> del sobre, más abajo), y el consumidor necesita recordar cuáles procesó, en el mismo lugar y en la misma transacción que su efecto. Es la misma idea de la cabecera <code>Idempotency-Key</code> del capítulo 16, aplicada a mensajes, y el capítulo 21 la construye completa con SQLite: el receptor idempotente.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Tres garantías de entrega y un esquema que cambia sin romper</h3></div><p>Vas a correr la simulación de las tres garantías con un consumidor que se cae en el cuarto de diez pagos, y después las pruebas de los esquemas. Necesitas el proyecto con el entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap20_mensajeria.garantias</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap20_mensajeria -v -k "garantias or campo or sobre"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara las tres líneas de la primera salida: qué pago se perdió y cuál se duplicó.</span></li><li><span>Abre <code>cap20_mensajeria/garantias.py</code> y busca dónde se llama a <code>broker.confirmar(e)</code> en cada modo.</span></li><li><span>En <code>cap20_mensajeria/esquemas.py</code>, mira <code>PEDIDO_CREADO_V2</code> y <code>PEDIDO_CREADO_ROTO</code>.</span></li></ol><p><b>Qué observar:</b> confirmar antes pierde el pago 04; confirmar después lo duplica; y confirmar después con un consumidor que recuerda los identificadores no pierde ni duplica nada. Las pruebas seleccionadas pasan (<code>4 passed</code>): agregar el campo opcional <code>canal</code> con un valor por defecto es compatible en los dos sentidos, y renombrar <code>total</code> a <code>monto</code> rompe en los dos, porque un lector viejo ya no encuentra un campo requerido.</p></div></section>
+<section><h2>El orden de los mensajes y la clave de partición</h2><div class="prose"><p>El orden importa más de lo que parece. Si <code>envios</code> recibe <code>pedido.cancelado</code> antes que <code>pedido.creado</code> del mismo pedido, puede crear un envío para un pedido que ya no existe. Si <code>notificaciones</code> recibe <code>pago.reembolsado</code> antes que <code>pago.aprobado</code>, Renata lee los correos al revés.</p><p>La garantía que dan los brokers es más chica de lo que uno quisiera: <b>orden dentro de una partición o de una cola, nunca entre ellas</b>. Y aun dentro de una cola, el orden se pierde en cuanto hay varios consumidores que compiten: si el consumidor A toma el mensaje 1 y el B el 2, el 2 puede terminar primero. Y se pierde con los reintentos: un mensaje que falla y vuelve a la cola queda detrás de otros que ya pasaron.</p><p>La salida es no pedir orden global, que es caro y casi nunca hace falta, sino <b>orden por entidad</b>: que todos los eventos de un mismo pedido vayan en orden, aunque los de pedidos distintos se mezclen. En Kafka eso se consigue con la <b>clave de partición</b> (<i>partition key</i>): con <code>pedidoId</code> como clave, el particionador por defecto del cliente Java de Kafka calcula <code>murmur2(clave) % particiones</code> (otros clientes usan otro <i>hash</i>, pero la idea es la misma), y todos los eventos del pedido 59521 caen en la partición 1, donde un solo consumidor del grupo los lee en el orden en que se escribieron. La misma clave que usa <a href="https://aaramirez.github.io/ingenieria-de-datos/08-streaming.html" target="_blank" rel="noopener">Ingeniería de datos</a> para su tablero, por la misma razón. En RabbitMQ, la opción equivalente es una cola con un <b>consumidor activo único</b> (<i>single active consumer</i>), o repartir los pedidos en varias colas según su número.</p><p>Elegir la clave es una decisión de diseño con dos riesgos. Si es demasiado gruesa (por ejemplo, la ciudad), una partición recibe casi todo y se vuelve una <b>partición caliente</b> (<i>hot partition</i>): si una ciudad concentra buena parte de los pedidos, el consumidor de su partición no da abasto mientras los otros esperan. Si es demasiado fina, puede romper el orden que se necesitaba: con el <code>pagoId</code> como clave, un pago rechazado y el segundo intento, ya aprobado, del mismo pedido son pagos distintos: pueden caer en particiones distintas y leerse en otro orden. Y cambiar el número de particiones cambia el resultado del módulo: las claves se reparten de otra manera y, durante el cambio, el orden por clave se rompe.</p></div></section>
+<section><h2>Esquemas de mensajes y su evolución</h2><div class="prose"><p>Un mensaje es un contrato entre servicios que no se conocen y que se despliegan en días distintos. Si <code>pedidos</code> cambia la forma de <code>pedido.creado</code> y <code>notificaciones</code> sigue leyendo la vieja, el fallo no aparece al desplegar: aparece en la cola de muertos, horas después.</p><p>El primer acuerdo es el <b>sobre</b> (<i>envelope</i>): unos pocos campos fijos que todo mensaje lleva, y adentro los datos. El del proyecto sigue la idea de <b>CloudEvents</b>, la especificación de la CNCF que estandariza esos campos:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{"id": "e59521-creado", "tipo": "pedido.creado", "version": 2, "fuente": "pedidos",</span>
+<span class="ln"> "ocurridoEn": "2026-10-14T19:32:05-05:00",</span>
+<span class="ln"> "datos": {"pedidoId": 59521, "clienteId": 1042, "total": {"monto": "173.70", "moneda": "USD"}, "canal": "web"}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El <code>id</code> es lo que usa el consumidor idempotente, el <code>tipo</code> es lo que enruta, la <code>version</code> dice qué forma tienen los datos, y la hora va en ISO 8601 con zona, como en la API. El JSON va en <code>camelCase</code> y el dinero en texto decimal, igual que en los lineamientos del capítulo 14: los mensajes también son una API.</p><p>El segundo acuerdo es cómo cambian los datos sin romper. Hay dos direcciones, y los <b>registros de esquemas</b> (<i>schema registry</i>), como el de Confluent para Kafka o el de AWS Glue, las nombran así:</p><ul><li><b>Compatible hacia atrás</b> (<i>backward compatible</i>): un consumidor con el esquema <b>nuevo</b> puede leer mensajes escritos con el <b>viejo</b>. Permite actualizar primero a los consumidores.</li><li><b>Compatible hacia adelante</b> (<i>forward compatible</i>): un consumidor con el esquema <b>viejo</b> puede leer mensajes escritos con el <b>nuevo</b>. Permite actualizar primero al productor.</li><li><b>Compatibilidad completa</b> (<i>full</i>): las dos a la vez.</li></ul><p>Las reglas que salen de ahí son pocas. Agregar un campo <b>opcional y con valor por defecto</b> es compatible en los dos sentidos: es lo que hace la versión 2 de <code>pedido.creado</code> con <code>canal</code>, que vale <code>"web"</code> si no viene. Quitar un campo requerido o renombrarlo rompe: para un lector viejo, <code>total</code> simplemente desapareció. Cambiar el tipo de un campo rompe. Y del lado del consumidor, conviene ser un <b>lector tolerante</b> (<i>tolerant reader</i>, el nombre que le dio Martin Fowler): tomar los campos que conoce, ignorar los que no conoce y no fallar por un campo nuevo.</p><p>Los formatos con esquema hacen cumplir estas reglas con herramientas. <b>Avro</b>, muy usado con Kafka, guarda el esquema en el registro y el mensaje solo lleva su número. <b>Protocol Buffers</b>, el del capítulo 19, tiene sus etiquetas numeradas que no se reutilizan. <b>JSON Schema</b> describe JSON. Y para documentar qué mensajes publica cada servicio existe <b>AsyncAPI</b>, que hace con los mensajes lo que OpenAPI hace con las rutas HTTP.</p></div><div class="ml"><b>En la práctica</b><p><b>Lo que se vigila en un sistema con mensajes.</b> Cuando la tienda empezó a usar mensajes, el tablero de operación de Diego cambió. Ya no basta con mirar si los servicios responden: hay que mirar la <b>profundidad</b> de cada cola (cuántos mensajes esperan) y, en Kafka, el <b>atraso</b> (<i>consumer lag</i>) de cada grupo, cuántos mensajes le faltan por confirmar en cada partición. Una cola que crece sin parar es un consumidor caído o lento, aunque nadie vea un error. La cola de muertos tiene una alarma propia: cualquier mensaje que llega ahí es un caso que alguien tiene que mirar. La retención de Kafka se fija pensando en el peor fin de semana: si un consumidor puede estar caído tres días, la retención tiene que ser mayor. Y cada mensaje lleva su <code>id</code> y, en las cabeceras, el <code>traceId</code> de la petición que lo originó, para que una búsqueda en el registro muestre el recorrido completo de un pedido entre servicios. Cómo se arma esa observabilidad en producción está en <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Comunicación asíncrona con entrega al menos una vez y consumidores idempotentes.</b> Una llamada acopla en el tiempo: si el servidor de correo se cae, el pedido falla. Un mensaje dejado en un broker desacopla: el productor sigue y el consumidor lee cuando puede. Las colas punto a punto reparten trabajo entre consumidores que compiten, y publicar/suscribir le da a cada servicio su copia; RabbitMQ las arma con intercambios, colas y enlaces, y Kafka con un registro particionado que no borra al leer y grupos de consumidores que se reparten las particiones. Las confirmaciones deciden la garantía: confirmar antes pierde, confirmar después duplica, y el efecto de exactamente una vez sale de entregar al menos una vez a un consumidor idempotente. Los mensajes venenosos van a la cola de muertos después de unos pocos intentos. El orden solo existe dentro de una partición, y la clave <code>pedidoId</code> lo da por pedido. Y los mensajes son un contrato: un sobre con <code>id</code>, tipo y versión, y cambios compatibles hacia atrás y hacia adelante. En el capítulo siguiente, esos mensajes coordinan un pedido completo entre servicios.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué es el acoplamiento temporal y por qué la mensajería lo elimina?</summary><p>Es que dos servicios tengan que estar vivos y rápidos al mismo tiempo para que una operación funcione. Con un mensaje, el productor lo deja en el broker y sigue; el consumidor lo procesa cuando puede, aunque en ese momento esté caído.</p></details><details><summary>¿En qué se diferencian una cola punto a punto y publicar/suscribir?</summary><p>En la cola punto a punto, cada mensaje lo procesa un solo consumidor, y varios consumidores se reparten el trabajo. En publicar/suscribir, cada suscriptor recibe su propia copia de cada mensaje.</p></details><details><summary>En la tienda, ¿por qué <code>pago.aprobado</code> llega a <code>notificaciones.eventos</code> y no a <code>inventario.pedidos</code>?</summary><p>Porque el intercambio <code>tienda</code> es de tipo topic: la cola de inventario está enlazada con <code>pedido.*</code>, que solo acepta claves que empiezan con <code>pedido.</code>, y la de notificaciones con <code>#</code>, que acepta todas.</p></details><details><summary>¿Por qué un cuarto consumidor en un grupo que lee un tópico de tres particiones se queda sin trabajo?</summary><p>Porque dentro de un grupo cada partición la lee un solo consumidor. Con tres particiones, tres consumidores ya las tienen todas; las particiones son el techo de paralelismo del grupo.</p></details><details><summary>¿Qué garantía da confirmar después de procesar, y qué tiene que hacer el consumidor para que eso no duplique efectos?</summary><p>Al menos una vez: si se cae entre procesar y confirmar, el mensaje vuelve y se procesa otra vez. El consumidor tiene que ser idempotente: guardar el identificador de cada mensaje procesado, en la misma transacción que su efecto, y no repetirlo.</p></details><details><summary>¿Por qué agregar el campo <code>canal</code> con valor por defecto no rompe a nadie, y renombrar <code>total</code> sí?</summary><p>Un lector nuevo rellena <code>canal</code> con el defecto si un mensaje viejo no lo trae, y un lector viejo ignora el campo que no conoce. Al renombrar <code>total</code>, los lectores viejos buscan un campo requerido que ya no viene y fallan.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué hace el <i>prefetch</i> (<code>basic.qos</code>) de RabbitMQ y por qué un valor muy alto reparte mal el trabajo entre consumidores?<small>Pista: busca «RabbitMQ consumer prefetch».</small></li><li>¿Cómo replica Kafka cada partición entre brokers, y qué significan el líder, las réplicas sincronizadas (ISR) y <code>acks=all</code>?<small>Pista: busca «Kafka replication ISR acks».</small></li><li>¿Qué es la compactación de registro (<i>log compaction</i>) de Kafka y para qué sirve un tópico compactado?<small>Pista: busca «Kafka log compaction».</small></li><li>¿Qué es KRaft y por qué Kafka dejó de necesitar ZooKeeper?<small>Pista: busca «Kafka KRaft ZooKeeper removal».</small></li><li>¿En qué se diferencian las colas FIFO de Amazon SQS de las estándar, y qué es su identificador de grupo de mensajes?<small>Pista: busca «SQS FIFO message group ID».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.rabbitmq.com/tutorials/amqp-concepts" target="_blank" rel="noopener">AMQP 0-9-1 Model Explained <small>la explicación oficial de RabbitMQ sobre intercambios, colas, enlaces y confirmaciones, en inglés</small></a><a class="vid" href="https://www.rabbitmq.com/docs/dlx" target="_blank" rel="noopener">Dead Letter Exchanges <small>la documentación de RabbitMQ sobre las colas de mensajes muertos y sus cabeceras, en inglés</small></a><a class="vid" href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka documentation <small>la documentación oficial: tópicos, particiones, grupos de consumidores y semántica de entrega, en inglés</small></a><a class="vid" href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html" target="_blank" rel="noopener">Schema Evolution and Compatibility <small>los modos de compatibilidad hacia atrás, hacia adelante y completa de un registro de esquemas, en inglés</small></a><a class="vid" href="https://cloudevents.io/" target="_blank" rel="noopener">CloudEvents <small>la especificación de la CNCF para el sobre de los eventos, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="20-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  let modo='p2p', timer=null, st;
+  function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function nombres(){return modo==='p2p'?['notificaciones.eventos']:['pagos.pedidos','inventario.pedidos','notificaciones.eventos'];}
+  function reiniciar(){
+    const n=+$('#m20a-n').value;
+    st={t:0,acum:0,sig:1,rand:rng(20),procesados:0,reentregas:0,dobles:0,colas:{}};
+    nombres().forEach(q=>{st.colas[q]={listos:[],cons:[]};for(let i=0;i<n;i++)st.colas[q].cons.push({id:i+1,m:null,r:0});});
+    pintar();
+  }
+  function ajustarConsumidores(){
+    const n=+$('#m20a-n').value;
+    Object.values(st.colas).forEach(c=>{
+      while(c.cons.length<n)c.cons.push({id:(c.cons.reduce((a,x)=>Math.max(a,x.id),0))+1,m:null,r:0});
+      while(c.cons.length>n){const x=c.cons.pop();if(x.m){c.listos.unshift(x.m);st.reentregas++;}}
+    });
+  }
+  function paso(){
+    st.t++;
+    st.acum+=(+$('#m20a-tasa').value)/2;
+    while(st.acum>=1){st.acum-=1;const id=st.sig++;Object.values(st.colas).forEach(c=>c.listos.push({id,ent:0}));}
+    Object.values(st.colas).forEach(c=>{
+      c.cons.forEach(x=>{if(x.m){x.r--;if(x.r<=0){if(x.m.ent>1)st.dobles++;st.procesados++;x.m=null;}}});
+      c.cons.forEach(x=>{if(!x.m&&c.listos.length){x.m=c.listos.shift();x.m.ent++;x.r=2+Math.floor(st.rand()*3);}});
+    });
+    pintar();
+  }
+  function caer(){
+    const c=st.colas['notificaciones.eventos'];
+    const i=c.cons.findIndex(x=>x.m);
+    const k=i>=0?i:c.cons.length-1;
+    if(k<0){pintar('No queda ningún consumidor que apagar.');return;}
+    const x=c.cons.splice(k,1)[0];
+    let msg='Se apagó el consumidor '+x.id+' de notificaciones';
+    if(x.m){c.listos.unshift(x.m);st.reentregas++;msg+=' con el mensaje '+x.m.id+' sin confirmar: volvió al frente de la cola, marcado como reentregado, y lo tomará otro consumidor';}
+    else msg+=' (estaba libre: no se pierde nada)';
+    pintar(msg+'.');
+  }
+  function pintar(aviso){
+    let h='';
+    Object.entries(st.colas).forEach(([q,c])=>{
+      const vis=c.listos.slice(0,24).map(m=>'<span class="m20a-msg'+(m.ent>0?' re':'')+'">'+m.id+'</span>').join('');
+      const mas=c.listos.length>24?'<span class="m20a-mas">+'+(c.listos.length-24)+'</span>':'';
+      const cons=c.cons.length?c.cons.map(x=>'<span class="m20a-c'+(x.m?' ocupado':'')+'">c'+x.id+': '+(x.m?'procesa '+x.m.id:'libre')+'</span>').join(''):'<span class="m20a-c">sin consumidores: la cola solo crece</span>';
+      h+='<div class="m20a-cola"><h4>'+q+' · '+c.listos.length+' en cola · '+c.cons.length+' consumidor'+(c.cons.length===1?'':'es')+'</h4><div class="m20a-tubo" aria-label="Mensajes en la cola '+q+'">'+(vis||'<span class="m20a-mas">vacía</span>')+mas+'</div><div class="m20a-cons">'+cons+'</div></div>';
+    });
+    $('#m20a-colas').innerHTML=h;
+    $('#m20a-tasa-o').textContent=String(+$('#m20a-tasa').value).replace('.',',');
+    $('#m20a-n-o').textContent=$('#m20a-n').value;
+    const nc=st.colas['notificaciones.eventos'].cons.length, tasa=+$('#m20a-tasa').value;
+    const cap=(nc*2/3).toFixed(2).replace('.',',');
+    const espera=Object.values(st.colas).reduce((a,c)=>a+c.listos.length,0);
+    const sinconf=Object.values(st.colas).reduce((a,c)=>a+c.cons.filter(x=>x.m).length,0);
+    let t='Segundo '+(st.t/2).toFixed(1).replace('.',',')+': publicados '+(st.sig-1)+(modo==='pub'?' (cada uno copiado en 3 colas)':'')+' · procesados '+st.procesados+' · en cola '+espera+' · sin confirmar '+sinconf+' · reentregados '+st.reentregas+' · entregados más de una vez '+st.dobles+'. ';
+    t+='Capacidad de notificaciones: unos '+cap+' mensajes por segundo frente a '+String(tasa).replace('.',',')+' que llegan: ';
+    t+=nc*2/3>=tasa?'la cola se mantiene corta.':'la cola crece; agrega consumidores.';
+    if(modo==='pub')t+=' En publicar/suscribir cada servicio recibe su copia y reparte la suya entre sus propios consumidores.';
+    if(aviso)t='<b>'+aviso+'</b> '+t;
+    $('#m20a-out').innerHTML=t;
+  }
+  function parar(){if(timer){clearInterval(timer);timer=null;}$('#m20a-play').setAttribute('aria-pressed','false');$('#m20a-play').textContent='Reproducir';}
+  $('#m20a-play').addEventListener('click',()=>{
+    if(timer){parar();return;}
+    timer=setInterval(()=>{paso();if(st.t>=240)parar();},400);
+    $('#m20a-play').setAttribute('aria-pressed','true');$('#m20a-play').textContent='Pausar';
+  });
+  $('#m20a-paso').addEventListener('click',paso);
+  $('#m20a-caer').addEventListener('click',caer);
+  $('#m20a-reini').addEventListener('click',()=>{parar();reiniciar();});
+  $('#m20a-modo').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;modo=b.dataset.m;
+    $('#m20a-modo').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));parar();reiniciar();});
+  $('#m20a-tasa').addEventListener('input',()=>pintar());
+  $('#m20a-n').addEventListener('input',()=>{ajustarConsumidores();pintar();});
+  reiniciar();
+  for(let i=0;i<12;i++)paso();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="20-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const BASE=[
+    {id:'m1',txt:'pedido.creado 59521'},
+    {id:'m2',txt:'pedido.creado (sin pedidoId)'},
+    {id:'m3',txt:'pago.aprobado 61561'},
+    {id:'m4',txt:'pedido.creado 60234'}
+  ];
+  let st;
+  function reiniciar(){
+    st={cola:BASE.map(m=>({...m,ent:0})),hechos:[],dlq:[],bit:[],pasos:0,falloPasajero:false};
+    pintar();
+  }
+  function falla(m){
+    const f=$('#m20b-falla').value;
+    if(f==='correo')return 'el servidor de correo no responde';
+    if(f==='veneno'&&m.id==='m2')return "KeyError: 'pedidoId'";
+    if(f==='pasajero'&&m.id==='m1'&&!st.falloPasajero){st.falloPasajero=true;return 'tiempo de espera agotado';}
+    return null;
+  }
+  function paso(){
+    if(!st.cola.length)return false;
+    st.pasos++;
+    const m=st.cola.shift();m.ent++;
+    const motivo=falla(m), max=+$('#m20b-max').value, sindlq=$('#m20b-sindlq').checked;
+    if(!motivo){st.hechos.push(m);st.bit.push(m.id+' entrega '+m.ent+': ok → ack, se borra');}
+    else if(!sindlq&&m.ent>=max){m.motivo=motivo;st.dlq.push(m);st.bit.push(m.id+' entrega '+m.ent+': falla ('+motivo+') → nack, a notificaciones.muertos');}
+    else{st.cola.unshift(m);st.bit.push(m.id+' entrega '+m.ent+': falla ('+motivo+') → nack, vuelve al frente de la cola');}
+    pintar();return true;
+  }
+  function pintar(){
+    $('#m20b-max-o').textContent=$('#m20b-max').value;
+    const sindlq=$('#m20b-sindlq').checked;
+    const li=(m,cl,extra)=>'<li class="'+cl+'">'+m.id+' · '+m.txt+' · entregas: '+m.ent+(m.ent>1?' · reentregado':'')+(extra||'')+'</li>';
+    $('#m20b-cola').innerHTML=st.cola.map(m=>li(m,m.ent>0?'e-re':'e-cola')).join('')+st.hechos.map(m=>li(m,'e-ok',' · confirmado')).join('')||'<li class="e-ok">vacía</li>';
+    $('#m20b-dlq').innerHTML=sindlq?'<li class="e-ok">desactivada</li>':(st.dlq.map(m=>li(m,'e-dlq','<br>x-motivo: '+m.motivo+'<br>x-cola-original: notificaciones.eventos')).join('')||'<li class="e-ok">vacía</li>');
+    $('#m20b-bit').innerHTML=st.bit.slice(-40).map(b=>'<li>'+b+'</li>').join('');
+    const atascado=st.cola.length&&st.cola[0].ent>=6;
+    let t='Paso '+st.pasos+': '+st.hechos.length+' confirmados, '+st.dlq.length+' en la cola de muertos, '+st.cola.length+' esperando. ';
+    if(!st.cola.length)t+=st.dlq.length?'La cola quedó libre: los mensajes que no se pudieron procesar están aparte, con su motivo, para que alguien los revise y los devuelva cuando se corrija la causa.':'Todos se procesaron.'+(st.falloPasajero?' El fallo pasajero se resolvió con la reentrega: por eso conviene reintentar antes de apartar.':'');
+    else if(atascado)t+='<b>La cola está atascada:</b> '+st.cola[0].id+' lleva '+st.cola[0].ent+' entregas y vuelve siempre al frente; los mensajes de atrás no avanzan. Es el mensaje venenoso sin cola de muertos.';
+    else t+='Sigue con «Paso».';
+    $('#m20b-out').innerHTML=t;
+  }
+  $('#m20b-paso').addEventListener('click',paso);
+  $('#m20b-todo').addEventListener('click',()=>{let k=0;while(k<30&&paso())k++;});
+  $('#m20b-reini').addEventListener('click',reiniciar);
+  ['#m20b-falla','#m20b-sindlq'].forEach(s=>$(s).addEventListener('change',reiniciar));
+  $('#m20b-max').addEventListener('input',reiniciar);
+  reiniciar();
+})();
+</script>
+</body>
+</html>

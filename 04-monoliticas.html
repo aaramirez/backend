@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arquitecturas monolíticas · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="monoliticas">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 04 DE 25</span><h1>Arquitecturas monolíticas</h1><p class="lede">Hasta aquí el servicio de pedidos de Tienda Ejemplo era un servidor que contestaba. Ahora tiene que crecer sin volverse un nudo: pedidos, pagos y catálogo en un mismo programa. Este capítulo sigue a Diego Paz mientras organiza ese programa de cuatro maneras, todas dentro de un solo despliegue: en capas, con MVC, como cliente-servidor de dos o de tres niveles y como monolito modular con fronteras que se revisan solas. Y cierra con la pregunta que más se discute: cuándo un monolito es justo lo que conviene.</p></header>
+<section><h2>El monolito: una aplicación, un despliegue y una base de datos</h2><div class="prose"><p>En los capítulos 1 a 3, Diego Paz escribió un servidor que contesta <code>GET /pedidos</code>, aprendió a hablar HTTP como corresponde y eligió cómo atender a muchos clientes a la vez. El servicio de pedidos de Tienda Ejemplo ya responde. Pero la tienda no vive solo de consultar pedidos: hay que cobrarlos, saber qué productos existen y a qué precio, avisar a la clienta. Antes de escribir una línea más, Diego tiene que decidir dónde va cada cosa. Esa decisión es la arquitectura del servicio, y este capítulo y los dos siguientes recorren las opciones.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un restaurante de barrio con una sola cocina. Ahí se preparan las entradas, los platos fuertes y los postres; los cocineros se pasan los ingredientes de mano en mano, y si la sopa necesita más sal, el cocinero de al lado la alcanza en un segundo. Abrir y cerrar es una sola operación: se prende la cocina y funciona todo. El problema llega cuando el restaurante crece: si se descompone el horno, no sale nada, y si veinte cocineros comparten la misma mesa, se estorban.</p></div><div class="prose"><p>Un <b>monolito</b> (<i>monolith</i>) es una aplicación que se construye, se despliega y corre como una sola unidad: un proceso (o varias copias idénticas del mismo), un paquete que se instala de una vez y, casi siempre, una sola base de datos. Todas las funciones del servicio viven en el mismo programa y se llaman entre sí como funciones, no por la red. En el proyecto del curso, el monolito de pedidos sirve la API JSON y una página HTML desde el mismo proceso, con una base SQLite en memoria que comparten todas sus partes.</p></div><figure class="fig fig-esquema" id="04-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="El monolito de pedidos: un proceso, un despliegue y una base. La clienta entra desde la web y desde la app por una sola puerta, el puerto 8000, a un único proceso de Python que contiene los bloques pedidos, pagos y catálogo, unidos por llamadas de función. Abajo, una sola base de datos con las tablas pedidos, lineas, pagos y productos. A la derecha, desplegar lleva todo el proceso de una vez a producción: cambiar una línea de pagos es volver a desplegar todo.">
+<defs><marker id="f04d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f04d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f04d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f04d1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f04d1-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f04d1-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f04d1-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="120" y="14" width="150" height="40" rx="8" class="c-apl"/>
+<text x="195" y="32" class="t t-s t-b" text-anchor="middle">Renata en la web</text>
+<text x="195" y="46" class="t t-xs t-m" text-anchor="middle">NAVEGADOR</text>
+<rect x="330" y="14" width="150" height="40" rx="8" class="c-apl"/>
+<text x="405" y="32" class="t t-s t-b" text-anchor="middle">Renata en la app</text>
+<text x="405" y="46" class="t t-xs t-m" text-anchor="middle">CELULAR</text>
+<path d="M195 54L290 104" class="ln" marker-end="url(#f04d1-a)"/>
+<path d="M405 54L310 104" class="ln" marker-end="url(#f04d1-a)"/>
+<text x="318" y="82" class="t t-xs t-m" text-anchor="start">HTTP</text>
+<rect x="40" y="104" width="540" height="176" rx="12" class="caja"/>
+<rect x="276" y="98" width="52" height="14" rx="4" class="c-red"/>
+<text x="302" y="109" class="t t-xs t-b" text-anchor="middle">:8000</text>
+<text x="56" y="130" class="t t-xs t-m" text-anchor="start">UN PROCESO DE PYTHON · python -m cap04_monoliticas.servidor</text>
+<rect x="64" y="150" width="132" height="58" rx="8" class="c-tra"/>
+<text x="130" y="175" class="t t-b" text-anchor="middle">pedidos</text>
+<text x="130" y="194" class="t t-s t-m" text-anchor="middle">rutas, total</text>
+<rect x="244" y="150" width="132" height="58" rx="8" class="c-tra"/>
+<text x="310" y="175" class="t t-b" text-anchor="middle">pagos</text>
+<text x="310" y="194" class="t t-s t-m" text-anchor="middle">saldo</text>
+<rect x="424" y="150" width="132" height="58" rx="8" class="c-tra"/>
+<text x="490" y="175" class="t t-b" text-anchor="middle">catálogo</text>
+<text x="490" y="194" class="t t-s t-m" text-anchor="middle">productos</text>
+<path d="M196 179H240" class="ln s-tra" marker-end="url(#f04d1-v)"/>
+<path d="M376 179H420" class="ln s-tra" marker-end="url(#f04d1-v)"/>
+<text x="218" y="226" class="t t-xs t-m" text-anchor="middle">llamada de</text>
+<text x="218" y="238" class="t t-xs t-m" text-anchor="middle">función</text>
+<text x="398" y="226" class="t t-xs t-m" text-anchor="middle">llamada de</text>
+<text x="398" y="238" class="t t-xs t-m" text-anchor="middle">función</text>
+<text x="310" y="266" class="t t-s t-m" text-anchor="middle">nanosegundos, sin red de por medio · una transacción alcanza para todo</text>
+<path d="M310 280V318" class="ln s-red" marker-end="url(#f04d1-b)"/>
+<path d="M205 325v50a105.0 7 0 0 0 210 0v-50" class="c-red"/><ellipse cx="310.0" cy="325" rx="105.0" ry="7" class="c-red"/>
+<text x="310" y="350" class="t t-s t-b" text-anchor="middle">una base de datos</text>
+<text x="310" y="366" class="t t-xs t-m" text-anchor="middle">pedidos · lineas · pagos · productos</text>
+<path d="M584 190H676" class="ln s-fis" marker-end="url(#f04d1-o)"/>
+<text x="630" y="180" class="t t-s t-b" text-anchor="middle">desplegar</text>
+<rect x="680" y="150" width="196" height="80" rx="8" class="c-fis"/>
+<text x="778" y="176" class="t t-b" text-anchor="middle">Producción</text>
+<text x="778" y="196" class="t t-s t-m" text-anchor="middle">el mismo paquete</text>
+<text x="778" y="210" class="t t-s t-m" text-anchor="middle">en una o varias copias</text>
+<text x="778" y="262" class="t t-s k-warm" text-anchor="middle">cambiar una línea de pagos</text>
+<text x="778" y="276" class="t t-s k-warm" text-anchor="middle">es volver a desplegar todo</text>
+</svg></div><figcaption><b>El monolito de pedidos: un proceso, un despliegue, una base.</b> Un recuadro grande, el proceso de Python, contiene tres bloques de código: pedidos, pagos y catálogo, unidos por flechas cortas rotuladas «llamada de función». Arriba, la clienta en la web y en la app entra por una sola puerta, el puerto 8000. Abajo, un solo cilindro: la base de datos con las tablas <code>pedidos</code>, <code>lineas</code>, <code>pagos</code> y <code>productos</code>. A la derecha, una flecha de «desplegar» que lleva todo el recuadro de una vez a producción, y un rótulo: «cambiar una línea de pagos es volver a desplegar todo».</figcaption></figure><div class="prose"><p>La palabra suena mal, pero describe virtudes concretas:</p><ul><li><b>Llamar es barato.</b> Pasar de pedidos a pagos es llamar una función: nanosegundos, sin red que se caiga ni respuesta que se pierda.</li><li><b>Una transacción alcanza.</b> Crear el pedido y descontar el inventario pueden ir en la misma transacción de la base: o se guardan las dos cosas o ninguna. En un sistema repartido, lograr lo mismo exige las sagas del capítulo 22.</li><li><b>Se despliega una cosa.</b> Una versión, un paquete, una configuración. Se prueba entero en la computadora del desarrollador.</li><li><b>Se depura en un lugar.</b> Un error deja una sola traza de la pila, de la ruta hasta la consulta.</li></ul><p>Y tiene costos que aparecen con el tamaño. Todo se despliega junto, así que un cambio de una línea en pagos obliga a desplegar también pedidos y catálogo. Todo escala junto: si el catálogo recibe cien veces más visitas que los pagos, hay que copiar el programa entero. Un solo lenguaje y un solo framework para todo. Y, sobre todo, nada impide que cualquier parte del código llame a cualquier otra: con los años, sin disciplina, el monolito se vuelve lo que Brian Foote y Joseph Yoder bautizaron en 1997 como <b>gran bola de barro</b> (<i>big ball of mud</i>), un sistema sin estructura reconocible en el que cada cambio toca diez archivos que nadie se anima a mover.</p><p>La diferencia entre un monolito sano y una bola de barro no es el despliegue, que es el mismo, sino <b>cómo se organiza el código por dentro</b>. Hay cuatro maneras clásicas de hacerlo, y el resto del capítulo las recorre con el mismo servicio de pedidos.</p></div></section>
+<section><h2>Capas (<i>n-tier</i>): presentación, negocio y datos</h2><div class="prose"><p>La primera organización es la más difundida: repartir el código según el tipo de trabajo que hace. Una parte habla con el mundo de afuera, otra decide y otra guarda.</p></div><div class="analogia"><b>Imagínalo así</b><p>En el restaurante, el mesero toma el pedido y lo trae a la mesa, la cocina decide cómo se prepara cada plato y la despensa guarda los ingredientes. El mesero no entra a la despensa ni le dice al cocinero cuánta sal ponerle: le pasa la comanda. Y el cocinero no atiende mesas. Si mañana cambia la despensa por una más grande, el mesero ni se entera.</p></div><div class="prose"><p>Una <b>arquitectura en capas</b> (<i>layered architecture</i>) divide el código en niveles horizontales, cada uno con una responsabilidad, y fija una regla: <b>cada capa solo usa a la de abajo</b>. Las tres capas clásicas son:</p><ul><li><b>Presentación</b> (<i>presentation layer</i>): recibe la petición y arma la respuesta. Sabe de HTTP, de rutas, de JSON o de HTML. No sabe de reglas ni de SQL.</li><li><b>Negocio</b> o <b>dominio</b> (<i>business layer</i>, <i>domain layer</i>): las reglas de la tienda. Aquí, cómo se calcula el total de un pedido. No sabe de HTTP ni de SQL.</li><li><b>Datos</b> o <b>acceso a datos</b> (<i>data access layer</i>): el único lugar que habla con la base. Sabe SQL; no sabe por qué se le pide cada cosa.</li></ul><p>Martin Fowler ordenó estas capas en <i>Patterns of Enterprise Application Architecture</i> (2002) con los nombres presentación, dominio y fuente de datos, y en su artículo «PresentationDomainDataLayering» (2015) insiste en el porqué: cada capa se puede entender, probar y cambiar sin cargar con las otras en la cabeza. En el proyecto, las tres capas son tres archivos en <code>cap04_monoliticas/capas/</code>. La de negocio es la más corta y la más importante:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class ServicioPedidos:</span>
+<span class="ln">    def __init__(self, repositorio: RepositorioPedidos) -&gt; None:</span>
+<span class="ln">        self.repositorio = repositorio</span>
+<span class="ln"></span>
+<span class="ln">    def obtener(self, pedido_id: int) -&gt; dict:</span>
+<span class="ln">        pedido = self.repositorio.buscar(pedido_id)          # capa de datos</span>
+<span class="ln">        if pedido is None:</span>
+<span class="ln">            raise PedidoNoEncontrado(pedido_id)</span>
+<span class="ln">        for linea in pedido["lineas"]:</span>
+<span class="ln">            linea["subtotal"] = Decimal(linea["precio_unitario"]) * linea["cantidad"]</span>
+<span class="ln">        pedido["total"] = sum((x["subtotal"] for x in pedido["lineas"]), Decimal("0.00"))</span>
+<span class="ln">        return pedido</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El total se suma con <code>Decimal</code>, no con números de coma flotante: 13,90 no tiene representación exacta en binario, y sumar muchos precios en <code>float</code> termina descuadrando centavos. Por eso la base guarda el dinero como texto decimal y la API lo devuelve como <code>{"monto": "173.70", "moneda": "USD"}</code>, como piden los lineamientos del capítulo 14.</p></div><figure class="fig fig-flujo" id="04-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:780px" role="img" aria-label="Diagrama de secuencia de GET /api/v1/pedidos/59521 a través de las tres capas. Participantes: el cliente, la capa de presentación, la de negocio, la de datos y la base SQLite. 1, el cliente manda la petición. 2, la presentación reconoce la ruta y llama obtener(59521). 3, el negocio llama buscar(59521). 4, la capa de datos ejecuta dos SELECT, el pedido y sus líneas. 5, devuelve un diccionario y el negocio calcula subtotales y el total, 173,70. 6, la presentación lo traduce a JSON en camelCase dentro de data. 7, respuesta 200 OK. Debajo de cada capa, lo que sabe: rutas y JSON; reglas; SQL.">
+<defs><marker id="f04d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f04d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f04d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f04d2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f04d2-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f04d2-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f04d2-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="20" y="14" width="140" height="44" rx="8" class="c-apl"/>
+<text x="90" y="34" class="t t-b" text-anchor="middle">Cliente</text>
+<text x="90" y="50" class="t t-xs t-m t-mono" text-anchor="middle">curl o la app</text>
+<path d="M90 58V400" class="vida"/>
+<rect x="200" y="14" width="140" height="44" rx="8" class="c-apl"/>
+<text x="270" y="34" class="t t-b" text-anchor="middle">Presentación</text>
+<text x="270" y="50" class="t t-xs t-m t-mono" text-anchor="middle">presentacion.py</text>
+<path d="M270 58V400" class="vida"/>
+<rect x="380" y="14" width="140" height="44" rx="8" class="c-tra"/>
+<text x="450" y="34" class="t t-b" text-anchor="middle">Negocio</text>
+<text x="450" y="50" class="t t-xs t-m t-mono" text-anchor="middle">negocio.py</text>
+<path d="M450 58V400" class="vida"/>
+<rect x="560" y="14" width="140" height="44" rx="8" class="c-red"/>
+<text x="630" y="34" class="t t-b" text-anchor="middle">Datos</text>
+<text x="630" y="50" class="t t-xs t-m t-mono" text-anchor="middle">datos.py</text>
+<path d="M630 58V400" class="vida"/>
+<rect x="740" y="14" width="140" height="44" rx="8" class="c-red"/>
+<text x="810" y="34" class="t t-b" text-anchor="middle">SQLite</text>
+<text x="810" y="50" class="t t-xs t-m t-mono" text-anchor="middle">la base</text>
+<path d="M810 58V400" class="vida"/>
+<path d="M90 92H264" class="ln" marker-end="url(#f04d2-a)"/>
+<text x="180.0" y="84" class="t t-s t-mono" text-anchor="middle">GET /api/v1/pedidos/59521</text>
+<circle cx="82.25" cy="80" r="9" class="c-red"/>
+<text x="82.25" y="84" class="t t-s t-b" text-anchor="middle">1</text>
+<path d="M270 134H444" class="ln" marker-end="url(#f04d2-a)"/>
+<text x="360.0" y="126" class="t t-s t-mono" text-anchor="middle">obtener(59521)</text>
+<circle cx="299.1" cy="122" r="9" class="c-red"/>
+<text x="299.1" y="126" class="t t-s t-b" text-anchor="middle">2</text>
+<path d="M450 176H624" class="ln" marker-end="url(#f04d2-a)"/>
+<text x="540.0" y="168" class="t t-s t-mono" text-anchor="middle">buscar(59521)</text>
+<circle cx="482.45" cy="164" r="9" class="c-red"/>
+<text x="482.45" y="168" class="t t-s t-b" text-anchor="middle">3</text>
+<path d="M630 218H804" class="ln" marker-end="url(#f04d2-a)"/>
+<text x="720.0" y="210" class="t t-s t-mono" text-anchor="middle">SELECT pedido · SELECT lineas</text>
+<circle cx="608.85" cy="206" r="9" class="c-red"/>
+<text x="608.85" y="210" class="t t-s t-b" text-anchor="middle">4</text>
+<path d="M810 252H636" class="ln ln-d" marker-end="url(#f04d2-a)"/>
+<text x="720.0" y="244" class="t t-s t-mono" text-anchor="middle">2 filas</text>
+<path d="M630 290H456" class="ln ln-d" marker-end="url(#f04d2-a)"/>
+<text x="540.0" y="282" class="t t-s t-mono" text-anchor="middle">dict: pedido + lineas</text>
+<circle cx="455.65" cy="278" r="9" class="c-red"/>
+<text x="455.65" y="282" class="t t-s t-b" text-anchor="middle">5</text>
+<path d="M450 332H276" class="ln ln-d" marker-end="url(#f04d2-a)"/>
+<text x="360.0" y="324" class="t t-s t-mono" text-anchor="middle">total = 173.70 (Decimal)</text>
+<circle cx="265.6" cy="320" r="9" class="c-red"/>
+<text x="265.6" y="324" class="t t-s t-b" text-anchor="middle">6</text>
+<path d="M270 374H96" class="ln ln-d" marker-end="url(#f04d2-a)"/>
+<text x="180.0" y="366" class="t t-s t-mono" text-anchor="middle">200 OK · {&quot;data&quot;: {...}}</text>
+<circle cx="85.6" cy="362" r="9" class="c-red"/>
+<text x="85.6" y="366" class="t t-s t-b" text-anchor="middle">7</text>
+<text x="450" y="312" class="t t-xs t-m" text-anchor="middle">suma los subtotales: 13,90 + 2 × 79,90</text>
+<text x="270" y="356" class="t t-xs t-m" text-anchor="middle">camelCase · dinero como texto</text>
+<rect x="192" y="414" width="156" height="34" rx="8" class="c-apl"/>
+<text x="270" y="436" class="t t-s t-b" text-anchor="middle">sabe: rutas y JSON</text>
+<rect x="372" y="414" width="156" height="34" rx="8" class="c-tra"/>
+<text x="450" y="436" class="t t-s t-b" text-anchor="middle">sabe: las reglas</text>
+<rect x="552" y="414" width="156" height="34" rx="8" class="c-red"/>
+<text x="630" y="436" class="t t-s t-b" text-anchor="middle">sabe: SQL</text>
+<text x="90" y="436" class="t t-s k-warm" text-anchor="middle">ninguna flecha sube</text>
+</svg></div><figcaption><b><code>GET /api/v1/pedidos/59521</code> atraviesa las tres capas.</b> Cuatro participantes arriba, con su línea de vida: el cliente (<code>curl</code> o la app), la capa de presentación (<code>presentacion.py</code>), la de negocio (<code>negocio.py</code>) y la de datos (<code>datos.py</code>), con la base SQLite al final. ① El cliente manda <code>GET /api/v1/pedidos/59521</code>. ② La presentación reconoce la ruta y llama <code>obtener(59521)</code>. ③ El negocio llama <code>buscar(59521)</code>. ④ La capa de datos ejecuta dos <code>SELECT</code> (el pedido y sus líneas) y devuelve un diccionario. ⑤ El negocio calcula los subtotales y el total, 173,70. ⑥ La presentación lo traduce a JSON en <code>camelCase</code> dentro de <code>{"data": …}</code>. ⑦ Respuesta <code>200 OK</code>. A la derecha, una barra por capa con lo que sabe cada una: rutas y JSON; reglas; SQL.</figcaption></figure><div class="prose"><p>Dos palabras se confunden aquí. Una <b>capa lógica</b> (<i>layer</i>) es una división del código; un <b>nivel físico</b> (<i>tier</i>) es una máquina o un proceso separado. Las tres capas del proyecto corren en un mismo proceso: son tres capas y un solo nivel. Por eso «n-tier» se usa a veces para las dos ideas, y conviene preguntar cuál de las dos se quiere decir.</p><p>Las capas tienen un costo que se nota con el tiempo. Una funcionalidad nueva casi siempre atraviesa todas: agregar un campo al pedido toca la consulta, el cálculo y el JSON, tres archivos en tres carpetas. Y cuando una capa no hace nada más que pasarle la llamada a la de abajo, se vuelve un trámite (el antipatrón se llama <b>sumidero</b>, <i>architecture sinkhole</i>). El capítulo 5 muestra arquitecturas que responden a ese costo.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Levanta el monolito y míralo por capas</h3></div><p>Vas a correr el monolito de pedidos, pedirle un pedido y ver el mapa de quién importa a quién. Necesitas <code>pedidos-ejemplo</code> con su entorno virtual, como en el capítulo 1. Desde la raíz del proyecto, en una terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>.venv\Scripts\activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap04_monoliticas.servidor</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap04_monoliticas.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En otra terminal, también con el entorno activado:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>curl.exe -i http://localhost:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i http://localhost:8000/api/v1/pedidos/99999</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X POST http://localhost:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap04_monoliticas.dependencias</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -i http://localhost:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i http://localhost:8000/api/v1/pedidos/99999</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X POST http://localhost:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap04_monoliticas.dependencias</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera respuesta, busca el total y cómo viene escrito el dinero.</span></li><li><span>Compara el cuerpo del 404 con el del 405 y mira qué cabecera trae el 405.</span></li><li><span>En la salida de <code>dependencias</code>, lee las flechas del bloque «Capas (n-tier)».</span></li><li><span>Detén el servidor con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> el pedido 59521 llega dentro de <code>{"data": …}</code> con <code>"total": {"monto": "173.70", "moneda": "USD"}</code> y <code>"creadoEn": "2026-10-14T19:32:05-05:00"</code>. El 404 trae el código <code>pedido-no-encontrado</code> y el 405, <code>metodo-no-permitido</code> y la cabecera <code>Allow: GET</code>; los dos tienen un <code>traceId</code> que cambia en cada petición. El mapa dice <code>presentacion -&gt; negocio</code> y <code>negocio -&gt; datos</code>, y «en un solo sentido: sí»: ninguna flecha sube. La terminal del servidor dejó una línea por cada petición.</p></div></section>
+<section><h2>MVC en el servidor</h2><div class="prose"><p>La segunda organización viene de las interfaces gráficas y llegó a la web a fines de los noventa. <b>Modelo-Vista-Controlador</b> (<i>Model-View-Controller</i>, MVC) lo describió Trygve Reenskaug en 1979, en el Xerox PARC, para Smalltalk: el <b>modelo</b> son los datos y sus reglas, la <b>vista</b> los muestra y el <b>controlador</b> recibe las acciones del usuario y decide qué hacer. Cómo llegó a los servidores (la versión «Model 2» de JSP, Struts, Rails, Django y Laravel) está contado con detalle en <a href="https://aaramirez.github.io/aplicaciones-web/03-soluciones-del-servidor.html" target="_blank" rel="noopener">Aplicaciones web, cap. 3 «Soluciones del servidor»</a>; aquí importa como forma de organizar el servicio.</p><p>En un servidor web, el ciclo es este: el framework recibe la petición y, según la ruta, llama a un <b>controlador</b>; el controlador le pide al <b>modelo</b> los datos (y que aplique sus reglas); con el resultado, elige una <b>vista</b>, que arma la respuesta. En el proyecto, la página <code>/pedidos/59521</code> se arma así:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def mostrar_pedido(con: sqlite3.Connection, pedido_id: int) -&gt; tuple[int, str]:</span>
+<span class="ln">    pedido = Pedido.buscar(con, pedido_id)        # el modelo se lee de la base</span>
+<span class="ln">    if pedido is None:</span>
+<span class="ln">        return 404, vista.pagina_no_encontrado(pedido_id)</span>
+<span class="ln">    return 200, vista.pagina_pedido(pedido)       # la vista arma el HTML</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El mismo controlador en Ruby on Rails, donde la vista se elige por convención (<code>app/views/pedidos/show.html.erb</code>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class PedidosController &lt; ApplicationController</span>
+<span class="ln">  def show</span>
+<span class="ln">    @pedido = Pedido.find(params[:id])   # modelo; la vista show se elige sola</span>
+<span class="ln">  end</span>
+<span class="ln">end</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="04-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:780px" role="img" aria-label="MVC en el servidor con la página del pedido 59521. Participantes: el navegador, el enrutador del framework, el controlador mostrar_pedido, el modelo Pedido y la vista pagina_pedido, con la base al costado del modelo. 1, el navegador pide GET /pedidos/59521. 2, el enrutador elige el controlador. 3, el controlador llama Pedido.buscar(59521). 4, el modelo consulta la base y devuelve el pedido con sus líneas. 5, el controlador le pasa el modelo a la vista. 6, la vista arma el HTML con Total: 173,70 USD. 7, la respuesta 200 vuelve al navegador. La vista no consulta la base y el modelo no sabe de HTML.">
+<defs><marker id="f04d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f04d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f04d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f04d3-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f04d3-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f04d3-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f04d3-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="12" y="14" width="136" height="44" rx="8" class="c-apl"/>
+<text x="80" y="41" class="t t-b" text-anchor="middle">Navegador</text>
+<path d="M80 58V408" class="vida"/>
+<rect x="157" y="14" width="136" height="44" rx="8" class="caja"/>
+<text x="225" y="34" class="t t-b" text-anchor="middle">Enrutador</text>
+<text x="225" y="50" class="t t-xs t-m t-mono" text-anchor="middle">framework</text>
+<path d="M225 58V408" class="vida"/>
+<rect x="322" y="14" width="136" height="44" rx="8" class="c-apl"/>
+<text x="390" y="34" class="t t-b" text-anchor="middle">Controlador</text>
+<text x="390" y="50" class="t t-xs t-m t-mono" text-anchor="middle">mostrar_pedido</text>
+<path d="M390 58V408" class="vida"/>
+<rect x="492" y="14" width="136" height="44" rx="8" class="c-tra"/>
+<text x="560" y="34" class="t t-b" text-anchor="middle">Modelo</text>
+<text x="560" y="50" class="t t-xs t-m t-mono" text-anchor="middle">Pedido</text>
+<path d="M560 58V408" class="vida"/>
+<rect x="662" y="14" width="136" height="44" rx="8" class="c-apl"/>
+<text x="730" y="34" class="t t-b" text-anchor="middle">Vista</text>
+<text x="730" y="50" class="t t-xs t-m t-mono" text-anchor="middle">pagina_pedido</text>
+<path d="M730 58V408" class="vida"/>
+<path d="M812 157v46a38.0 7 0 0 0 76 0v-46" class="c-red"/><ellipse cx="850.0" cy="157" rx="38.0" ry="7" class="c-red"/>
+<text x="850" y="186" class="t t-s t-b" text-anchor="middle">base</text>
+<path d="M80 92H219" class="ln" marker-end="url(#f04d3-a)"/>
+<text x="152.5" y="84" class="t t-s t-mono" text-anchor="middle">GET /pedidos/59521</text>
+<circle cx="78.19999999999999" cy="80" r="9" class="c-red"/>
+<text x="78.19999999999999" y="84" class="t t-s t-b" text-anchor="middle">1</text>
+<path d="M225 132H384" class="ln" marker-end="url(#f04d3-a)"/>
+<text x="307.5" y="124" class="t t-s t-mono" text-anchor="middle">ruta → controlador</text>
+<circle cx="233.2" cy="120" r="9" class="c-red"/>
+<text x="233.2" y="124" class="t t-s t-b" text-anchor="middle">2</text>
+<path d="M390 172H554" class="ln" marker-end="url(#f04d3-a)"/>
+<text x="475.0" y="164" class="t t-s t-mono" text-anchor="middle">Pedido.buscar(59521)</text>
+<circle cx="394.0" cy="160" r="9" class="c-red"/>
+<text x="394.0" y="164" class="t t-s t-b" text-anchor="middle">3</text>
+<path d="M560 190H800" class="ln s-red" marker-end="url(#f04d3-b)"/>
+<text x="683.0" y="182" class="t t-xs t-mono" text-anchor="middle">SELECT …</text>
+<circle cx="642.2" cy="178" r="9" class="c-red"/>
+<text x="642.2" y="182" class="t t-s t-b" text-anchor="middle">4</text>
+<path d="M806 222H566" class="ln s-red ln-d" marker-end="url(#f04d3-b)"/>
+<text x="683.0" y="214" class="t t-xs t-m" text-anchor="middle">filas</text>
+<path d="M560 262H396" class="ln ln-d" marker-end="url(#f04d3-a)"/>
+<text x="475.0" y="254" class="t t-s t-mono" text-anchor="middle">Pedido (total 173,70)</text>
+<path d="M390 304H724" class="ln" marker-end="url(#f04d3-a)"/>
+<text x="560.0" y="296" class="t t-s t-mono" text-anchor="middle">pagina_pedido(pedido)</text>
+<circle cx="475.65" cy="292" r="9" class="c-red"/>
+<text x="475.65" y="296" class="t t-s t-b" text-anchor="middle">5</text>
+<path d="M730 344H396" class="ln ln-d" marker-end="url(#f04d3-a)"/>
+<text x="560.0" y="336" class="t t-s t-mono" text-anchor="middle">HTML «Total: 173,70 USD»</text>
+<circle cx="465.6" cy="332" r="9" class="c-red"/>
+<text x="465.6" y="336" class="t t-s t-b" text-anchor="middle">6</text>
+<path d="M390 386H86" class="ln ln-d" marker-end="url(#f04d3-a)"/>
+<text x="235.0" y="378" class="t t-s t-mono" text-anchor="middle">200 · text/html</text>
+<circle cx="170.75" cy="374" r="9" class="c-red"/>
+<text x="170.75" y="378" class="t t-s t-b" text-anchor="middle">7</text>
+<rect x="150" y="420" width="600" height="36" rx="8" class="caja"/>
+<text x="450" y="443" class="t t-s" text-anchor="middle">La vista no consulta la base · el modelo no sabe de HTML · el controlador decide qué vista responde</text>
+</svg></div><figcaption><b>MVC en el servidor, con la página del pedido 59521.</b> Cinco participantes arriba: el navegador, el enrutador del framework, el controlador <code>mostrar_pedido</code>, el modelo <code>Pedido</code> y la vista <code>pagina_pedido</code>, con la base al costado del modelo. ① El navegador pide <code>GET /pedidos/59521</code>. ② El enrutador elige el controlador. ③ El controlador llama <code>Pedido.buscar(59521)</code>. ④ El modelo consulta la base y devuelve el pedido con sus líneas. ⑤ El controlador le pasa el modelo a la vista. ⑥ La vista arma el HTML con «Total: 173,70 USD». ⑦ La respuesta <code>200</code> vuelve al navegador. Abajo, la regla en una línea: la vista no consulta la base y el modelo no sabe de HTML.</figcaption></figure><div class="prose"><p>MVC y las capas no compiten: se combinan. El controlador y la vista son la capa de presentación; el modelo, en los frameworks como Rails o Django, junta negocio y datos en una sola clase que sabe leerse y guardarse, el patrón <b>Active Record</b> que Fowler describió en 2002. Es cómodo para empezar, y por eso esos frameworks son tan productivos; el precio es que la regla de negocio y el SQL viven en la misma clase, una cercanía que el capítulo 5 aprende a separar. En una API, la «vista» deja de ser HTML: es el código que convierte el resultado en JSON, como <code>a_json</code> en la capa de presentación del proyecto.</p><p>En el monolito del curso conviven las dos formas: la API sale de las tres capas y la página HTML sale de MVC, en el mismo proceso y con la misma base. Es lo normal en una aplicación real: un panel de administración con plantillas y una API para la app, en un solo despliegue.</p></div></section>
+<section><h2>Cliente-servidor de 2 y de 3 capas</h2><div class="prose"><p>La tercera organización mira dónde corre cada parte. En los noventa, la forma dominante de las aplicaciones de empresa era <b>cliente-servidor de dos capas</b> (<i>two-tier client-server</i>): un programa de escritorio en cada computadora (hecho con Visual Basic, Delphi o PowerBuilder) que se conectaba directo a la base de datos de la empresa. La presentación y buena parte de las reglas vivían en el programa de escritorio; el resto, en <b>procedimientos almacenados</b> (<i>stored procedures</i>) dentro de la base.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es como si cada mesa del restaurante tuviera su propia llave de la despensa. Funciona con cinco mesas y clientes de confianza. Con quinientas, la despensa se llena de gente, cada cambio de receta hay que explicarlo mesa por mesa, y cualquiera puede llevarse lo que quiera.</p></div><div class="prose"><p>Los problemas eran justamente esos: cada actualización había que instalarla en cientos de computadoras, cada una abría su propia conexión a la base (y la base tiene un límite), y las credenciales de la base viajaban en cada instalación. La respuesta fue agregar un nivel en el medio: <b>cliente-servidor de tres capas</b> (<i>three-tier</i>), con un <b>servidor de aplicaciones</b> (<i>application server</i>) entre el cliente y la base. El cliente solo muestra; el servidor de aplicaciones tiene las reglas y es el único que habla con la base; la base solo guarda. La web hizo de esa forma la norma: el navegador es el cliente, el servicio de pedidos es el servidor de aplicaciones y SQLite (o PostgreSQL en producción) es la base.</p></div><figure class="fig fig-comparacion" id="04-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:780px" role="img" aria-label="Dos capas contra tres capas. A la izquierda, dos capas: cuatro computadoras de escritorio, cada una con su programa de pantallas y reglas, con cuatro líneas directas a la misma base de datos, que guarda también procedimientos almacenados. Debajo, en naranja: cada PC tiene credenciales de la base, actualizar es instalar en cada PC, una conexión por PC. A la derecha, tres capas: la web y la app de Tienda Ejemplo hablan por HTTPS con el servicio de pedidos, que es el único que habla con la base por SQL. Debajo, en verde: las credenciales quedan en el servidor, actualizar es desplegar en un lugar, el servidor reparte unas pocas conexiones.">
+<defs><marker id="f04d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f04d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f04d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f04d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f04d4-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f04d4-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f04d4-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="10" y="10" width="430" height="400" rx="12" class="caja" style="fill-opacity:.4"/>
+<text x="225" y="36" class="t t-b" text-anchor="middle">2 capas</text>
+<rect x="460" y="10" width="430" height="400" rx="12" class="caja" style="fill-opacity:.4"/>
+<text x="675" y="36" class="t t-b" text-anchor="middle">3 capas</text>
+<rect x="30" y="56" width="92" height="50" rx="8" class="c-apl"/>
+<text x="76" y="76" class="t t-s t-b" text-anchor="middle">PC 1</text>
+<text x="76" y="93" class="t t-xs t-m" text-anchor="middle">UI y reglas</text>
+<path d="M76 106L205 186" class="ln s-warm" marker-end="url(#f04d4-r)"/>
+<rect x="132" y="56" width="92" height="50" rx="8" class="c-apl"/>
+<text x="178" y="76" class="t t-s t-b" text-anchor="middle">PC 2</text>
+<text x="178" y="93" class="t t-xs t-m" text-anchor="middle">UI y reglas</text>
+<path d="M178 106L215 186" class="ln s-warm" marker-end="url(#f04d4-r)"/>
+<rect x="234" y="56" width="92" height="50" rx="8" class="c-apl"/>
+<text x="280" y="76" class="t t-s t-b" text-anchor="middle">PC 3</text>
+<text x="280" y="93" class="t t-xs t-m" text-anchor="middle">UI y reglas</text>
+<path d="M280 106L225 186" class="ln s-warm" marker-end="url(#f04d4-r)"/>
+<rect x="336" y="56" width="92" height="50" rx="8" class="c-apl"/>
+<text x="382" y="76" class="t t-s t-b" text-anchor="middle">PC 4</text>
+<text x="382" y="93" class="t t-xs t-m" text-anchor="middle">UI y reglas</text>
+<path d="M382 106L235 186" class="ln s-warm" marker-end="url(#f04d4-r)"/>
+<path d="M140 197v70a85.0 7 0 0 0 170 0v-70" class="c-red"/><ellipse cx="225.0" cy="197" rx="85.0" ry="7" class="c-red"/>
+<text x="225" y="222" class="t t-s t-b" text-anchor="middle">base de datos</text>
+<text x="225" y="240" class="t t-xs t-m" text-anchor="middle">+ procedimientos</text>
+<text x="225" y="254" class="t t-xs t-m" text-anchor="middle">almacenados</text>
+<text x="225" y="300" class="t t-s k-warm" text-anchor="middle">cada PC tiene credenciales de la base</text>
+<text x="225" y="320" class="t t-s k-warm" text-anchor="middle">actualizar = instalar en cada PC</text>
+<text x="225" y="340" class="t t-s k-warm" text-anchor="middle">una conexión abierta por PC</text>
+<rect x="490" y="56" width="150" height="50" rx="8" class="c-apl"/>
+<text x="565" y="78" class="t t-s t-b" text-anchor="middle">Web de la tienda</text>
+<text x="565" y="94" class="t t-xs t-m" text-anchor="middle">NAVEGADOR</text>
+<rect x="710" y="56" width="150" height="50" rx="8" class="c-apl"/>
+<text x="785" y="78" class="t t-s t-b" text-anchor="middle">App de la tienda</text>
+<text x="785" y="94" class="t t-xs t-m" text-anchor="middle">CELULAR</text>
+<rect x="580" y="140" width="190" height="52" rx="8" class="c-tra"/>
+<text x="675" y="162" class="t t-s t-b" text-anchor="middle">Servicio de pedidos</text>
+<text x="675" y="178" class="t t-xs t-m" text-anchor="middle">SERVIDOR DE APLICACIONES</text>
+<path d="M565 106L640 138" class="ln" marker-end="url(#f04d4-a)"/>
+<path d="M785 106L710 138" class="ln" marker-end="url(#f04d4-a)"/>
+<text x="675" y="124" class="t t-xs t-m" text-anchor="middle">HTTPS</text>
+<path d="M675 192V214" class="ln s-red" marker-end="url(#f04d4-b)"/>
+<text x="684" y="207" class="t t-xs t-m" text-anchor="start">SQL</text>
+<path d="M590 223v40a85.0 7 0 0 0 170 0v-40" class="c-red"/><ellipse cx="675.0" cy="223" rx="85.0" ry="7" class="c-red"/>
+<text x="675" y="252" class="t t-s t-b" text-anchor="middle">base de datos</text>
+<text x="675" y="300" class="t t-s k-enl" text-anchor="middle">las credenciales quedan en el servidor</text>
+<text x="675" y="320" class="t t-s k-enl" text-anchor="middle">actualizar = desplegar en un lugar</text>
+<text x="675" y="340" class="t t-s k-enl" text-anchor="middle">el servidor reparte unas pocas conexiones</text>
+</svg></div><figcaption><b>Dos capas contra tres capas.</b> Dos paneles lado a lado. A la izquierda, «2 capas»: cuatro computadoras de escritorio, cada una con su programa (pantallas y reglas), con cuatro líneas directas a una misma base de datos, que guarda también procedimientos almacenados; debajo, en naranja: «cada PC tiene credenciales de la base», «actualizar = instalar en cada PC», «una conexión por PC». A la derecha, «3 capas»: la web y la app de Tienda Ejemplo hablan por HTTPS con el servicio de pedidos, que es el único que habla con la base por SQL; debajo, en verde: «las credenciales quedan en el servidor», «actualizar = desplegar en un lugar», «el servidor reparte unas pocas conexiones».</figcaption></figure><div class="prose"><p>El servicio de pedidos es un monolito <i>y</i> una arquitectura de tres niveles: el navegador o la app, el proceso del servicio y la base son tres piezas físicas. «Monolito» describe cómo se despliega el código del servidor (una sola unidad); «tres capas», cuántos niveles físicos hay entre la clienta y el dato. Por eso no se contradicen. Las dos capas siguen vivas donde tienen sentido: una herramienta interna de pocos usuarios que lee una base directo, o una hoja de cálculo conectada a la base de reportes.</p></div><div class="lab" id="04-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El servicio de pedidos organizado de cada manera, con su mapa de dependencias</h3></div><p class="hint">Elige una organización (capas, MVC, monolito modular, dos capas o tres capas) y manda la petición del pedido 59521. El laboratorio dibuja las piezas y sus flechas de dependencia, anima el recorrido de la petición y dice cuántas piezas toca, cuántas flechas hay, si van en un solo sentido y qué cambia si mañana hay que cambiar la base de datos. Las flechas son las que imprime <code>python -m cap04_monoliticas.dependencias</code>.</p><style>
+[id="04-lab-1"] .mo-lienzo{border:1px solid var(--line);border-radius:10px;background:var(--card);overflow-x:auto}
+[id="04-lab-1"] .mo-lienzo svg{display:block;width:100%;min-width:560px;height:auto;font-family:var(--f-display)}
+[id="04-lab-1"] .mo-nodo rect{fill:var(--paper);stroke:var(--line);stroke-width:1.4;transition:fill .25s,stroke .25s}
+[id="04-lab-1"] .mo-nodo text{fill:var(--ink);font-size:13px;font-weight:600}
+[id="04-lab-1"] .mo-nodo text.mo-sub{fill:var(--muted);font-size:10.5px;font-weight:500;font-family:var(--f-mono)}
+[id="04-lab-1"] .mo-nodo.mo-pre rect{fill:var(--c-apl-s);stroke:var(--c-apl)}
+[id="04-lab-1"] .mo-nodo.mo-neg rect{fill:var(--c-tra-s);stroke:var(--c-tra)}
+[id="04-lab-1"] .mo-nodo.mo-dat rect{fill:var(--c-red-s);stroke:var(--c-red)}
+[id="04-lab-1"] .mo-nodo.mo-ext rect{fill:var(--d-inet-s);stroke:var(--d-inet)}
+[id="04-lab-1"] .mo-nodo.mo-activo rect{stroke:var(--warm);stroke-width:3}
+[id="04-lab-1"] .mo-arista{stroke:var(--muted);stroke-width:1.6;fill:none}
+[id="04-lab-1"] .mo-arista.mo-activa{stroke:var(--warm);stroke-width:2.6}
+[id="04-lab-1"] .mo-flecha{fill:var(--muted)}
+[id="04-lab-1"] .mo-rot{fill:var(--muted);font-size:10.5px}
+@media (prefers-reduced-motion: reduce){[id="04-lab-1"] .mo-nodo rect{transition:none}}
+</style>
+<p class="hint">Una flecha de A a B quiere decir «A importa a B». Las piezas que recorre la petición se marcan en rojo, una por una.</p>
+<div class="btns" id="mo-orgs" role="group" aria-label="Organización del servicio">
+  <button type="button" data-o="capas" aria-pressed="true">Capas</button>
+  <button type="button" data-o="mvc" aria-pressed="false">MVC</button>
+  <button type="button" data-o="modular" aria-pressed="false">Monolito modular</button>
+  <button type="button" data-o="dos" aria-pressed="false">Cliente-servidor de 2 capas</button>
+  <button type="button" data-o="tres" aria-pressed="false">Cliente-servidor de 3 capas</button>
+</div>
+<div class="btns"><button type="button" class="primary" id="mo-enviar">Enviar la petición del pedido 59521</button></div>
+<div class="mo-lienzo"><svg id="mo-svg" viewBox="0 0 640 300" role="img" aria-label="Piezas y flechas de dependencia de la organización elegida"></svg></div>
+<div class="readout texto" id="mo-out" aria-live="polite"></div></div></section>
+<section><h2>El monolito modular: módulos con fronteras claras dentro de un solo despliegue</h2><div class="prose"><p>Las capas cortan el código en horizontal. A medida que la tienda crece, aparece otro corte más útil: por <b>capacidad de negocio</b>. Pedidos, pagos y catálogo son tres cosas distintas, con reglas distintas y, muchas veces, personas distintas que las cuidan. La cuarta organización corta por ahí sin pagar el costo de separar despliegues.</p></div><div class="analogia"><b>Imagínalo así</b><p>Un edificio de oficinas con varios departamentos. Todos comparten el edificio, el ascensor y la luz (un solo despliegue), pero cada departamento tiene su recepción. Si contabilidad necesita algo de ventas, se lo pide a la recepción de ventas; no entra a revisar sus cajones. Mientras se respete esa regla, cada departamento puede reordenar su oficina sin avisarle a nadie.</p></div><div class="prose"><p>Un <b>monolito modular</b> (<i>modular monolith</i>) es un monolito dividido en <b>módulos</b> con fronteras explícitas: cada módulo tiene una parte <b>pública</b>, su interfaz, y una parte <b>interna</b> que nadie más toca, incluidas sus tablas. Un módulo puede usar a otro solo a través de su interfaz. En el proyecto, cada módulo de <code>cap04_monoliticas/modular/</code> tiene un <code>api.py</code> (lo público) y un <code>_repositorio.py</code> (lo interno, con el guion bajo que en Python señala «privado»). Pagos necesita saber cuánto cuesta un pedido para calcular el saldo, y se lo pregunta a pedidos por su puerta:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">from cap04_monoliticas.modular.pagos import _repositorio        # lo interno de pagos: permitido</span>
+<span class="ln">from cap04_monoliticas.modular.pedidos import api as pedidos    # lo público de pedidos: permitido</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def saldo_pendiente(con, pedido_id: int) -&gt; Decimal | None:</span>
+<span class="ln">    total = pedidos.total_de(con, pedido_id)</span>
+<span class="ln">    if total is None:</span>
+<span class="ln">        return None</span>
+<span class="ln">    pagado = sum((Decimal(p["monto"]) for p in _repositorio.pagos_de(con, pedido_id)</span>
+<span class="ln">                  if p["estado"] == "aprobado"), Decimal("0.00"))</span>
+<span class="ln">    return total - pagado</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Pagos no lee la tabla <code>lineas</code> ni sabe cómo se calcula el total: si mañana pedidos agrega descuentos, <code>total_de</code> cambia por dentro y pagos sigue igual.</p></div><figure class="fig fig-esquema" id="04-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:780px" role="img" aria-label="Los tres módulos del monolito y sus fronteras, dentro de un borde punteado rotulado un solo despliegue: catálogo, pedidos y pagos. Cada módulo tiene arriba su api.py, público, y abajo su _repositorio.py con sus tablas, interno. Flechas verdes permitidas: pagos hacia pedidos/api.py (total_de) y pedidos hacia catalogo/api.py (producto). Una flecha roja prohibida: pagos hacia pedidos/_repositorio.py, porque a pedidos solo se entra por su api. Una flecha naranja punteada de pedidos hacia pagos/api.py: permitida, pero cierra un ciclo. Abajo: fronteras.py revisa las flechas en cada cambio.">
+<defs><marker id="f04d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f04d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f04d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f04d5-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f04d5-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f04d5-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f04d5-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="12" y="12" width="876" height="352" rx="14" class="caja" style="fill:none;stroke-dasharray:6 5"/>
+<text x="30" y="34" class="t t-xs t-m" text-anchor="start">UN SOLO DESPLIEGUE · cap04_monoliticas/modular</text>
+<rect x="40" y="60" width="220" height="270" rx="12" class="caja"/>
+<text x="150" y="84" class="t t-b" text-anchor="middle">catálogo</text>
+<rect x="56" y="98" width="188" height="56" rx="8" class="c-enl"/>
+<text x="150" y="122" class="t t-s t-b t-mono" text-anchor="middle">api.py</text>
+<text x="150" y="140" class="t t-xs t-m" text-anchor="middle">PÚBLICO</text>
+<rect x="56" y="214" width="188" height="96" rx="8" class="caja" style="fill:var(--paper)"/>
+<text x="150" y="238" class="t t-s t-b t-mono" text-anchor="middle">_repositorio.py</text>
+<text x="150" y="256" class="t t-xs t-m" text-anchor="middle">INTERNO</text>
+<text x="150" y="286" class="t t-xs t-m" text-anchor="middle">tablas: productos</text>
+<path d="M150 154V212" class="ln"/>
+<rect x="340" y="60" width="220" height="270" rx="12" class="caja"/>
+<text x="450" y="84" class="t t-b" text-anchor="middle">pedidos</text>
+<rect x="356" y="98" width="188" height="56" rx="8" class="c-enl"/>
+<text x="450" y="122" class="t t-s t-b t-mono" text-anchor="middle">api.py</text>
+<text x="450" y="140" class="t t-xs t-m" text-anchor="middle">PÚBLICO</text>
+<rect x="356" y="214" width="188" height="96" rx="8" class="caja" style="fill:var(--paper)"/>
+<text x="450" y="238" class="t t-s t-b t-mono" text-anchor="middle">_repositorio.py</text>
+<text x="450" y="256" class="t t-xs t-m" text-anchor="middle">INTERNO</text>
+<text x="450" y="286" class="t t-xs t-m" text-anchor="middle">tablas: pedidos, lineas</text>
+<path d="M450 154V212" class="ln"/>
+<rect x="640" y="60" width="220" height="270" rx="12" class="caja"/>
+<text x="750" y="84" class="t t-b" text-anchor="middle">pagos</text>
+<rect x="656" y="98" width="188" height="56" rx="8" class="c-enl"/>
+<text x="750" y="122" class="t t-s t-b t-mono" text-anchor="middle">api.py</text>
+<text x="750" y="140" class="t t-xs t-m" text-anchor="middle">PÚBLICO</text>
+<rect x="656" y="214" width="188" height="96" rx="8" class="caja" style="fill:var(--paper)"/>
+<text x="750" y="238" class="t t-s t-b t-mono" text-anchor="middle">_repositorio.py</text>
+<text x="750" y="256" class="t t-xs t-m" text-anchor="middle">INTERNO</text>
+<text x="750" y="286" class="t t-xs t-m" text-anchor="middle">tablas: pagos</text>
+<path d="M750 154V212" class="ln"/>
+<path d="M656 112C600 112 600 112 560 112" class="ln s-enl" marker-end="url(#f04d5-g)"/>
+<text x="608" y="104" class="t t-xs k-enl" text-anchor="middle">total_de</text>
+<path d="M356 112H264" class="ln s-enl" marker-end="url(#f04d5-g)"/>
+<text x="310" y="104" class="t t-xs k-enl" text-anchor="middle">producto</text>
+<path d="M656 280C610 280 600 270 548 262" class="ln s-warm" marker-end="url(#f04d5-r)"/>
+<text x="604" y="300" class="t t-xs k-warm" text-anchor="middle">prohibida</text>
+<path d="M592 262L612 282M612 262L592 282" class="ln s-warm" style="stroke-width:2"/>
+<path d="M544 140C600 170 610 170 656 140" class="ln s-fis ln-d" marker-end="url(#f04d5-o)"/>
+<text x="600" y="178" class="t t-xs t-b" text-anchor="middle" style="fill:var(--c-fis)">ciclo</text>
+<rect x="150" y="380" width="600" height="36" rx="8" class="c-red"/>
+<text x="450" y="403" class="t t-s" text-anchor="middle">fronteras.py revisa las flechas en cada cambio: sale con código 1 si hay una prohibida o un ciclo</text>
+</svg></div><figcaption><b>Los tres módulos del monolito y sus fronteras.</b> Tres recuadros dentro de un borde punteado rotulado «un solo despliegue»: catálogo, pedidos y pagos. Cada recuadro tiene arriba una franja de color, su <code>api.py</code> (público), y abajo una zona gris, <code>_repositorio.py</code> y sus tablas (interno). Flechas verdes: pagos → <code>pedidos/api.py</code> («total_de») y pedidos → <code>catalogo/api.py</code> («producto»). Una flecha roja tachada: pagos → <code>pedidos/_repositorio.py</code>, con el rótulo «prohibida: a pedidos solo se entra por su api». Una flecha naranja punteada de pedidos → <code>pagos/api.py</code>, con el rótulo «permitida, pero cierra un ciclo». Abajo, una barra: «fronteras.py revisa las flechas en cada cambio».</figcaption></figure><div class="prose"><p>El problema es que Python, como casi todos los lenguajes, no impide cruzar la frontera: cualquier archivo puede importar <code>_repositorio</code> de otro módulo. La frontera existe mientras alguien la revise, y la forma confiable de revisarla es una prueba automática. <code>cap04_monoliticas/fronteras.py</code> lee los <code>import</code> de cada archivo con el módulo <code>ast</code> (sin ejecutar nada) y falla si encuentra una <b>flecha prohibida</b> hacia lo interno de otro módulo o un <b>ciclo</b> entre módulos (pedidos depende de pagos y pagos de pedidos: ya no se puede entender ni cambiar uno sin el otro). Es la versión mínima de herramientas que usan muchos equipos: <b>import-linter</b> en Python, <b>ArchUnit</b> en Java, <b>Spring Modulith</b> para Spring Boot y <b>Packwerk</b>, que Shopify publicó para Ruby.</p><p>Shopify es el caso público más citado. En febrero de 2019 su equipo contó en «Deconstructing the Monolith» por qué, en lugar de partir su enorme aplicación de Rails en microservicios, eligió convertirla en un monolito modular: un solo código y un solo despliegue, con componentes de fronteras explícitas y herramientas que avisan cuando alguien las cruza.</p></div><div class="lab" id="04-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Rompe una frontera del monolito modular y mira la flecha prohibida</h3></div><p class="hint">Elige un archivo de origen y un destino y agrega la importación. Las flechas hacia el <code>api.py</code> de otro módulo se dibujan en verde; las que entran a lo interno de otro módulo, en rojo, con el mensaje que imprimiría <code>fronteras.py</code>; las que cierran un ciclo, en naranja. La lectura cuenta flechas prohibidas y ciclos, y dice si la revisión pasaría. Prueba primero <code>pagos/api.py → pedidos/_repositorio.py</code> y después <code>pedidos/api.py → pagos/api.py</code>.</p><style>
+[id="04-lab-2"] .fr-lienzo{border:1px solid var(--line);border-radius:10px;background:var(--card);overflow-x:auto}
+[id="04-lab-2"] .fr-lienzo svg{display:block;width:100%;min-width:560px;height:auto;font-family:var(--f-display)}
+[id="04-lab-2"] .fr-mod{fill:none;stroke:var(--line);stroke-width:1.4}
+[id="04-lab-2"] .fr-api{fill:var(--good-soft);stroke:var(--good);stroke-width:1.4}
+[id="04-lab-2"] .fr-int{fill:var(--paper);stroke:var(--line);stroke-width:1.4}
+[id="04-lab-2"] .fr-t{fill:var(--ink);font-size:12px;font-family:var(--f-mono)}
+[id="04-lab-2"] .fr-tm{fill:var(--ink);font-size:13px;font-weight:700}
+[id="04-lab-2"] .fr-ok{stroke:var(--good);stroke-width:2;fill:none}
+[id="04-lab-2"] .fr-mal{stroke:var(--warm);stroke-width:2.4;fill:none;stroke-dasharray:6 4}
+[id="04-lab-2"] .fr-ciclo{stroke:var(--c-fis);stroke-width:2.4;fill:none;stroke-dasharray:3 4}
+[id="04-lab-2"] .fr-int-a{stroke:var(--muted);stroke-width:1.4;fill:none}
+[id="04-lab-2"] .fr-lineas{font-family:var(--f-mono);font-size:.84rem;white-space:pre-wrap;overflow-wrap:anywhere}
+[id="04-lab-2"] .fr-lineas .fr-p{color:var(--warm);font-weight:700}
+[id="04-lab-2"] .fr-lineas .fr-c{color:var(--c-fis);font-weight:700}
+</style>
+<p class="hint">Las cinco flechas que ya trae el proyecto están dibujadas. La lectura imita la salida de <code>fronteras.py</code>.</p>
+<div class="opciones">
+  <label>Archivo que importa (origen)
+    <select id="fr-origen"></select>
+  </label>
+  <label>Archivo importado (destino)
+    <select id="fr-destino"></select>
+  </label>
+</div>
+<div class="btns">
+  <button type="button" class="primary" id="fr-agregar">Agregar la importación</button>
+  <button type="button" id="fr-reiniciar">Volver al proyecto original</button>
+</div>
+<div class="fr-lienzo"><svg id="fr-svg" viewBox="0 0 640 260" role="img" aria-label="Los tres módulos con su api.py y su _repositorio.py, y las flechas de importación entre ellos"></svg></div>
+<div class="readout" id="fr-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Revisa las fronteras y rompe una</h3></div><p>Vas a correr la revisión de fronteras, cruzar una a propósito y ver cómo la revisión lo detecta. Desde la raíz de <code>pedidos-ejemplo</code>, con el entorno virtual activado:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap04_monoliticas.fronteras</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee las dos flechas permitidas y el resumen final.</span></li><li><span>Abre <code>cap04_monoliticas/modular/pagos/api.py</code> y agrega al final la línea <code>from cap04_monoliticas.modular.pedidos import _repositorio</code>. Vuelve a correr el comando.</span></li><li><span>Borra esa línea, agrega al final de <code>modular/pedidos/api.py</code> la línea <code>from cap04_monoliticas.modular.pagos import api as pagos</code> y córrelo otra vez.</span></li><li><span>Borra la línea y corre <code>python -m pytest cap04_monoliticas</code> para confirmar que todo quedó como estaba.</span></li></ol><p><b>Qué observar:</b> al principio, <code>0 flechas prohibidas, 0 ciclos</code>. En el paso 2 aparece <code>PROHIBIDA  pagos/api.py -&gt; pedidos/_repositorio.py  (a pedidos solo se entra por pedidos/api.py)</code> y el resumen cambia a <code>1 flecha prohibida, 0 ciclos</code>. En el paso 3 la flecha es permitida, pero aparece <code>CICLO      pagos -&gt; pedidos -&gt; pagos</code>. En los dos casos el comando sale con código 1: es lo que una integración continua usaría para rechazar el cambio. Las pruebas del paso 4 imprimen <code>12 passed</code>.</p></div></section>
+<section><h2>Cuándo un monolito es la mejor opción</h2><div class="prose"><p>Con todo lo anterior, la pregunta del título tiene una respuesta incómoda para quien busca recetas: <b>casi siempre al principio, y muchas veces durante mucho tiempo</b>. Martin Fowler lo escribió en «MonolithFirst» (junio de 2015): casi todos los casos de éxito con microservicios que conocía empezaron como un monolito que creció demasiado y se partió, y casi todos los sistemas que nacieron como microservicios terminaron en problemas serios. La razón es que partir un sistema exige saber dónde están las fronteras buenas, y eso solo se aprende con el sistema funcionando. En un monolito modular, mover una frontera mal puesta es una tarde de trabajo; entre dos servicios con sus bases, es un proyecto.</p><p>David Heinemeier Hansson, el creador de Rails, defendió lo mismo en «The Majestic Monolith» (febrero de 2016) con Basecamp: una aplicación con la web y las apps nativas, atendida por un equipo pequeño desde un solo código. Los dos argumentos coinciden en lo esencial: la distribución tiene un costo fijo (la red, la consistencia, la operación de muchas piezas), que Fowler llamó el <b>sobreprecio de los microservicios</b> (<i>microservice premium</i>), y ese costo solo se recupera cuando el sistema y la organización son lo bastante grandes.</p><div class="tbl"><table><thead><tr><th>Señal</th><th>Qué sugiere</th></tr></thead><tbody><tr><td>Un equipo pequeño, un dominio que todavía se está descubriendo</td><td>Monolito, en capas o modular</td></tr><tr><td>Un monolito que crece y varios equipos que se pisan en el mismo código</td><td>Monolito modular con fronteras revisadas por pruebas</td></tr><tr><td>Una parte con una carga muy distinta (el catálogo recibe cien veces más visitas)</td><td>Escalar copias del monolito; si no alcanza, separar esa parte</td></tr><tr><td>Equipos que necesitan desplegar a ritmos distintos, varias veces al día, sin coordinarse</td><td>Considerar servicios separados (capítulo 6), empezando por la frontera más clara</td></tr><tr><td>Una parte que necesita otra tecnología (un modelo de IA en otro lenguaje)</td><td>Un servicio aparte para esa parte, no para todo</td></tr></tbody></table></div><p>Esa tabla no decide sola: es la entrada de una decisión de arquitectura, con sus atributos de calidad, sus opciones y sus consecuencias. Cómo se toma y cómo se deja por escrito en un registro de decisión de arquitectura, un ADR, está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/09-arquitectura-como-decision.html" target="_blank" rel="noopener">Ingeniería de software, cap. 9 «Arquitectura como decisión»</a>. Y si el monolito tiene que partirse algún día, la forma de hacerlo de a poco, sin reescribirlo todo, es el patrón <i>strangler fig</i> del <a href="23-gateway-y-evolucion.html">capítulo 23</a>.</p></div><div class="ml"><b>En la práctica</b><p>Muchos de los sistemas más usados del mundo siguen siendo monolitos bien cuidados. En la práctica, lo que distingue a un monolito sano es lo que no se ve en el diagrama de despliegue: carpetas por capacidad de negocio en lugar de una carpeta gigante de «servicios», una regla escrita sobre quién puede importar a quién y una prueba que la hace cumplir en cada <i>pull request</i>, una base con tablas que tienen dueño aunque estén en el mismo servidor, y una pregunta que se repite en cada revisión: «¿esto entra por la interfaz del módulo o se está metiendo en sus cajones?». Con eso, partir el sistema más adelante, si alguna vez hace falta, se parece más a mudar un departamento que a demoler el edificio.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Capas y módulos con dependencias que apuntan en un solo sentido.</b> Un monolito es una aplicación que se construye, se despliega y corre como una sola unidad, con una base de datos; llamar entre sus partes es barato, una transacción alcanza para todo y se prueba entero en una computadora, a cambio de desplegar y escalar todo junto. Por dentro puede organizarse en capas (presentación, negocio y datos, cada una usando solo a la de abajo), con MVC (un controlador que pide al modelo y elige la vista), o repartido en niveles físicos de dos o de tres capas, que no es lo mismo que capas lógicas. Cuando crece, el corte por capacidad de negocio da el monolito modular: módulos con una puerta pública y un interior privado, cuyas fronteras solo existen si una prueba las revisa. Y casi siempre es la mejor forma de empezar, porque las fronteras buenas se descubren con el sistema funcionando. En el capítulo siguiente, el negocio pasa al centro: arquitectura limpia, hexagonal, Vertical Slice y DDD.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué tres cosas definen a un monolito?</summary><p>Se construye y se despliega como una sola unidad, corre como un proceso (o copias idénticas del mismo) y casi siempre usa una sola base de datos. Sus partes se llaman como funciones, no por la red.</p></details><details><summary>¿Qué regla hace que una arquitectura en capas funcione?</summary><p>Que cada capa use solo a la de abajo: la presentación llama al negocio, el negocio a los datos, y ninguna flecha sube. Así se puede cambiar la base sin tocar la presentación.</p></details><details><summary>¿Cuál es la diferencia entre una capa lógica y un nivel físico?</summary><p>La capa (<i>layer</i>) es una división del código; el nivel (<i>tier</i>) es una máquina o un proceso aparte. Las tres capas del proyecto corren en un solo proceso: son tres capas y un nivel.</p></details><details><summary>¿Por qué el total del pedido se suma con <code>Decimal</code> y no con <code>float</code>?</summary><p>Porque los precios como 13,90 no tienen representación exacta en binario y la suma de muchos <code>float</code> descuadra centavos. <code>Decimal</code> suma exacto, y la API devuelve el monto como texto con su moneda.</p></details><details><summary>¿Qué problemas del cliente-servidor de dos capas resolvió el de tres?</summary><p>Las actualizaciones en cada computadora, una conexión a la base por cliente y las credenciales de la base en cada instalación. El servidor de aplicaciones concentra las reglas y es el único que habla con la base.</p></details><details><summary>¿Por qué un monolito modular necesita una prueba que revise sus fronteras?</summary><p>Porque el lenguaje no impide importar lo interno de otro módulo; sin una revisión automática, la frontera se rompe en el primer apuro. La prueba falla si aparece una flecha prohibida o un ciclo.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué propone el patrón <i>Big Ball of Mud</i> de Foote y Yoder, además de describir el problema, y por qué dicen que es la arquitectura más común?<small>Pista: busca «Big Ball of Mud Foote Yoder 1997 PLoP».</small></li><li>¿Qué es un procedimiento almacenado y por qué algunos equipos ponen las reglas de negocio en la base y otros lo evitan?<small>Pista: busca «stored procedures business logic pros and cons».</small></li><li>¿Qué diferencia hay entre los patrones <i>Active Record</i> y <i>Data Mapper</i> de Fowler, y qué ORM populares usa cada uno?<small>Pista: busca «Active Record vs Data Mapper» con Rails, Django, Hibernate y SQLAlchemy.</small></li><li>¿Qué es la ley de Conway y por qué se cita al decidir cuándo partir un monolito?<small>Pista: busca «Conway's law 1968» y «Team Topologies».</small></li><li>¿Cómo declara Spring Modulith los módulos de una aplicación y qué verifica en sus pruebas?<small>Pista: busca «Spring Modulith ApplicationModules verify».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://martinfowler.com/bliki/MonolithFirst.html" target="_blank" rel="noopener">Monolith First <small>Martin Fowler (2015): por qué conviene empezar con un monolito, en inglés</small></a><a class="vid" href="https://martinfowler.com/bliki/PresentationDomainDataLayering.html" target="_blank" rel="noopener">Presentation Domain Data Layering <small>Martin Fowler (2015) sobre las tres capas clásicas, en inglés</small></a><a class="vid" href="https://signalvnoise.com/svn3/the-majestic-monolith/" target="_blank" rel="noopener">The Majestic Monolith <small>David Heinemeier Hansson (2016), el caso de Basecamp, en inglés</small></a><a class="vid" href="https://shopify.engineering/deconstructing-monolith-designing-software-maximizes-developer-productivity" target="_blank" rel="noopener">Deconstructing the Monolith <small>Shopify Engineering (2019): de monolito a monolito modular, en inglés</small></a><a class="vid" href="https://import-linter.readthedocs.io/" target="_blank" rel="noopener">import-linter <small>contratos de importación entre módulos de Python, en inglés</small></a><a class="vid" href="https://docs.spring.io/spring-modulith/reference/" target="_blank" rel="noopener">Spring Modulith <small>la documentación oficial de los módulos verificados en Spring Boot, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="04-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  const ORGS={
+    capas:{nombre:'Capas (n-tier)',peticion:'GET /api/v1/pedidos/59521',
+      nodos:[['cli','Cliente','curl o la app',62,150,'ext'],['pre','Presentación','presentacion.py',192,150,'pre'],['neg','Negocio','negocio.py',322,150,'neg'],['dat','Datos','datos.py',452,150,'dat'],['bd','SQLite','la base',578,150,'ext']],
+      aristas:[['pre','neg',''],['neg','dat',''],['dat','bd','SQL']],
+      camino:['cli','pre','neg','dat','bd','dat','neg','pre','cli'],
+      base:'se cambia solo datos.py: el negocio y la presentación no se enteran.'},
+    mvc:{nombre:'MVC en el servidor',peticion:'GET /pedidos/59521',
+      nodos:[['nav','Navegador','',62,150,'ext'],['ctl','Controlador','mostrar_pedido',200,150,'pre'],['mod','Modelo','Pedido',380,70,'neg'],['vis','Vista','pagina_pedido',380,230,'pre'],['bd','SQLite','la base',570,70,'ext']],
+      aristas:[['ctl','mod',''],['ctl','vis',''],['mod','bd','SQL']],
+      camino:['nav','ctl','mod','bd','mod','ctl','vis','ctl','nav'],
+      base:'se cambia el modelo, que también guarda las reglas: regla y SQL viven en la misma clase (Active Record).'},
+    modular:{nombre:'Monolito modular',peticion:'GET /api/v1/pedidos/59521',
+      nodos:[['cli','Cliente','',62,150,'ext'],['pea','pedidos','api.py',210,150,'pre'],['per','pedidos','_repositorio.py',210,250,'dat'],['caa','catálogo','api.py',380,60,'pre'],['car','catálogo','_repositorio.py',560,60,'dat'],['paa','pagos','api.py',380,150,'pre'],['par','pagos','_repositorio.py',380,250,'dat'],['bd','SQLite','la base',570,250,'ext']],
+      aristas:[['pea','per',''],['pea','caa',''],['caa','car',''],['paa','pea',''],['paa','par',''],['per','bd',''],['car','bd',''],['par','bd','']],
+      camino:['cli','pea','per','bd','per','pea','caa','car','bd','car','caa','pea','cli'],
+      base:'se cambian los tres _repositorio.py, uno por módulo, y ningún api.py.'},
+    dos:{nombre:'Cliente-servidor de 2 capas',peticion:'el programa de escritorio consulta el pedido',
+      nodos:[['pc1','PC 1','pantallas + reglas',80,50,'pre'],['pc2','PC 2','pantallas + reglas',80,150,'pre'],['pc3','PC 3','pantallas + reglas',80,250,'pre'],['bd','Base','+ procedimientos',480,150,'dat']],
+      aristas:[['pc1','bd','SQL'],['pc2','bd','SQL'],['pc3','bd','SQL']],
+      camino:['pc1','bd','pc1'],
+      base:'hay que reinstalar el programa en cada computadora, que además guarda las credenciales de la base.'},
+    tres:{nombre:'Cliente-servidor de 3 capas',peticion:'GET /api/v1/pedidos/59521',
+      nodos:[['web','Web','navegador',80,90,'ext'],['app','App','celular',80,210,'ext'],['srv','Servicio','de pedidos',320,150,'neg'],['bd','Base','SQLite',540,150,'dat']],
+      aristas:[['web','srv','HTTPS'],['app','srv','HTTPS'],['srv','bd','SQL']],
+      camino:['web','srv','bd','srv','web'],
+      base:'se cambia solo el servidor de aplicaciones; la web y la app siguen igual.'}
+  };
+  let actual='capas', timers=[];
+  const W=104,H=44;
+  function el(tag,attrs,padre){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(padre)padre.appendChild(e);return e;}
+  function borde(a,b){
+    const dx=b[3]-a[3],dy=b[4]-a[4];
+    const tx=dx===0?Infinity:(W/2+4)/Math.abs(dx), ty=dy===0?Infinity:(H/2+4)/Math.abs(dy);
+    const t=Math.min(tx,ty);
+    return [a[3]+dx*t,a[4]+dy*t];
+  }
+  function ciclico(org){
+    const v={};org.aristas.forEach(a=>{(v[a[0]]=v[a[0]]||[]).push(a[1]);});
+    const estado={};let hay=false;
+    function dfs(n){estado[n]=1;(v[n]||[]).forEach(m=>{if(estado[m]===1)hay=true;else if(!estado[m])dfs(m);});estado[n]=2;}
+    Object.keys(v).forEach(n=>{if(!estado[n])dfs(n);});
+    return hay;
+  }
+  function dibujar(){
+    const org=ORGS[actual], svg=$('#mo-svg');
+    svg.textContent='';
+    const defs=el('defs',{},svg);
+    const m=el('marker',{id:'l041-a',viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'5',markerHeight:'5',orient:'auto-start-reverse'},defs);
+    el('path',{d:'M0 0L10 5L0 10z',class:'mo-flecha'},m);
+    const pos={};org.nodos.forEach(n=>pos[n[0]]=n);
+    org.aristas.forEach(a=>{
+      const p=borde(pos[a[0]],pos[a[1]]), q=borde(pos[a[1]],pos[a[0]]);
+      el('path',{d:'M'+p[0].toFixed(1)+' '+p[1].toFixed(1)+'L'+q[0].toFixed(1)+' '+q[1].toFixed(1),class:'mo-arista','data-a':a[0]+'>'+a[1],'marker-end':'url(#l041-a)'},svg);
+      if(a[2]){const t=el('text',{x:((p[0]+q[0])/2).toFixed(1),y:((p[1]+q[1])/2-6).toFixed(1),class:'mo-rot','text-anchor':'middle'},svg);t.textContent=a[2];}
+    });
+    org.nodos.forEach(n=>{
+      const g=el('g',{class:'mo-nodo mo-'+n[5],'data-n':n[0]},svg);
+      el('rect',{x:n[3]-W/2,y:n[4]-H/2,width:W,height:H,rx:8},g);
+      const t=el('text',{x:n[3],y:n[2]?n[4]-3:n[4]+5,'text-anchor':'middle'},g);t.textContent=n[1];
+      if(n[2]){const s=el('text',{x:n[3],y:n[4]+13,'text-anchor':'middle',class:'mo-sub'},g);s.textContent=n[2];}
+    });
+    leer(null);
+  }
+  function leer(paso){
+    const org=ORGS[actual];
+    const tocadas=new Set(org.camino).size;
+    const l=['<b>'+org.nombre+'</b>'];
+    l.push('Piezas: '+org.nodos.length+' · flechas de dependencia: '+org.aristas.length+' · en un solo sentido: '+(ciclico(org)?'<span class="warn">no</span>':'<span class="ok">sí</span>')+'.');
+    let p='Petición: <code>'+org.peticion+'</code>. ';
+    if(paso===null)p+='Toca «Enviar» para seguirla.';
+    else if(paso<org.camino.length-1)p+='Paso '+(paso+1)+' de '+(org.camino.length-1)+'…';
+    else p+='La respuesta volvió después de pasar por '+tocadas+' piezas distintas.';
+    l.push(p);
+    l.push('Si mañana cambias la base de datos: '+org.base);
+    $('#mo-out').innerHTML=l.map(x=>'<div>'+x+'</div>').join('');
+  }
+  function limpiar(){timers.forEach(clearTimeout);timers=[];raiz.querySelectorAll('.mo-activo,.mo-activa').forEach(e=>e.classList.remove('mo-activo','mo-activa'));}
+  function marcar(i){
+    const org=ORGS[actual], c=org.camino;
+    raiz.querySelectorAll('.mo-activo').forEach(e=>e.classList.remove('mo-activo'));
+    const g=raiz.querySelector('[data-n="'+c[i]+'"]');if(g)g.classList.add('mo-activo');
+    if(i>0){const a=raiz.querySelector('[data-a="'+c[i-1]+'>'+c[i]+'"]')||raiz.querySelector('[data-a="'+c[i]+'>'+c[i-1]+'"]');if(a)a.classList.add('mo-activa');}
+    leer(i);
+  }
+  function enviar(){
+    limpiar();
+    const c=ORGS[actual].camino;
+    const sinMov=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(sinMov){for(let i=0;i<c.length;i++)marcar(i);return;}
+    c.forEach((_,i)=>timers.push(setTimeout(()=>marcar(i),i*420)));
+  }
+  $('#mo-orgs').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+    $('#mo-orgs').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    limpiar();actual=b.dataset.o;dibujar();
+  }));
+  $('#mo-enviar').addEventListener('click',enviar);
+  dibujar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="04-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  const MODS=['catalogo','pedidos','pagos'];
+  const X={catalogo:110,pedidos:320,pagos:530};
+  const ARCH=[];MODS.forEach(m=>{ARCH.push(m+'/api.py');ARCH.push(m+'/_repositorio.py');});
+  const ORIGINAL=[['pedidos/api.py','pedidos/_repositorio.py'],['pedidos/api.py','catalogo/api.py'],['catalogo/api.py','catalogo/_repositorio.py'],['pagos/api.py','pedidos/api.py'],['pagos/api.py','pagos/_repositorio.py']];
+  let flechas=ORIGINAL.map(a=>a.slice());
+  let aviso='';
+  const mod=f=>f.split('/')[0];
+  const esApi=f=>f.endsWith('/api.py');
+  function pos(f){return [X[mod(f)], esApi(f)?78:190];}
+  function llenar(sel,valor){ARCH.forEach(a=>{const o=document.createElement('option');o.value=a;o.textContent=a;sel.appendChild(o);});sel.value=valor;}
+  llenar($('#fr-origen'),'pagos/api.py');llenar($('#fr-destino'),'pedidos/_repositorio.py');
+  function ciclos(){
+    const v={};
+    flechas.forEach(([a,b])=>{const ma=mod(a),mb=mod(b);if(ma!==mb){v[ma]=v[ma]||[];if(v[ma].indexOf(mb)<0)v[ma].push(mb);}});
+    const hallados=[];
+    function visitar(n,camino){(v[n]||[]).forEach(s=>{
+      if(camino.indexOf(s)>=0){const c=camino.slice(camino.indexOf(s)).concat([s]);
+        const clave=c.slice(0,-1).slice().sort().join();if(!hallados.some(h=>h.slice(0,-1).slice().sort().join()===clave))hallados.push(c);}
+      else visitar(s,camino.concat([s]));});}
+    Object.keys(v).sort().forEach(n=>visitar(n,[n]));
+    return hallados;
+  }
+  function tipo(a,b){if(mod(a)===mod(b))return 'interna';return esApi(b)?'permitida':'prohibida';}
+  function enCiclo(a,b,cs){return cs.some(c=>{for(let i=0;i<c.length-1;i++){if(c[i]===mod(a)&&c[i+1]===mod(b))return true;}return false;});}
+  function el(tag,attrs,padre){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);padre.appendChild(e);return e;}
+  function dibujar(){
+    const svg=$('#fr-svg');svg.textContent='';
+    const defs=el('defs',{},svg);
+    [['ok','var(--good)'],['mal','var(--warm)'],['ci','var(--c-fis)'],['in','var(--muted)']].forEach(([k,c])=>{
+      const m=el('marker',{id:'l042-'+k,viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'5',markerHeight:'5',orient:'auto-start-reverse'},defs);
+      el('path',{d:'M0 0L10 5L0 10z',style:'fill:'+c},m);});
+    MODS.forEach(m=>{
+      const x=X[m];
+      el('rect',{x:x-95,y:14,width:190,height:236,rx:12,class:'fr-mod'},svg);
+      const t=el('text',{x:x,y:36,'text-anchor':'middle',class:'fr-tm'},svg);t.textContent=m==='catalogo'?'catálogo':m;
+      el('rect',{x:x-70,y:58,width:140,height:40,rx:8,class:'fr-api'},svg);
+      const a=el('text',{x:x,y:83,'text-anchor':'middle',class:'fr-t'},svg);a.textContent='api.py';
+      el('rect',{x:x-70,y:170,width:140,height:40,rx:8,class:'fr-int'},svg);
+      const r=el('text',{x:x,y:195,'text-anchor':'middle',class:'fr-t'},svg);r.textContent='_repositorio.py';
+    });
+    const cs=ciclos();
+    const cuenta={};
+    flechas.forEach(([a,b])=>{
+      const k=tipo(a,b);
+      let cls='fr-int-a',mk='in';
+      if(k==='permitida'){cls=enCiclo(a,b,cs)?'fr-ciclo':'fr-ok';mk=cls==='fr-ciclo'?'ci':'ok';}
+      if(k==='prohibida'){cls='fr-mal';mk='mal';}
+      const p=pos(a),q=pos(b);
+      const clave=[mod(a),mod(b)].sort().join();cuenta[clave]=(cuenta[clave]||0)+1;
+      let d;
+      if(mod(a)===mod(b)){
+        const y1=p[1]<q[1]?p[1]+20:p[1]-20, y2=p[1]<q[1]?q[1]-22:q[1]+22;
+        d='M'+p[0]+' '+y1+'L'+q[0]+' '+y2;
+      }else{
+        const dir=q[0]>p[0]?1:-1;
+        const x1=p[0]+dir*70, x2=q[0]-dir*72;
+        const curva=(cuenta[clave]-1)*26*(dir>0?1:-1);
+        const cy=(p[1]+q[1])/2+(p[1]===q[1]?-20-curva:curva);
+        d='M'+x1+' '+p[1]+'Q'+((x1+x2)/2)+' '+cy+' '+x2+' '+q[1];
+      }
+      el('path',{d:d,class:cls,'marker-end':'url(#l042-'+mk+')'},svg);
+    });
+  }
+  function leer(){
+    const cs=ciclos();
+    const lineas=[];let prohibidas=0;
+    lineas.push('Monolito modular: 3 módulos (catalogo, pagos, pedidos)');
+    flechas.forEach(([a,b])=>{if(tipo(a,b)==='permitida')lineas.push('  permitida  '+a+' -> '+b);});
+    flechas.forEach(([a,b])=>{if(tipo(a,b)==='prohibida'){prohibidas++;lineas.push('<span class="fr-p">  PROHIBIDA  '+a+' -> '+b+'  (a '+mod(b)+' solo se entra por '+mod(b)+'/api.py)</span>');}});
+    cs.forEach(c=>lineas.push('<span class="fr-c">  CICLO      '+c.join(' -> ')+'</span>'));
+    lineas.push(prohibidas+' '+(prohibidas===1?'flecha prohibida':'flechas prohibidas')+', '+cs.length+' '+(cs.length===1?'ciclo':'ciclos'));
+    const pasa=!prohibidas&&!cs.length;
+    let html='<div class="fr-lineas">'+lineas.join('\n')+'</div>';
+    html+=pasa?'<span class="ok">La revisión pasa (código 0): las fronteras están sanas.</span>':'<span class="warn">La revisión falla (código 1): la integración continua rechazaría este cambio.</span>';
+    if(aviso)html+='<span>'+aviso+'</span>';
+    $('#fr-out').innerHTML=html;
+  }
+  function pintar(){dibujar();leer();}
+  $('#fr-agregar').addEventListener('click',()=>{
+    const a=$('#fr-origen').value,b=$('#fr-destino').value;
+    if(a===b)aviso='Un archivo no se importa a sí mismo: elige otro destino.';
+    else if(flechas.some(f=>f[0]===a&&f[1]===b))aviso='Esa importación ya existe.';
+    else{flechas.push([a,b]);const k=tipo(a,b);
+      aviso=k==='interna'?'Importar dentro del mismo módulo siempre está permitido: es su interior.':k==='permitida'?'Entra por la puerta pública de '+mod(b)+'.':'Se mete en lo interno de '+mod(b)+': si mañana '+mod(b)+' cambia sus tablas, '+mod(a)+' se rompe sin aviso.';}
+    pintar();
+  });
+  $('#fr-reiniciar').addEventListener('click',()=>{flechas=ORIGINAL.map(x=>x.slice());aviso='';pintar();});
+  pintar();
+})();
+</script>
+</body>
+</html>

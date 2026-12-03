@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arquitecturas distribuidas · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="distribuidas">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 06 DE 25</span><h1>Arquitecturas distribuidas</h1><p class="lede">Tienda Ejemplo crece: más equipos, más pedidos y la necesidad de desplegar pagos sin esperar a que envíos termine lo suyo. Repartir el sistema en servicios resuelve esos problemas y trae otros: la red se cae, las respuestas tardan y los datos dejan de estar de acuerdo al instante. Este capítulo recorre las formas de repartir un backend (SOA y el bus de servicios, microservicios, eventos, CQRS, event sourcing y serverless) con el sistema de pedidos partido en cinco servicios: apaga uno y mira qué se cae, reconstruye el saldo de un pedido desde sus eventos y conoce las ocho falacias que convierten un buen diseño en un monolito distribuido.</p></header>
+<section><h2>Por qué distribuir: equipos, escala y despliegues independientes</h2><div class="prose"><p>El monolito modular del capítulo 4 y el dominio bien protegido del capítulo 5 llevan a Tienda Ejemplo lejos. Pero un día la tienda tiene cuatro equipos tocando el mismo código: uno para pedidos, otro para pagos, otro para envíos y otro para los avisos a las clientas. Cada despliegue es una negociación («no despliegues hoy, que pagos está a medias»), una prueba que falla en envíos frena a todos, y la semana de descuentos el catálogo necesita veinte copias mientras pagos necesita dos. Diego Paz empieza a escuchar la palabra «microservicios» en cada reunión.</p></div><div class="analogia"><b>Imagínalo así</b><p>Un restaurante que se volvió patio de comidas. Antes había una sola cocina; ahora hay cinco locales, cada uno con su cocina, su gente y su horario. La pizzería puede cambiar el menú sin pedirle permiso a la heladería, y si la heladería cierra por mantenimiento, las pizzas siguen saliendo. A cambio, cuando una familia quiere pizza y helado en una sola cuenta, alguien tiene que coordinar dos locales que no comparten caja, y si el mesero que lleva los pedidos se pierde en el pasillo, nadie se entera.</p></div><div class="prose"><p>Una <b>arquitectura distribuida</b> (<i>distributed architecture</i>) reparte el sistema en varios procesos que corren por separado, a menudo en máquinas distintas, y se comunican por la red. Hay tres razones legítimas para pagar ese precio:</p><ul><li><b>Equipos independientes.</b> Melvin Conway observó en 1968 que los sistemas terminan copiando la estructura de comunicación de las organizaciones que los construyen (la <b>ley de Conway</b>, <i>Conway's law</i>). Si cada equipo es dueño de un servicio, puede decidir, probar y desplegar sin coordinarse con los demás en cada cambio.</li><li><b>Escala distinta por parte.</b> El catálogo puede tener veinte copias y pagos dos, cada uno con la máquina que le conviene.</li><li><b>Despliegues y fallas aisladas.</b> Desplegar notificaciones no toca pagos, y una falla en notificaciones no tiene por qué impedir que Renata pague.</li></ul><p>Las tres son razones de <b>organización y operación</b>, no de calidad del código. Un sistema distribuido no es más ordenado que un monolito modular: es el mismo orden, pagado con red. La red tarda, se cae y pierde mensajes; una operación que antes era una transacción ahora cruza tres bases de datos; y un error ya no deja una traza de la pila, sino pedazos en cinco registros. El resto del capítulo recorre las formas de repartir y lo que cobra cada una.</p></div></section>
+<section><h2>SOA y el bus de servicios empresarial (ESB)</h2><div class="prose"><p>La primera gran ola de sistemas repartidos en las empresas se llamó <b>arquitectura orientada a servicios</b> (<i>service-oriented architecture</i>, SOA) y tomó fuerza a fines de los noventa y en la década de 2000. La idea era buena y sigue vigente: cada sistema de la empresa (el de clientes, el de facturación, el de inventario) expone sus capacidades como <b>servicios</b> con un contrato formal, y las aplicaciones nuevas se arman combinando servicios en lugar de reescribirlo todo. El contrato solía ser un documento WSDL y los mensajes, XML sobre SOAP, que el <a href="12-antes-de-rest.html">capítulo 12</a> cuenta con sus razones y sus problemas.</p><p>Para que tantos sistemas viejos se hablaran, la pieza central de muchas implementaciones fue el <b>bus de servicios empresarial</b> (<i>enterprise service bus</i>, ESB): un intermediario por el que pasaban todos los mensajes y que hacía mucho trabajo por su cuenta. Enrutaba (este pedido va a este sistema), transformaba (el XML de ventas al formato de facturación), orquestaba (primero esto, después aquello) y aplicaba seguridad. Productos como MuleSoft, IBM Integration Bus u Oracle Service Bus son ejemplos del mercado.</p></div><figure class="fig fig-comparacion" id="06-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:780px" role="img" aria-label="El bus inteligente contra los extremos inteligentes. A la izquierda, SOA con ESB: cinco sistemas, ventas, pagos, inventario, envíos y avisos, alrededor de un bus grueso en el centro que enruta, transforma, orquesta y aplica reglas, con un equipo de integración al lado; las reglas aparecen en los sistemas y en el bus. A la derecha, microservicios: los cinco servicios del curso, cada uno con su base de datos, conectados por llamadas HTTP directas y por un broker de mensajes delgado que solo transporta; las reglas viven solo en cada servicio. Abajo: extremos inteligentes y tubos tontos.">
+<defs><marker id="f06d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f06d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f06d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f06d1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f06d1-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f06d1-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f06d1-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="10" y="10" width="430" height="360" rx="12" class="caja" style="fill-opacity:.4"/>
+<text x="225" y="36" class="t t-b" text-anchor="middle">SOA con ESB</text>
+<rect x="460" y="10" width="430" height="360" rx="12" class="caja" style="fill-opacity:.4"/>
+<text x="675" y="36" class="t t-b" text-anchor="middle">Microservicios</text>
+<rect x="60" y="172" width="330" height="52" rx="14" class="c-fis"/>
+<text x="225" y="194" class="t t-b" text-anchor="middle">ESB</text>
+<text x="225" y="212" class="t t-xs" text-anchor="middle">enruta · transforma · orquesta · reglas</text>
+<rect x="40" y="70" width="110" height="44" rx="8" class="c-apl"/>
+<text x="95" y="97" class="t t-s t-b" text-anchor="middle">ventas</text>
+<path d="M95 114V170" class="ln" style="stroke-width:3"/>
+<rect x="170" y="70" width="110" height="44" rx="8" class="c-apl"/>
+<text x="225" y="97" class="t t-s t-b" text-anchor="middle">pagos</text>
+<path d="M225 114V170" class="ln" style="stroke-width:3"/>
+<rect x="300" y="70" width="110" height="44" rx="8" class="c-apl"/>
+<text x="355" y="97" class="t t-s t-b" text-anchor="middle">inventario</text>
+<path d="M355 114V170" class="ln" style="stroke-width:3"/>
+<rect x="100" y="282" width="110" height="44" rx="8" class="c-apl"/>
+<text x="155" y="309" class="t t-s t-b" text-anchor="middle">envíos</text>
+<path d="M155 226V280" class="ln" style="stroke-width:3"/>
+<rect x="240" y="282" width="110" height="44" rx="8" class="c-apl"/>
+<text x="295" y="309" class="t t-s t-b" text-anchor="middle">avisos</text>
+<path d="M295 226V280" class="ln" style="stroke-width:3"/>
+<text x="225" y="350" class="t t-s k-warm" text-anchor="middle">reglas en los sistemas y también en el bus</text>
+<text x="390" y="260" class="t t-xs t-m" text-anchor="end">equipo de</text>
+<text x="390" y="272" class="t t-xs t-m" text-anchor="end">integración</text>
+<rect x="462.0" y="60" width="116" height="40" rx="8" class="c-tra"/>
+<text x="520" y="85" class="t t-s t-b t-mono" text-anchor="middle">pedidos</text>
+<path d="M572.0 91v12a11.0 7 0 0 0 22 0v-12" class="c-red"/><ellipse cx="583.0" cy="91" rx="11.0" ry="7" class="c-red"/>
+<rect x="622.0" y="60" width="116" height="40" rx="8" class="c-tra"/>
+<text x="680" y="85" class="t t-s t-b t-mono" text-anchor="middle">pagos</text>
+<path d="M732.0 91v12a11.0 7 0 0 0 22 0v-12" class="c-red"/><ellipse cx="743.0" cy="91" rx="11.0" ry="7" class="c-red"/>
+<rect x="742.0" y="130" width="116" height="40" rx="8" class="c-tra"/>
+<text x="800" y="155" class="t t-s t-b t-mono" text-anchor="middle">inventario</text>
+<path d="M852.0 161v12a11.0 7 0 0 0 22 0v-12" class="c-red"/><ellipse cx="863.0" cy="161" rx="11.0" ry="7" class="c-red"/>
+<rect x="462.0" y="220" width="116" height="40" rx="8" class="c-tra"/>
+<text x="520" y="245" class="t t-s t-b t-mono" text-anchor="middle">envios</text>
+<path d="M572.0 251v12a11.0 7 0 0 0 22 0v-12" class="c-red"/><ellipse cx="583.0" cy="251" rx="11.0" ry="7" class="c-red"/>
+<rect x="632.0" y="220" width="116" height="40" rx="8" class="c-tra"/>
+<text x="690" y="245" class="t t-s t-b t-mono" text-anchor="middle">notificaciones</text>
+<path d="M742.0 251v12a11.0 7 0 0 0 22 0v-12" class="c-red"/><ellipse cx="753.0" cy="251" rx="11.0" ry="7" class="c-red"/>
+<path d="M578 80H618" class="ln" marker-end="url(#f06d1-a)"/>
+<text x="598" y="72" class="t t-xs t-m" text-anchor="middle">HTTP</text>
+<path d="M738 90L770 128" class="ln" marker-end="url(#f06d1-a)"/>
+<rect x="560" y="168" width="200" height="20" rx="10" class="caja" style="fill:var(--paper)"/>
+<text x="660" y="182" class="t t-xs t-m" text-anchor="middle">broker: solo transporta</text>
+<path d="M540 100L600 165" class="ln ln-d" marker-end="url(#f06d1-a)"/>
+<path d="M560 188L530 218" class="ln ln-d" marker-end="url(#f06d1-a)"/>
+<path d="M700 188L700 218" class="ln ln-d" marker-end="url(#f06d1-a)"/>
+<text x="675" y="300" class="t t-s k-enl" text-anchor="middle">las reglas viven solo en cada servicio,</text>
+<text x="675" y="318" class="t t-s k-enl" text-anchor="middle">y cada uno tiene su base</text>
+<rect x="200" y="382" width="500" height="30" rx="8" class="c-tra"/>
+<text x="450" y="402" class="t t-s" text-anchor="middle">«Extremos inteligentes y tubos tontos» (Lewis y Fowler, 2014)</text>
+</svg></div><figcaption><b>El bus inteligente contra los extremos inteligentes.</b> Dos paneles. A la izquierda, SOA con ESB: cinco sistemas (ventas, pagos, inventario, envíos, avisos) alrededor de un bus grueso en el centro, rotulado «ESB: enruta, transforma, orquesta, aplica reglas», con un equipo de integración dibujado al lado; las reglas de negocio aparecen en dos lugares: en los sistemas y en el bus. A la derecha, microservicios: los cinco servicios del curso, cada uno con su base de datos, conectados por flechas finas directas (HTTP) y por un tubo delgado (un broker de mensajes) rotulado «solo transporta»; las reglas viven solo dentro de cada servicio. Abajo, la frase de Lewis y Fowler: «extremos inteligentes y tubos tontos».</figcaption></figure><div class="prose"><p>El ESB resolvió problemas reales de integración, y su versión moderna sobrevive en las plataformas de integración. Pero en muchas empresas se volvió el cuello de botella: un solo componente central del que dependía todo, administrado por un equipo de integración que tenía que intervenir en cada cambio, y con reglas de negocio repartidas entre los sistemas y el bus. Los patrones de integración que sí siguen siendo valiosos (enrutador, traductor, canal) están en el <a href="21-patrones-de-integracion.html">capítulo 21</a>.</p></div></section>
+<section><h2>Microservicios: un servicio por capacidad de negocio y una base de datos por servicio</h2><div class="prose"><p>En marzo de 2014, James Lewis y Martin Fowler publicaron «Microservices», el artículo que fijó el nombre y sus características. Una <b>arquitectura de microservicios</b> (<i>microservices architecture</i>) construye una aplicación como un conjunto de servicios pequeños, cada uno en su propio proceso, que se comunican por mecanismos livianos (HTTP o mensajes) y se despliegan de forma independiente. De sus características, tres separan a los microservicios de la SOA con ESB:</p><ul><li><b>Organizados por capacidad de negocio</b> (<i>organized around business capabilities</i>), no por capa técnica: un servicio de pagos con su equipo completo, no un «equipo de base de datos» que atiende a todos. Son los contextos delimitados del capítulo 5.</li><li><b>Extremos inteligentes y tubos tontos</b> (<i>smart endpoints and dumb pipes</i>): las reglas viven en los servicios; lo que los conecta solo transporta.</li><li><b>Gestión descentralizada de los datos</b>: cada servicio es dueño de sus datos y nadie más entra a su base. El patrón se conoce como <b>una base de datos por servicio</b> (<i>database per service</i>). Si envíos necesita saber el estado de un pedido, se lo pregunta a pedidos por su API o escucha sus eventos; no lee la tabla <code>pedidos</code>.</li></ul><p>En Tienda Ejemplo, el sistema queda en cinco servicios: <code>pedidos</code>, <code>pagos</code>, <code>inventario</code>, <code>envios</code> y <code>notificaciones</code>, más la Pasarela Ejemplo, que es externa. Crear y pagar un pedido pasa por varios: pedidos recibe la orden, le pide a inventario que reserve los productos, le pide a pagos que cobre (y pagos le pide a la pasarela) y, cuando el pago está aprobado, envíos tiene que preparar el paquete y notificaciones tiene que avisarle a Renata.</p></div><figure class="fig fig-arquitectura" id="06-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 460" style="min-width:780px" role="img" aria-label="El mapa del sistema de pedidos en microservicios. Arriba, la web y la app de Tienda Ejemplo entran por un gateway al servicio pedidos. De pedidos salen flechas sólidas, llamadas HTTP que esperan respuesta, hacia inventario para reservar y hacia pagos para cobrar, y de pagos otra hacia la Pasarela Ejemplo, externa. De pedidos sale una flecha punteada hacia un broker de mensajes con el evento PedidoPagado, y del broker salen flechas punteadas hacia envios y notificaciones. Cada servicio tiene su propia base de datos; ninguna flecha cruza hacia la base de otro. Leyenda: sólida, espera la respuesta; punteada, avisa y sigue.">
+<defs><marker id="f06d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f06d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f06d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f06d2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f06d2-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f06d2-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f06d2-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="250" y="14" width="130" height="36" rx="8" class="c-apl"/>
+<text x="315" y="37" class="t t-s t-b" text-anchor="middle">web</text>
+<rect x="400" y="14" width="130" height="36" rx="8" class="c-apl"/>
+<text x="465" y="37" class="t t-s t-b" text-anchor="middle">app</text>
+<rect x="300" y="76" width="180" height="34" rx="8" class="d-inet"/>
+<text x="390" y="98" class="t t-s t-b" text-anchor="middle">gateway (cap. 23)</text>
+<path d="M315 50L360 74" class="ln" marker-end="url(#f06d2-a)"/>
+<path d="M465 50L420 74" class="ln" marker-end="url(#f06d2-a)"/>
+<path d="M390 110V136" class="ln" marker-end="url(#f06d2-a)"/>
+<rect x="315.0" y="138" width="150" height="48" rx="8" class="c-tra"/>
+<text x="390" y="160" class="t t-b t-mono" text-anchor="middle">pedidos</text>
+<text x="390" y="177" class="t t-xs t-m" text-anchor="middle">recibe y coordina</text>
+<path d="M471.0 151v24a15.0 7 0 0 0 30 0v-24" class="c-red"/><ellipse cx="486.0" cy="151" rx="15.0" ry="7" class="c-red"/>
+<rect x="65.0" y="248" width="150" height="48" rx="8" class="c-tra"/>
+<text x="140" y="270" class="t t-b t-mono" text-anchor="middle">inventario</text>
+<text x="140" y="287" class="t t-xs t-m" text-anchor="middle">reserva productos</text>
+<path d="M221.0 261v24a15.0 7 0 0 0 30 0v-24" class="c-red"/><ellipse cx="236.0" cy="261" rx="15.0" ry="7" class="c-red"/>
+<rect x="315.0" y="248" width="150" height="48" rx="8" class="c-tra"/>
+<text x="390" y="270" class="t t-b t-mono" text-anchor="middle">pagos</text>
+<text x="390" y="287" class="t t-xs t-m" text-anchor="middle">cobra y reembolsa</text>
+<path d="M471.0 261v24a15.0 7 0 0 0 30 0v-24" class="c-red"/><ellipse cx="486.0" cy="261" rx="15.0" ry="7" class="c-red"/>
+<rect x="330" y="360" width="130" height="44" rx="8" class="d-inet"/>
+<text x="395" y="380" class="t t-s t-b" text-anchor="middle">Pasarela Ejemplo</text>
+<text x="395" y="396" class="t t-xs t-m" text-anchor="middle">EXTERNA</text>
+<path d="M330 180L170 246" class="ln s-tra" marker-end="url(#f06d2-a)"/>
+<text x="220" y="200" class="t t-xs t-b" text-anchor="middle">reservar</text>
+<path d="M390 186V246" class="ln s-tra" marker-end="url(#f06d2-a)"/>
+<text x="398" y="220" class="t t-xs t-b" text-anchor="start">cobrar</text>
+<path d="M392 296V356" class="ln s-tra" marker-end="url(#f06d2-a)"/>
+<rect x="600" y="146" width="120" height="32" rx="16" class="caja" style="fill:var(--paper)"/>
+<text x="660" y="167" class="t t-s t-b" text-anchor="middle">broker</text>
+<path d="M506 162H596" class="ln ln-d" marker-end="url(#f06d2-a)"/>
+<text x="551" y="154" class="t t-xs t-mono" text-anchor="middle">PedidoPagado</text>
+<rect x="535.0" y="248" width="130" height="48" rx="8" class="c-tra"/>
+<text x="600" y="270" class="t t-b t-mono" text-anchor="middle">envios</text>
+<text x="600" y="287" class="t t-xs t-m" text-anchor="middle">prepara el paquete</text>
+<path d="M671.0 261v24a15.0 7 0 0 0 30 0v-24" class="c-red"/><ellipse cx="686.0" cy="261" rx="15.0" ry="7" class="c-red"/>
+<rect x="705.0" y="248" width="150" height="48" rx="8" class="c-tra"/>
+<text x="780" y="270" class="t t-b t-mono" text-anchor="middle">notificaciones</text>
+<text x="780" y="287" class="t t-xs t-m" text-anchor="middle">avisa a Renata</text>
+<path d="M861.0 261v24a15.0 7 0 0 0 30 0v-24" class="c-red"/><ellipse cx="876.0" cy="261" rx="15.0" ry="7" class="c-red"/>
+<path d="M650 178L612 246" class="ln ln-d" marker-end="url(#f06d2-a)"/>
+<path d="M680 178L760 246" class="ln ln-d" marker-end="url(#f06d2-a)"/>
+<rect x="560" y="360" width="320" height="70" rx="10" class="caja"/>
+<path d="M578 382H640" class="ln s-tra" marker-end="url(#f06d2-a)"/>
+<text x="650" y="386" class="t t-s" text-anchor="start">espera la respuesta</text>
+<path d="M578 410H640" class="ln ln-d" marker-end="url(#f06d2-a)"/>
+<text x="650" y="414" class="t t-s" text-anchor="start">avisa y sigue (evento)</text>
+<text x="140" y="400" class="t t-s t-m" text-anchor="middle">cada servicio, su base:</text>
+<text x="140" y="416" class="t t-s t-m" text-anchor="middle">nadie lee la base de otro</text>
+</svg></div><figcaption><b>El mapa del sistema de pedidos en microservicios.</b> Arriba, la web y la app de Tienda Ejemplo entran por un gateway (capítulo 23) al servicio <code>pedidos</code>. De <code>pedidos</code> salen dos flechas sólidas (llamadas HTTP que esperan respuesta) hacia <code>inventario</code> («reservar») y <code>pagos</code> («cobrar»), y de <code>pagos</code> otra hacia la Pasarela Ejemplo, externa, en gris. De <code>pedidos</code> sale también una flecha punteada hacia un broker de mensajes, con el evento <code>PedidoPagado</code>, y del broker salen flechas punteadas hacia <code>envios</code> y <code>notificaciones</code>. Cada servicio tiene su propio cilindro de base de datos; ninguna flecha cruza hacia la base de otro. A la derecha, la leyenda: sólida, «espera la respuesta»; punteada, «avisa y sigue».</figcaption></figure><div class="prose"><p>Cada flecha sólida del mapa es una dependencia en tiempo real: si el servicio de la punta no responde, el que llama tampoco puede terminar. Y las disponibilidades en serie se multiplican, como enseña <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/09-arquitectura-como-decision.html" target="_blank" rel="noopener">Ingeniería de software, cap. 9</a>: si cada pieza está arriba el 99,5 % del tiempo y «crear y pagar» necesita las seis piezas en cadena (pedidos, inventario, pagos, la pasarela, envíos y notificaciones), el total es 99,5 % elevado a la sexta, 97,04 %. Si envíos y notificaciones se enteran por eventos en lugar de responder en el momento, la cadena queda en cuatro piezas y el total sube a 98,01 %. La mitad de la próxima sección sale de ese número.</p></div><div class="lab" id="06-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El mapa del sistema de pedidos en microservicios: apaga uno y mira qué se cae</h3></div><p class="hint">Apaga servicios con un clic (<code>pedidos</code>, <code>pagos</code>, <code>inventario</code>, <code>envios</code>, <code>notificaciones</code> o la Pasarela Ejemplo) y elige cómo se avisa a envíos y a notificaciones: con llamadas que esperan respuesta o con eventos. El laboratorio marca qué operaciones funcionan, cuáles fallan y cuáles responden dejando eventos pendientes, y calcula la disponibilidad de «crear y pagar un pedido» con cada pieza al 99,5 %. Es simulado y da las mismas cifras que <code>python -m cap06_distribuidas.mapa</code>.</p><style>
+[id="06-lab-1"] .ms-lienzo{border:1px solid var(--line);border-radius:10px;background:var(--card);overflow-x:auto}
+[id="06-lab-1"] .ms-lienzo svg{display:block;width:100%;min-width:540px;height:auto;font-family:var(--f-display)}
+[id="06-lab-1"] .ms-n rect{fill:var(--c-tra-s);stroke:var(--c-tra);stroke-width:1.6}
+[id="06-lab-1"] .ms-n.ms-ext rect{fill:var(--d-inet-s);stroke:var(--d-inet)}
+[id="06-lab-1"] .ms-n.ms-off rect{fill:var(--paper);stroke:var(--warm);stroke-dasharray:5 4}
+[id="06-lab-1"] .ms-n text{fill:var(--ink);font-size:12.5px;font-weight:600;font-family:var(--f-mono)}
+[id="06-lab-1"] .ms-n.ms-off text{fill:var(--muted);text-decoration:line-through}
+[id="06-lab-1"] .ms-s{stroke:var(--c-tra);stroke-width:2;fill:none}
+[id="06-lab-1"] .ms-e{stroke:var(--muted);stroke-width:1.8;fill:none;stroke-dasharray:6 5}
+[id="06-lab-1"] .ms-b rect{fill:var(--paper);stroke:var(--line)}
+[id="06-lab-1"] .ms-b text{fill:var(--muted);font-size:11px}
+[id="06-lab-1"] .ms-tabla{display:grid;gap:4px}
+[id="06-lab-1"] .ms-op{display:grid;grid-template-columns:minmax(0,13em) 6.5em minmax(0,1fr);gap:4px 10px;align-items:baseline;padding:5px 8px;border-radius:6px;border-left:4px solid var(--line);background:var(--card);font-size:.9rem}
+[id="06-lab-1"] .ms-op.ms-funciona{border-left-color:var(--good)}
+[id="06-lab-1"] .ms-op.ms-pendiente{border-left-color:var(--c-fis)}
+[id="06-lab-1"] .ms-op.ms-falla{border-left-color:var(--warm)}
+[id="06-lab-1"] .ms-op b{font-family:var(--f-display)}
+[id="06-lab-1"] .ms-op small{color:var(--muted)}
+@media (max-width:520px){[id="06-lab-1"] .ms-op{grid-template-columns:minmax(0,1fr) auto}[id="06-lab-1"] .ms-op small{grid-column:1/-1}}
+</style>
+<p class="hint">Simulado: no hay red, solo el grafo de quién llama a quién. Cada pieza está arriba el 99,5 % del tiempo, un valor de ejemplo.</p>
+<div class="btns" id="ms-modo" role="group" aria-label="Cómo se avisa a envíos y notificaciones">
+  <button type="button" data-m="sincrono" aria-pressed="true">Llamadas que esperan respuesta</button>
+  <button type="button" data-m="eventos" aria-pressed="false">Eventos por un broker</button>
+</div>
+<div class="btns" id="ms-servs" role="group" aria-label="Apagar o encender servicios">
+  <button type="button" data-s="pedidos" aria-pressed="false">Apagar pedidos</button>
+  <button type="button" data-s="pagos" aria-pressed="false">Apagar pagos</button>
+  <button type="button" data-s="inventario" aria-pressed="false">Apagar inventario</button>
+  <button type="button" data-s="envios" aria-pressed="false">Apagar envios</button>
+  <button type="button" data-s="notificaciones" aria-pressed="false">Apagar notificaciones</button>
+  <button type="button" data-s="pasarela" aria-pressed="false">Apagar la Pasarela Ejemplo</button>
+</div>
+<div class="ms-lienzo"><svg id="ms-svg" viewBox="0 0 620 260" role="img" aria-label="Mapa de los servicios del sistema de pedidos"></svg></div>
+<div class="ms-tabla" id="ms-tabla" aria-live="polite"></div>
+<div class="readout texto" id="ms-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Apaga servicios y mira qué se cae</h3></div><p>Vas a simular el mapa de servicios en los dos modos de comunicación. Necesitas <code>pedidos-ejemplo</code> con su entorno virtual, como en el capítulo 1. Desde la raíz del proyecto:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>.venv\Scripts\activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.mapa --modo sincrono --apagar notificaciones</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.mapa --modo eventos --apagar notificaciones</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.mapa --modo eventos --apagar pasarela</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.mapa --modo sincrono --apagar notificaciones</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.mapa --modo eventos --apagar notificaciones</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.mapa --modo eventos --apagar pasarela</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara la línea de «crear y pagar un pedido» en las dos primeras salidas.</span></li><li><span>Compara la última línea, la de la disponibilidad, en las dos primeras.</span></li><li><span>En la tercera, mira qué operaciones fallan aunque el modo sea con eventos.</span></li></ol><p><b>Qué observar:</b> con notificaciones apagado, el modo síncrono responde <code>falla      no responde notificaciones</code> y el de eventos, <code>pendiente  responde; quedan eventos para notificaciones</code>: la compra se completa y el aviso sale cuando el servicio vuelva. La disponibilidad pasa de <code>97,04 % (6 piezas en serie)</code> a <code>98,01 % (4 piezas en serie)</code>. Con la pasarela apagada, «crear y pagar» y «reembolsar» fallan igual: cobrar necesita una respuesta en el momento, y ningún evento la reemplaza. Para eso están los reintentos y el <i>circuit breaker</i> del <a href="22-resiliencia.html">capítulo 22</a>.</p></div></section>
+<section><h2>Arquitectura orientada a eventos</h2><div class="prose"><p>En la <b>arquitectura orientada a eventos</b> (<i>event-driven architecture</i>), los servicios se comunican publicando <b>eventos</b>: hechos que ya ocurrieron, con nombre en pasado, como <code>PedidoPagado</code> o el <code>PedidoCancelado</code> del capítulo 5. Quien publica no sabe quién escucha ni espera respuesta; un <b>broker de mensajes</b> (<i>message broker</i>) guarda el evento y se lo entrega a cada interesado cuando puede recibirlo.</p></div><div class="analogia"><b>Imagínalo así</b><p>La diferencia entre llamar por teléfono y dejar una nota en el tablero de la cocina. La llamada exige que el otro conteste ahora; si no contesta, no pasó nada. La nota queda ahí: el que llegue más tarde la lee y hace lo suyo. Quien la escribió no tiene que saber cuántos la leerán.</p></div><div class="prose"><p>El cambio es menos técnico de lo que parece: pedidos deja de decir «envíos, prepará el paquete; notificaciones, mandá el correo» (órdenes a destinatarios que conoce) y pasa a decir «el pedido 59521 se pagó» (un hecho para quien le interese). Mañana, el equipo de datos de Natalia Herrera puede suscribirse al mismo evento para su tablero, sin que nadie toque pedidos. Ese desacople en el tiempo y en el conocimiento es lo que subió la disponibilidad del mapa.</p></div><figure class="fig fig-flujo" id="06-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:780px" role="img" aria-label="El pago del pedido 59521 con eventos, como diagrama de secuencia. Participantes: pedidos, pagos, el broker, envios y notificaciones. 1, pedidos llama a pagos y espera: cobrar 173,70 USD. 2, pagos responde aprobado, pago 61561. 3, pedidos publica PedidoPagado con pedidoId 59521 en el broker y responde a Renata sin esperar más. 4, el broker entrega el evento a envios, que prepara el paquete. 5, notificaciones está caído y el evento queda guardado. 6, cuando vuelve, el broker se lo entrega y sale el correo. A la derecha, dos fases: síncrono, Renata espera, pasos 1 a 3; asíncrono, nadie espera, pasos 4 a 6.">
+<defs><marker id="f06d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f06d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f06d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f06d3-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f06d3-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f06d3-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f06d3-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="16" y="14" width="128" height="40" rx="8" class="c-tra"/>
+<text x="80" y="39" class="t t-b t-mono" text-anchor="middle">pedidos</text>
+<path d="M80 54V430" class="vida"/>
+<rect x="166" y="14" width="128" height="40" rx="8" class="c-tra"/>
+<text x="230" y="39" class="t t-b t-mono" text-anchor="middle">pagos</text>
+<path d="M230 54V430" class="vida"/>
+<rect x="326" y="14" width="128" height="40" rx="8" class="caja"/>
+<text x="390" y="39" class="t t-b t-mono" text-anchor="middle">broker</text>
+<path d="M390 54V430" class="vida"/>
+<rect x="486" y="14" width="128" height="40" rx="8" class="c-tra"/>
+<text x="550" y="39" class="t t-b t-mono" text-anchor="middle">envios</text>
+<path d="M550 54V430" class="vida"/>
+<rect x="646" y="14" width="128" height="40" rx="8" class="c-tra"/>
+<text x="710" y="39" class="t t-b t-mono" text-anchor="middle">notificaciones</text>
+<path d="M710 54V430" class="vida"/>
+<path d="M80 96H224" class="ln" marker-end="url(#f06d3-a)"/>
+<text x="155.0" y="88" class="t t-s t-mono" text-anchor="middle">cobrar 173.70 USD</text>
+<circle cx="84.05" cy="84" r="9" class="c-red"/>
+<text x="84.05" y="88" class="t t-s t-b" text-anchor="middle">1</text>
+<path d="M230 138H86" class="ln ln-d" marker-end="url(#f06d3-a)"/>
+<text x="155.0" y="130" class="t t-s t-mono" text-anchor="middle">aprobado · pago 61561</text>
+<circle cx="70.64999999999999" cy="126" r="9" class="c-red"/>
+<text x="70.64999999999999" y="130" class="t t-s t-b" text-anchor="middle">2</text>
+<path d="M80 184H384" class="ln" marker-end="url(#f06d3-a)"/>
+<text x="235.0" y="176" class="t t-s t-mono" text-anchor="middle">PedidoPagado {59521}</text>
+<circle cx="154.0" cy="172" r="9" class="c-red"/>
+<text x="154.0" y="176" class="t t-s t-b" text-anchor="middle">3</text>
+<text x="80" y="214" class="t t-xs t-m" text-anchor="middle">responde a Renata</text>
+<path d="M390 252H544" class="ln" marker-end="url(#f06d3-a)"/>
+<text x="470.0" y="244" class="t t-s t-mono" text-anchor="middle">PedidoPagado</text>
+<circle cx="415.8" cy="240" r="9" class="c-red"/>
+<text x="415.8" y="244" class="t t-s t-b" text-anchor="middle">4</text>
+<text x="550" y="280" class="t t-xs t-m" text-anchor="middle">prepara el paquete</text>
+<rect x="660" y="300" width="100" height="30" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="710" y="320" class="t t-s k-warm t-b" text-anchor="middle">caído</text>
+<path d="M390 316H654" class="ln s-warm ln-d" marker-end="url(#f06d3-r)"/>
+<circle cx="420" cy="304" r="9" class="c-red"/>
+<text x="420" y="308" class="t t-s t-b" text-anchor="middle">5</text>
+<text x="510" y="306" class="t t-xs k-warm" text-anchor="middle">no se entrega</text>
+<text x="390" y="346" class="t t-xs t-m" text-anchor="middle">el evento queda guardado</text>
+<path d="M390 392H704" class="ln" marker-end="url(#f06d3-a)"/>
+<text x="550.0" y="384" class="t t-s t-mono" text-anchor="middle">PedidoPagado (cuando vuelve)</text>
+<circle cx="442.2" cy="380" r="9" class="c-red"/>
+<text x="442.2" y="384" class="t t-s t-b" text-anchor="middle">6</text>
+<text x="710" y="420" class="t t-xs t-m" text-anchor="middle">sale el correo</text>
+<rect x="780" y="70" width="108" height="160" rx="8" class="c-fis"/>
+<text x="834" y="130" class="t t-s t-b" text-anchor="middle">síncrono:</text>
+<text x="834" y="146" class="t t-s t-b" text-anchor="middle">Renata</text>
+<text x="834" y="162" class="t t-s t-b" text-anchor="middle">espera</text>
+<text x="834" y="200" class="t t-xs t-m" text-anchor="middle">pasos 1 a 3</text>
+<rect x="780" y="236" width="108" height="200" rx="8" class="c-enl"/>
+<text x="834" y="310" class="t t-s t-b" text-anchor="middle">asíncrono:</text>
+<text x="834" y="326" class="t t-s t-b" text-anchor="middle">nadie</text>
+<text x="834" y="342" class="t t-s t-b" text-anchor="middle">espera</text>
+<text x="834" y="380" class="t t-xs t-m" text-anchor="middle">pasos 4 a 6</text>
+</svg></div><figcaption><b>El pago del pedido 59521 con eventos.</b> Cinco participantes arriba: <code>pedidos</code>, <code>pagos</code>, el broker, <code>envios</code> y <code>notificaciones</code>, con sus líneas de vida. ① <code>pedidos</code> llama a <code>pagos</code> y espera: «cobrar 173,70 USD». ② <code>pagos</code> responde «aprobado, pago 61561». ③ <code>pedidos</code> publica <code>PedidoPagado {pedidoId: 59521}</code> en el broker y responde a Renata sin esperar más. ④ El broker entrega el evento a <code>envios</code>, que prepara el paquete. ⑤ <code>notificaciones</code> está caído: el evento queda guardado. ⑥ Cuando vuelve, el broker se lo entrega y sale el correo. A la derecha, dos fases: «síncrono: Renata espera» (pasos 1 a 3) y «asíncrono: nadie espera» (pasos 4 a 6).</figcaption></figure><div class="prose"><p>Martin Fowler distinguió en 2017, en «What do you mean by Event-Driven?», varias cosas que se esconden bajo el mismo nombre. En la <b>notificación de evento</b> (<i>event notification</i>), el evento es apenas un aviso («el pedido 59521 se pagó») y quien lo necesita consulta el resto. En la <b>transferencia de estado por eventos</b> (<i>event-carried state transfer</i>), el evento lleva los datos que los demás necesitan (la dirección, las líneas) para que no tengan que preguntar, a cambio de copias de datos en varios servicios. Las otras dos ideas de su lista, CQRS y event sourcing, tienen secciones propias a continuación.</p><p>El precio de los eventos es la <b>consistencia eventual</b> (<i>eventual consistency</i>): durante un rato, los servicios no están de acuerdo. Pagos ya sabe que el pedido está pagado y envíos todavía no. Si nada más falla, terminan de acuerdo; mientras tanto, el sistema tiene que tolerar ese desfase. La teoría de por qué no se puede tener todo a la vez (el teorema CAP y sus parientes) está en <a href="https://aaramirez.github.io/sistemas-distribuidos/temario.html" target="_blank" rel="noopener">Sistemas distribuidos</a>. El broker con confirmaciones, reintentos y cola de mensajes muertos se construye en el <a href="20-mensajeria.html">capítulo 20</a>, y Kafka como plataforma de flujos de datos está en <a href="https://aaramirez.github.io/ingenieria-de-datos/08-streaming.html" target="_blank" rel="noopener">Ingeniería de datos, cap. 8</a>. Y cuando una operación de negocio cruza varios servicios (cobrar, reservar, y deshacer lo hecho si algo falla), hacen falta las sagas del <a href="22-resiliencia.html">capítulo 22</a>.</p></div></section>
+<section><h2>CQRS: separar lecturas y escrituras</h2><div class="prose"><p>Bertrand Meyer propuso en 1988, en <i>Object-Oriented Software Construction</i>, separar los métodos que cambian el estado (<b>comandos</b>) de los que lo consultan (<b>consultas</b>): una pregunta no debería cambiar la respuesta. Greg Young llevó esa idea a la arquitectura a fines de la década de 2000 con el nombre <b>CQRS</b> (<i>Command Query Responsibility Segregation</i>, separación de responsabilidades de comando y consulta): usar <b>modelos distintos para escribir y para leer</b>.</p><p>La razón es que escribir y leer piden cosas opuestas. Para escribir, el modelo tiene que proteger reglas: el agregado <code>Pedido</code> del capítulo 5, que se niega a cancelar un pedido entregado. Para leer, lo que importa es responder rápido preguntas que cruzan muchos datos: «¿cuántos pedidos activos tiene Renata y cuánto pagó en neto?». Forzar al mismo modelo a hacer las dos cosas da agregados llenos de métodos de consulta o consultas que cargan agregados enteros para mostrar dos números.</p><p>Con CQRS, el <b>lado de escritura</b> recibe comandos, aplica las reglas y registra lo que cambió; el <b>lado de lectura</b> mantiene tablas hechas a la medida de cada pantalla, llamadas <b>proyecciones</b> (<i>projections</i>) o modelos de lectura, que se actualizan a partir de los cambios. En el proyecto, <code>cap06_distribuidas/cqrs.py</code> guarda eventos del lado de escritura y un <b>proyector</b> arma la tabla <code>resumen_clientes</code> del lado de lectura.</p></div><figure class="fig fig-flujo" id="06-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:780px" role="img" aria-label="CQRS con el resumen de Renata. Arriba, el lado de escritura: el comando cancelar 60234 entra al agregado Pedido, que aplica la regla y produce los eventos PedidoCancelado y ReembolsoEmitido, guardados en el almacén de eventos. Una flecha punteada baja al proyector: después, no en la misma operación. Abajo, el lado de lectura: el proyector actualiza la tabla resumen_clientes, 1042: 2 pedidos, 0 activos, pagado neto 173,70 USD, y la consulta cómo está Renata la lee directo, sin reglas. Mientras el proyector no corre, la lectura dice 1 activo y 264,50 USD.">
+<defs><marker id="f06d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f06d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f06d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f06d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f06d4-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f06d4-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f06d4-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="10" y="10" width="880" height="170" rx="12" class="c-apl" style="fill-opacity:.35"/>
+<text x="26" y="32" class="t t-xs k-apl" text-anchor="start">LADO DE ESCRITURA · protege las reglas</text>
+<rect x="10" y="230" width="880" height="180" rx="12" class="c-red" style="fill-opacity:.35"/>
+<text x="26" y="252" class="t t-xs k-red" text-anchor="start">LADO DE LECTURA · responde rápido</text>
+<rect x="30" y="70" width="170" height="54" rx="8" class="caja"/>
+<text x="115" y="92" class="t t-xs t-m" text-anchor="middle">comando</text>
+<text x="115" y="110" class="t t-s t-b t-mono" text-anchor="middle">cancelar 60234</text>
+<rect x="270" y="60" width="180" height="74" rx="8" class="c-apl"/>
+<text x="360" y="86" class="t t-s t-b" text-anchor="middle">agregado Pedido</text>
+<text x="360" y="104" class="t t-xs t-m" text-anchor="middle">aplica la regla</text>
+<text x="360" y="120" class="t t-xs t-mono" text-anchor="middle">creado o pagado</text>
+<rect x="520" y="54" width="170" height="86" rx="8" class="c-tra"/>
+<text x="605" y="76" class="t t-xs t-m" text-anchor="middle">eventos</text>
+<text x="605" y="98" class="t t-s t-mono" text-anchor="middle">PedidoCancelado</text>
+<text x="605" y="118" class="t t-s t-mono" text-anchor="middle">ReembolsoEmitido</text>
+<rect x="740" y="64" width="130" height="66" rx="10" class="c-red"/>
+<text x="805" y="92" class="t t-s t-b" text-anchor="middle">almacén de</text>
+<text x="805" y="110" class="t t-s t-b" text-anchor="middle">eventos</text>
+<path d="M200 97H266" class="ln" marker-end="url(#f06d4-a)"/>
+<path d="M450 97H516" class="ln" marker-end="url(#f06d4-a)"/>
+<path d="M690 97H736" class="ln" marker-end="url(#f06d4-a)"/>
+<path d="M805 130C805 200 700 220 640 272" class="ln ln-d" marker-end="url(#f06d4-a)"/>
+<text x="700" y="200" class="t t-xs t-m" text-anchor="end">después, no en la</text>
+<text x="700" y="214" class="t t-xs t-m" text-anchor="end">misma operación</text>
+<rect x="520" y="272" width="150" height="50" rx="8" class="c-red"/>
+<text x="595" y="294" class="t t-s t-b" text-anchor="middle">proyector</text>
+<text x="595" y="311" class="t t-xs t-mono" text-anchor="middle">procesar()</text>
+<rect x="250" y="268" width="230" height="110" rx="8" class="caja"/>
+<text x="365" y="290" class="t t-s t-b t-mono" text-anchor="middle">resumen_clientes</text>
+<text x="270" y="316" class="t t-s t-mono" text-anchor="start">1042 · 2 pedidos · 0 activos</text>
+<text x="270" y="336" class="t t-s t-mono" text-anchor="start">pagado neto 173.70 USD</text>
+<text x="270" y="362" class="t t-xs k-warm" text-anchor="start">antes de proyectar: 1 activo · 264.50</text>
+<path d="M520 297H484" class="ln" marker-end="url(#f06d4-a)"/>
+<rect x="30" y="290" width="170" height="60" rx="8" class="caja"/>
+<text x="115" y="314" class="t t-xs t-m" text-anchor="middle">consulta</text>
+<text x="115" y="332" class="t t-s t-b" text-anchor="middle">¿cómo está Renata?</text>
+<path d="M200 320H246" class="ln s-red" marker-end="url(#f06d4-b)"/>
+<text x="115" y="372" class="t t-xs t-m" text-anchor="middle">lee directo, sin reglas</text>
+<text x="760" y="360" class="t t-s k-warm" text-anchor="middle">desfase = consistencia eventual</text>
+</svg></div><figcaption><b>CQRS con el resumen de Renata.</b> Dos carriles horizontales. Arriba, el lado de escritura: el comando «cancelar 60234» entra al agregado Pedido, que aplica la regla y produce los eventos <code>PedidoCancelado</code> y <code>ReembolsoEmitido</code>, guardados en el almacén de eventos. Una flecha punteada baja al proyector, con el rótulo «después, no en la misma operación». Abajo, el lado de lectura: el proyector actualiza la tabla <code>resumen_clientes</code> (1042: 2 pedidos, 0 activos, pagado neto 173,70 USD), y la consulta «¿cómo está Renata?» la lee directo, sin reglas. Entre los dos carriles, un reloj con la palabra «desfase»: mientras el proyector no corre, la lectura dice 1 activo y 264,50 USD.</figcaption></figure><div class="prose"><p>El dibujo muestra el costo de inmediato: entre la escritura y la proyección hay un desfase, la misma consistencia eventual de los eventos. La práctica de la sección siguiente lo deja ver con números: después de cancelar el 60234, la lectura sigue diciendo «1 activo, pagado neto 264.50 USD» hasta que corre el proyector, y entonces pasa a «0 activos, 173.70 USD». CQRS también se usa <b>dentro</b> de un solo servicio, con comandos, consultas y manejadores separados y una sola base: esa versión, más liviana, está en el <a href="07-patrones-del-backend.html">capítulo 7</a>. Fowler advierte en su artículo de 2011 que, para la mayoría de los sistemas, CQRS agrega complejidad sin beneficio: conviene en las partes donde lectura y escritura son de verdad muy distintas.</p></div></section>
+<section><h2>Event sourcing: guardar los hechos y no solo el estado</h2><div class="prose"><p>La tabla <code>pedidos</code> del capítulo 4 guarda el estado actual: el 60234 está <code>cancelado</code>. ¿Cuándo se pagó? ¿Hubo un pago rechazado antes? ¿Se reembolsó? Esa historia se perdió en cada <code>UPDATE</code>. Martin Fowler describió en diciembre de 2005 la alternativa: <b>event sourcing</b> (<i>event sourcing</i>, a veces traducido como «abastecimiento de eventos»), guardar como fuente de verdad <b>la secuencia de eventos</b> que le pasaron a cada entidad, y obtener el estado <b>reproduciéndolos</b> en orden.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una libreta de banco no guarda «saldo: 0»; guarda cada depósito y cada retiro con su fecha. El saldo se calcula sumando las líneas, y si alguien reclama, la libreta muestra exactamente qué pasó y cuándo. Nadie borra una línea equivocada: se agrega otra que la corrige.</p></div><div class="prose"><p>El <b>almacén de eventos</b> (<i>event store</i>) solo agrega: nunca actualiza ni borra. En el proyecto, <code>cap06_distribuidas/eventos.py</code> guarda cada evento con el pedido, su versión, el tipo, los datos y la hora, y la historia del 60234 es la del capítulo 5 completa:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">Pedido 60234: 5 eventos guardados</span>
+<span class="ln">  v  ocurrido en                 evento               saldo  estado</span>
+<span class="ln">  1  2026-11-03T18:20:00-05:00   PedidoCreado         90.80  creado</span>
+<span class="ln">  2  2026-11-03T18:21:10-05:00   PagoRechazado        90.80  creado</span>
+<span class="ln">  3  2026-11-03T18:22:40-05:00   PagoAprobado          0.00  pagado</span>
+<span class="ln">  4  2026-11-03T18:30:00-05:00   PedidoCancelado     -90.80  cancelado</span>
+<span class="ln">  5  2026-11-03T18:31:15-05:00   ReembolsoEmitido      0.00  cancelado</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El saldo es lo que Renata le debe a la tienda. Después de cancelar es negativo: la tienda le debe 90,80 hasta que sale el reembolso. El estado de cada fila no se guardó en ningún lado: lo calcula <code>aplicar</code>, una función pura que recibe el estado anterior y un evento y devuelve el estado siguiente. Reproducir hasta la versión 3 da el pedido tal como estaba a las 18:22:40: <b>viajar en el tiempo</b> es gratis.</p></div><figure class="fig fig-esquema" id="06-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:780px" role="img" aria-label="El saldo del pedido 60234 reconstruido evento por evento. Arriba, cinco tarjetas en fila, una por evento con su versión y hora: PedidoCreado 90,80 a las 18:20:00, PagoRechazado con tarjeta a las 18:21:10, PagoAprobado con billetera a las 18:22:40, PedidoCancelado a las 18:30:00 y ReembolsoEmitido a las 18:31:15. Debajo, una línea escalonada del saldo con un punto por evento: 90,80; 90,80; 0,00; menos 90,80; 0,00, con la línea del cero y la zona negativa sombreada como la tienda le debe a Renata. Debajo de cada punto, el estado: creado, creado, pagado, cancelado, cancelado.">
+<defs><marker id="f06d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f06d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f06d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f06d5-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f06d5-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f06d5-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f06d5-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="34" y="16" width="152" height="70" rx="8" class="c-tra"/>
+<text x="110" y="36" class="t t-xs t-m" text-anchor="middle">v1 · 18:20:00</text>
+<text x="110" y="56" class="t t-s t-b t-mono" text-anchor="middle">PedidoCreado</text>
+<text x="110" y="74" class="t t-xs" text-anchor="middle">total 90,80</text>
+<rect x="199" y="16" width="152" height="70" rx="8" class="c-tra"/>
+<text x="275" y="36" class="t t-xs t-m" text-anchor="middle">v2 · 18:21:10</text>
+<text x="275" y="56" class="t t-s t-b t-mono" text-anchor="middle">PagoRechazado</text>
+<text x="275" y="74" class="t t-xs" text-anchor="middle">tarjeta</text>
+<rect x="364" y="16" width="152" height="70" rx="8" class="c-tra"/>
+<text x="440" y="36" class="t t-xs t-m" text-anchor="middle">v3 · 18:22:40</text>
+<text x="440" y="56" class="t t-s t-b t-mono" text-anchor="middle">PagoAprobado</text>
+<text x="440" y="74" class="t t-xs" text-anchor="middle">billetera 90,80</text>
+<rect x="529" y="16" width="152" height="70" rx="8" class="c-tra"/>
+<text x="605" y="36" class="t t-xs t-m" text-anchor="middle">v4 · 18:30:00</text>
+<text x="605" y="56" class="t t-s t-b t-mono" text-anchor="middle">PedidoCancelado</text>
+<text x="605" y="74" class="t t-xs" text-anchor="middle">debido → 0</text>
+<rect x="694" y="16" width="152" height="70" rx="8" class="c-tra"/>
+<text x="770" y="36" class="t t-xs t-m" text-anchor="middle">v5 · 18:31:15</text>
+<text x="770" y="56" class="t t-s t-b t-mono" text-anchor="middle">ReembolsoEmitido</text>
+<text x="770" y="74" class="t t-xs" text-anchor="middle">90,80</text>
+<rect x="20" y="250" width="860" height="130" class="c-fis" style="fill-opacity:.25;stroke:none"/>
+<text x="870" y="370" class="t t-xs t-m" text-anchor="end">la tienda le debe a Renata</text>
+<path d="M20 250H880" class="ln" style="stroke-dasharray:4 4"/>
+<text x="26" y="244" class="t t-xs t-m" text-anchor="start">saldo 0</text>
+<path d="M110 150H275V150H440V250H605V350H770V250" class="ln s-tra" style="stroke-width:2.5"/>
+<circle cx="110" cy="150" r="6" class="c-tra"/>
+<text x="120" y="140.12" class="t t-s t-b t-mono" text-anchor="start">90,80</text>
+<text x="110" y="400" class="t t-s t-m" text-anchor="middle">creado</text>
+<circle cx="275" cy="150" r="6" class="c-tra"/>
+<text x="285" y="140.12" class="t t-s t-b t-mono" text-anchor="start">90,80</text>
+<text x="275" y="400" class="t t-s t-m" text-anchor="middle">creado</text>
+<circle cx="440" cy="250" r="6" class="c-tra"/>
+<text x="450" y="240.0" class="t t-s t-b t-mono" text-anchor="start">0,00</text>
+<text x="440" y="400" class="t t-s t-m" text-anchor="middle">pagado</text>
+<circle cx="605" cy="350" r="6" class="c-tra"/>
+<text x="615" y="369.88" class="t t-s t-b t-mono" text-anchor="start">-90,80</text>
+<text x="605" y="400" class="t t-s t-m" text-anchor="middle">cancelado</text>
+<circle cx="770" cy="250" r="6" class="c-tra"/>
+<text x="780" y="240.0" class="t t-s t-b t-mono" text-anchor="start">0,00</text>
+<text x="770" y="400" class="t t-s t-m" text-anchor="middle">cancelado</text>
+<text x="450" y="140" class="t t-s t-b" text-anchor="middle">saldo = debido − pagado</text>
+</svg></div><figcaption><b>El saldo del pedido 60234 reconstruido evento por evento.</b> Arriba, cinco tarjetas en fila, una por evento, con su versión y su hora: PedidoCreado (90,80), PagoRechazado (tarjeta), PagoAprobado (billetera), PedidoCancelado y ReembolsoEmitido. Debajo, una línea escalonada del saldo con un punto por evento: 90,80; 90,80; 0,00; −90,80; 0,00, con la línea del cero marcada y la zona negativa sombreada como «la tienda le debe a Renata». Debajo de cada punto, el estado: creado, creado, pagado, cancelado, cancelado. A la derecha, la fórmula: estado = aplicar(aplicar(aplicar(vacío, e1), e2), e3)…</figcaption></figure><div class="prose"><p>Lo que se gana: una <b>auditoría completa</b> por construcción (cada cambio con su hora), la posibilidad de construir proyecciones nuevas desde el pasado (si mañana alguien pregunta cuántos pagos se rechazan antes de aprobarse, la respuesta está en los eventos de los últimos meses) y un encaje natural con CQRS y con los eventos que se publican a otros servicios. El almacén del proyecto, además, usa <b>control de concurrencia optimista</b> (<i>optimistic concurrency control</i>): agregar un evento exige decir en qué versión estaba el pedido, y si otro proceso escribió antes, falla con <code>ConflictoDeVersion</code> en lugar de pisarlo.</p><p>Lo que se paga: los eventos son para siempre, así que cambiar su forma obliga a convivir con versiones viejas; reproducir miles de eventos se vuelve lento y aparecen las <b>instantáneas</b> (<i>snapshots</i>); consultar «todos los pedidos cancelados» necesita una proyección; y borrar datos personales cuando la ley lo exige choca con un registro que nunca borra. Hay bases especializadas en guardar eventos y frameworks que los traen incorporados, como EventStoreDB o Axon en Java, pero muchos equipos empiezan con una tabla que solo crece, como la del proyecto.</p></div><div class="lab" id="06-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Reconstruye el saldo de un pedido reproduciendo sus eventos</h3></div><p class="hint">Elige el pedido 59521 o el 60234 y mueve el deslizador para reproducir sus eventos hasta una versión. El laboratorio aplica cada evento sobre el estado anterior, dibuja el saldo en una línea escalonada y muestra el estado reconstruido: saldo, total debido, pagado y versión. Con el deslizador en una versión anterior, toca «Agregar un evento con la versión vieja» para ver el conflicto de concurrencia. Las cifras son las de <code>python -m cap06_distribuidas.eventos</code>.</p><style>
+[id="06-lab-2"] .es-lienzo{border:1px solid var(--line);border-radius:10px;background:var(--card);overflow-x:auto}
+[id="06-lab-2"] .es-lienzo svg{display:block;width:100%;min-width:520px;height:auto;font-family:var(--f-display)}
+[id="06-lab-2"] .es-cero{stroke:var(--muted);stroke-dasharray:4 4;stroke-width:1.2}
+[id="06-lab-2"] .es-neg{fill:var(--warm-soft);stroke:none}
+[id="06-lab-2"] .es-linea{stroke:var(--c-tra);stroke-width:2.6;fill:none}
+[id="06-lab-2"] .es-pt{fill:var(--c-tra-s);stroke:var(--c-tra);stroke-width:2}
+[id="06-lab-2"] .es-pt.es-fut{fill:var(--paper);stroke:var(--line)}
+[id="06-lab-2"] .es-t{fill:var(--ink);font-size:12px;font-family:var(--f-mono);font-weight:600}
+[id="06-lab-2"] .es-tm{fill:var(--muted);font-size:11px}
+[id="06-lab-2"] .es-lista{display:grid;gap:3px;font-family:var(--f-mono);font-size:.82rem}
+[id="06-lab-2"] .es-ev{display:grid;grid-template-columns:2.2em minmax(0,13em) minmax(0,1fr) 5.5em;gap:4px 10px;padding:4px 8px;border-radius:6px;background:var(--card);border-left:4px solid var(--c-tra)}
+[id="06-lab-2"] .es-ev.es-fut{opacity:.4;border-left-color:var(--line)}
+[id="06-lab-2"] .es-ev span:last-child{text-align:right}
+@media (max-width:560px){[id="06-lab-2"] .es-ev{grid-template-columns:2.2em minmax(0,1fr) 5em}[id="06-lab-2"] .es-ev .es-hora{display:none}}
+</style>
+<p class="hint">El saldo es lo que Renata le debe a la tienda: debido menos pagado. Las historias son las de <code>cap06_distribuidas/eventos.py</code>.</p>
+<div class="opciones">
+  <label>Pedido
+    <select id="es-pedido"><option value="60234">60234 · Cafetera y olla</option><option value="59521">59521 · Reloj y dos parlantes</option></select>
+  </label>
+</div>
+<div class="ctls"><label class="ctl">Reproducir hasta la versión <output id="es-v-o">5</output><input type="range" id="es-v" min="1" max="5" step="1" value="5"></label></div>
+<div class="btns"><button type="button" id="es-viejo">Agregar un evento con la versión vieja</button></div>
+<div class="es-lienzo"><svg id="es-svg" viewBox="0 0 560 220" role="img" aria-label="El saldo del pedido después de cada evento"></svg></div>
+<div class="es-lista" id="es-lista"></div>
+<div class="readout texto" id="es-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Reproduce los eventos y mira la lectura vieja</h3></div><p>Vas a reconstruir el estado de los dos pedidos desde sus eventos y a ver la consistencia eventual de CQRS. Desde la raíz de <code>pedidos-ejemplo</code>, con el entorno virtual activado:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap06_distribuidas.eventos 60234</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.eventos 60234 --hasta 3</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.eventos 59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap06_distribuidas.cqrs</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera salida, sigue la columna del saldo y explica por qué pasa por un número negativo.</span></li><li><span>Con <code>--hasta 3</code>, lee la última línea: es el pedido como estaba antes de cancelarse.</span></li><li><span>En la salida de <code>cqrs</code>, busca la línea marcada <code>&lt;- vieja</code>.</span></li></ol><p><b>Qué observar:</b> el saldo del 60234 va <code>90.80</code>, <code>90.80</code>, <code>0.00</code>, <code>-90.80</code>, <code>0.00</code>: el pago rechazado no cambia nada y, entre la cancelación y el reembolso, la tienda le debe 90,80 a Renata. Con <code>--hasta 3</code> la última línea dice <code>Estado reconstruido (hasta v3): pagado, saldo 0.00 USD</code>. El 59521 termina <code>entregado, saldo 0.00 USD</code> después de cuatro eventos. En <code>cqrs</code>, después de guardar la cancelación y el reembolso, la lectura sigue en <code>2 pedidos, 1 activo, pagado neto 264.50 USD  &lt;- vieja</code> hasta que el proyector procesa los 2 eventos nuevos y pasa a <code>2 pedidos, 0 activos, pagado neto 173.70 USD</code>.</p></div></section>
+<section><h2>Serverless (FaaS) como arquitectura</h2><div class="prose"><p>En el <a href="03-concurrencia.html">capítulo 3</a>, serverless apareció como modelo de ejecución: una función que nace con cada evento y el arranque en frío que eso cuesta. Aquí interesa como forma de organizar un sistema. Amazon presentó AWS Lambda el 13 de noviembre de 2014, y le siguieron Azure Functions y Google Cloud Functions. En la <b>función como servicio</b> (<i>Function as a Service</i>, FaaS), el equipo escribe funciones pequeñas que se disparan por eventos (una petición HTTP, un mensaje en una cola, un archivo nuevo, una hora del día) y el proveedor se ocupa de los servidores, de escalar de cero a miles de copias y de cobrar solo por el tiempo de ejecución.</p><p>Como arquitectura, serverless es una arquitectura orientada a eventos llevada al extremo: el sistema de pedidos podría ser una función «crear pedido» detrás de un gateway, otra que se dispara con cada <code>PedidoPagado</code> para preparar el envío y otra que manda los avisos. Encaja bien con cargas que suben y bajan mucho (la semana de descuentos) o que pasan horas sin tráfico, y con tareas que reaccionan a eventos. Cobra en tres monedas: el <b>arranque en frío</b> (<i>cold start</i>) en la primera invocación después de un rato sin uso, los <b>límites</b> del proveedor (tiempo máximo por invocación, memoria, conexiones a la base) y la <b>dependencia del proveedor</b> (<i>vendor lock-in</i>): los disparadores, los permisos y los servicios que rodean a las funciones son de cada nube. Y un sistema hecho de cien funciones tiene todos los problemas de los microservicios multiplicados: cada función es una pieza más que desplegar, observar y entender.</p></div></section>
+<section><h2>Las falacias de la computación distribuida y el monolito distribuido</h2><div class="prose"><p>En 1994, L. Peter Deutsch y otros ingenieros de Sun Microsystems reunieron siete suposiciones que todo el que empieza a programar sistemas distribuidos hace sin darse cuenta, y que tarde o temprano le cuestan caro; alrededor de 1997, James Gosling agregó la octava. Son las <b>falacias de la computación distribuida</b> (<i>fallacies of distributed computing</i>):</p><ol class="steps"><li><span>La red es confiable.</span></li><li><span>La latencia es cero.</span></li><li><span>El ancho de banda es infinito.</span></li><li><span>La red es segura.</span></li><li><span>La topología no cambia.</span></li><li><span>Hay un solo administrador.</span></li><li><span>El costo de transporte es cero.</span></li><li><span>La red es homogénea.</span></li></ol><p>Cada una tiene su versión en Tienda Ejemplo. La red no es confiable: la respuesta de la Pasarela Ejemplo puede perderse después de cobrar, y reenviar el pago sin una clave de idempotencia cobra dos veces (<a href="16-idempotencia.html">capítulo 16</a>). La latencia no es cero: una página que antes hacía cinco llamadas de función ahora hace cinco viajes por la red, y en cadena se suman. La topología cambia: los servicios se mueven de máquina en cada despliegue. Las redes por debajo de HTTP están en el curso <a href="https://aaramirez.github.io/telco/" target="_blank" rel="noopener">Cómo funciona un telco</a>.</p><p>Ignorar las falacias produce el peor resultado posible, el <b>monolito distribuido</b> (<i>distributed monolith</i>): un sistema con todos los costos de la distribución y ninguno de sus beneficios. Se reconoce por sus síntomas: servicios que hay que desplegar juntos porque cambiar uno rompe a otro, varios servicios leyendo y escribiendo la misma base de datos, cadenas largas de llamadas síncronas en las que cualquier eslabón caído tumba la operación (el modo síncrono del laboratorio), y equipos que no pueden hacer nada sin coordinarse con otros tres. Es, a la letra, un monolito al que se le agregó la red.</p></div><div class="caso"><b>Un caso real</b><p>Los casos públicos de empresas que pasaron a microservicios y los de empresas que volvieron atrás cuentan la misma historia desde lados opuestos. Shopify, como se vio en el capítulo 4, eligió un monolito modular en lugar de partir su aplicación. Y varios equipos han contado en conferencias y blogs que unieron servicios que se desplegaban siempre juntos: cuando dos servicios cambian en cada <i>pull request</i> y se hablan en cada operación, están pagando la red para comportarse como un módulo. La pregunta que estos casos dejan para Tienda Ejemplo no es «¿monolito o microservicios?», sino «¿qué parte del sistema tiene un equipo, una carga o un ritmo de despliegue tan distinto que vale la pena separarla?». Para la mayoría de las tiendas de su tamaño, la respuesta empieza con pagos y con nada más.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Distribuir solo cuando el costo de la red y la consistencia eventual valen la pena.</b> Repartir un sistema se justifica por equipos que necesitan independencia, partes con escalas distintas y fallas que no deben contagiarse; no hace el código más ordenado. SOA mostró el valor de los servicios con contrato, y el ESB, el riesgo de poner la inteligencia en el tubo. Los microservicios la devolvieron a los extremos: un servicio por capacidad de negocio, con su equipo y su base de datos. Los eventos desacoplan en el tiempo, como mostró la disponibilidad de «crear y pagar», que subió de 97,04 % a 98,01 % al pasar dos avisos a eventos, a cambio de consistencia eventual. CQRS separa el modelo que protege las reglas del que responde preguntas, y event sourcing guarda los hechos, de los que el saldo del 60234 se reconstruye en cualquier momento. Serverless lleva los eventos al extremo. Y las ocho falacias recuerdan que la red no es una llamada de función: quien las ignora construye un monolito distribuido. En el capítulo siguiente, los patrones que se usan dentro de cada servicio: repositorio, Unit of Work, CQRS en pequeño y middleware.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Cuáles son las tres razones legítimas para distribuir un sistema?</summary><p>Equipos que necesitan decidir y desplegar sin coordinarse, partes con necesidades de escala distintas, y fallas o despliegues que no deben afectar al resto. Son razones de organización y operación, no de orden del código.</p></details><details><summary>¿Qué diferencia de fondo hay entre un ESB y los «tubos tontos» de los microservicios?</summary><p>El ESB enruta, transforma y orquesta, y suele terminar con reglas de negocio en el bus; en microservicios las reglas viven en los servicios y lo que los conecta solo transporta.</p></details><details><summary>¿Por qué la disponibilidad de «crear y pagar» sube al pasar envíos y notificaciones a eventos?</summary><p>Porque dejan de estar en la cadena de piezas que tienen que responder en el momento: de seis piezas en serie al 99,5 % (97,04 %) se pasa a cuatro (98,01 %). Si están caídas, el evento espera.</p></details><details><summary>¿Qué es la consistencia eventual y dónde aparece en el capítulo?</summary><p>Que durante un tiempo las partes del sistema no están de acuerdo, y terminan de acuerdo si nada más falla. Aparece entre servicios que se enteran por eventos y entre el lado de escritura y la proyección de CQRS (la lectura «vieja» de 264,50 USD).</p></details><details><summary>¿Por qué el saldo del pedido 60234 llega a −90,80?</summary><p>Porque después de cancelar un pedido pagado, el total debido pasa a cero pero lo pagado sigue en 90,80: la tienda le debe el dinero a Renata hasta que el evento ReembolsoEmitido lo devuelve.</p></details><details><summary>¿Qué síntomas delatan un monolito distribuido?</summary><p>Servicios que se despliegan siempre juntos, varios servicios sobre la misma base de datos, cadenas largas de llamadas síncronas y equipos que no pueden cambiar nada sin coordinarse.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el teorema CAP y qué agrega PACELC sobre la latencia cuando la red funciona bien?<small>Pista: busca «CAP theorem Brewer» y «PACELC Abadi».</small></li><li>¿Qué es la maniobra inversa de Conway (<i>inverse Conway maneuver</i>) y cómo se usa al diseñar equipos?<small>Pista: busca «inverse Conway maneuver Team Topologies».</small></li><li>¿Cómo se versionan los eventos en un sistema con event sourcing cuando cambia su forma?<small>Pista: busca «event versioning upcasting Greg Young».</small></li><li>¿Qué es una malla de servicios (<i>service mesh</i>) y qué problemas de la comunicación entre microservicios resuelve fuera del código?<small>Pista: busca «service mesh sidecar Istio Linkerd».</small></li><li>¿Cómo se borran datos personales en un almacén de eventos que nunca borra, sin romper su historia?<small>Pista: busca «crypto shredding event sourcing GDPR».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://martinfowler.com/articles/microservices.html" target="_blank" rel="noopener">Microservices <small>James Lewis y Martin Fowler (2014), el artículo que fijó el término, en inglés</small></a><a class="vid" href="https://martinfowler.com/articles/201701-event-driven.html" target="_blank" rel="noopener">What do you mean by «Event-Driven»? <small>Martin Fowler (2017) sobre las cuatro ideas detrás de los eventos, en inglés</small></a><a class="vid" href="https://martinfowler.com/bliki/CQRS.html" target="_blank" rel="noopener">CQRS <small>Martin Fowler (2011), con la advertencia de cuándo no usarlo, en inglés</small></a><a class="vid" href="https://martinfowler.com/eaaDev/EventSourcing.html" target="_blank" rel="noopener">Event Sourcing <small>Martin Fowler (2005), en inglés</small></a><a class="vid" href="https://microservices.io/patterns/data/database-per-service.html" target="_blank" rel="noopener">Database per service <small>el patrón explicado por Chris Richardson, en inglés</small></a><a class="vid" href="https://martinfowler.com/articles/serverless.html" target="_blank" rel="noopener">Serverless Architectures <small>Mike Roberts en el sitio de Martin Fowler, ventajas y costos de FaaS, en inglés</small></a><a class="vid" href="https://en.wikipedia.org/wiki/Fallacies_of_distributed_computing" target="_blank" rel="noopener">Fallacies of distributed computing <small>las ocho falacias y su historia, en Wikipedia en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="06-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  const PIEZA=0.995;
+  const OPS={
+    'crear y pagar un pedido':{entrada:'pedidos',llama:['inventario','pagos','pasarela'],avisa:['envios','notificaciones']},
+    'consultar un pedido':{entrada:'pedidos',llama:[],avisa:[]},
+    'seguir un envío':{entrada:'envios',llama:[],avisa:[]},
+    'reembolsar un pago':{entrada:'pagos',llama:['pasarela'],avisa:['notificaciones']}
+  };
+  const NODOS={pedidos:[230,40],inventario:[80,140],pagos:[230,140],pasarela:[230,225],envios:[450,140],notificaciones:[560,225]};
+  let modo='sincrono', apagados=new Set();
+  function cadena(op){const o=OPS[op];const p=[o.entrada].concat(o.llama);return modo==='sincrono'?p.concat(o.avisa):p;}
+  function simular(){
+    const r={};
+    Object.keys(OPS).forEach(op=>{
+      const caidos=cadena(op).filter(s=>apagados.has(s));
+      if(caidos.length){r[op]=['falla','no responde '+caidos.join(', ')];return;}
+      const pend=OPS[op].avisa.filter(s=>apagados.has(s));
+      r[op]=pend.length?['pendiente','responde; quedan eventos para '+pend.join(', ')]:['funciona',''];
+    });
+    return r;
+  }
+  function pct(v){return (v*100).toFixed(2).replace('.',',')+' %';}
+  function el(t,a,p){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e;}
+  function dibujar(){
+    const svg=$('#ms-svg');svg.textContent='';
+    const defs=el('defs',{},svg);
+    [['s','var(--c-tra)'],['e','var(--muted)']].forEach(([k,c])=>{const m=el('marker',{id:'l061-'+k,viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'5',markerHeight:'5',orient:'auto-start-reverse'},defs);el('path',{d:'M0 0L10 5L0 10z',style:'fill:'+c},m);});
+    const S=(a,b)=>el('path',{d:a,class:'ms-s','marker-end':'url(#l061-s)'},svg);
+    S('M200 58L110 120');S('M230 58V120');S('M230 158V205');
+    if(modo==='sincrono'){
+      el('path',{d:'M290 40C400 40 450 70 450 120',class:'ms-s','marker-end':'url(#l061-s)'},svg);
+      el('path',{d:'M290 48C520 48 560 120 560 205',class:'ms-s','marker-end':'url(#l061-s)'},svg);
+      el('path',{d:'M290 145C420 170 500 200 505 210',class:'ms-s','marker-end':'url(#l061-s)'},svg);
+    }else{
+      const g=el('g',{class:'ms-b'},svg);el('rect',{x:400,y:28,width:110,height:26,rx:13},g);const t=el('text',{x:455,y:45,'text-anchor':'middle'},g);t.textContent='broker';
+      el('path',{d:'M290 40H396',class:'ms-e','marker-end':'url(#l061-e)'},svg);
+      el('path',{d:'M450 54V120',class:'ms-e','marker-end':'url(#l061-e)'},svg);
+      el('path',{d:'M490 54C560 80 570 150 562 205',class:'ms-e','marker-end':'url(#l061-e)'},svg);
+      el('path',{d:'M290 145C420 150 450 100 452 60',class:'ms-e','marker-end':'url(#l061-e)'},svg);
+    }
+    Object.keys(NODOS).forEach(n=>{
+      const [x,y]=NODOS[n];const g=el('g',{class:'ms-n'+(n==='pasarela'?' ms-ext':'')+(apagados.has(n)?' ms-off':'')},svg);
+      const w=n==='pasarela'?150:116;el('rect',{x:x-w/2,y:y-18,width:w,height:36,rx:8},g);
+      const t=el('text',{x:x,y:y+4,'text-anchor':'middle'},g);t.textContent=n==='pasarela'?'Pasarela Ejemplo':n;
+    });
+  }
+  function leer(){
+    const r=simular();
+    $('#ms-tabla').innerHTML=Object.keys(r).map(op=>'<div class="ms-op ms-'+r[op][0]+'"><b>'+op+'</b><span>'+r[op][0]+'</span><small>'+r[op][1]+'</small></div>').join('');
+    const op='crear y pagar un pedido', n=cadena(op).length;
+    const l=['<b>Disponibilidad de «'+op+'»: '+pct(Math.pow(PIEZA,n))+'</b>'];
+    l.push(n+' piezas en serie al 99,5 %: '+cadena(op).join(' × ')+'.');
+    l.push(modo==='sincrono'?'Envíos y notificaciones están en la cadena: si cualquiera no responde, la compra falla.':'Envíos y notificaciones salieron de la cadena: si están caídos, el evento espera en el broker.');
+    if(apagados.has('pasarela'))l.push('<span class="warn">Sin la pasarela no se cobra en ningún modo: cobrar necesita una respuesta en el momento.</span>');
+    $('#ms-out').innerHTML=l.map(x=>'<div>'+x+'</div>').join('');
+  }
+  function pintar(){dibujar();leer();}
+  $('#ms-modo').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+    $('#ms-modo').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));modo=b.dataset.m;pintar();}));
+  $('#ms-servs').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+    const s=b.dataset.s;if(apagados.has(s))apagados.delete(s);else apagados.add(s);
+    b.setAttribute('aria-pressed',String(apagados.has(s)));
+    b.textContent=(apagados.has(s)?'Encender ':'Apagar ')+(s==='pasarela'?'la Pasarela Ejemplo':s);
+    pintar();}));
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="06-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  const H={
+    59521:[['PedidoCreado','2026-10-14T19:32:05-05:00',{total:173.70}],['PagoAprobado','2026-10-14T19:35:05-05:00',{monto:173.70,detalle:'pago 61561 · tarjeta'}],['PedidoEnviado','2026-10-15T11:05:00-05:00',{}],['PedidoEntregado','2026-10-17T16:40:00-05:00',{}]],
+    60234:[['PedidoCreado','2026-11-03T18:20:00-05:00',{total:90.80}],['PagoRechazado','2026-11-03T18:21:10-05:00',{monto:90.80,detalle:'pago 61562 · tarjeta'}],['PagoAprobado','2026-11-03T18:22:40-05:00',{monto:90.80,detalle:'pago 61563 · billetera'}],['PedidoCancelado','2026-11-03T18:30:00-05:00',{}],['ReembolsoEmitido','2026-11-03T18:31:15-05:00',{monto:90.80,detalle:'pago 61563'}]]
+  };
+  let aviso='';
+  function aplicar(e,ev){
+    const [t,,d]=ev;
+    if(!e)return {estado:'creado',debido:d.total,pagado:0};
+    const n={estado:e.estado,debido:e.debido,pagado:e.pagado};
+    if(t==='PagoAprobado'){n.estado='pagado';n.pagado+=d.monto;}
+    if(t==='PedidoEnviado')n.estado='enviado';
+    if(t==='PedidoEntregado')n.estado='entregado';
+    if(t==='PedidoCancelado'){n.estado='cancelado';n.debido=0;}
+    if(t==='ReembolsoEmitido')n.pagado-=d.monto;
+    return n;
+  }
+  const f2=v=>(Math.round(v*100)/100).toFixed(2);
+  function estados(h){const r=[];let e=null;h.forEach(ev=>{e=aplicar(e,ev);r.push(e);});return r;}
+  function el(t,a,p){const x=document.createElementNS(NS,t);for(const k in a)x.setAttribute(k,a[k]);p.appendChild(x);return x;}
+  function pintar(){
+    const id=$('#es-pedido').value, h=H[id], es=estados(h), v=+$('#es-v').value;
+    $('#es-v-o').textContent=v;
+    const max=Math.max.apply(null,es.map(e=>Math.abs(e.debido-e.pagado)));
+    const y0=110, k=80/max, paso=(500-60)/(h.length-1);
+    const X=i=>60+i*paso, Y=s=>y0-s*k;
+    const svg=$('#es-svg');svg.textContent='';
+    el('rect',{x:20,y:y0,width:520,height:90,class:'es-neg'},svg);
+    el('path',{d:'M20 '+y0+'H540',class:'es-cero'},svg);
+    const t0=el('text',{x:24,y:y0-6,class:'es-tm'},svg);t0.textContent='saldo 0';
+    const t1=el('text',{x:30,y:y0+40,class:'es-tm'},svg);t1.textContent='la tienda le debe a Renata';
+    let d='';
+    for(let i=0;i<v;i++){const s=es[i].debido-es[i].pagado;d+=(i?'H'+X(i).toFixed(0)+'V':'M'+X(i).toFixed(0)+' ')+Y(s).toFixed(0);}
+    el('path',{d:d,class:'es-linea'},svg);
+    es.forEach((e,i)=>{
+      const s=e.debido-e.pagado;
+      el('circle',{cx:X(i),cy:Y(s),r:6,class:'es-pt'+(i<v?'':' es-fut')},svg);
+      if(i<v){const t=el('text',{x:X(i)+9,y:Y(s)-9,class:'es-t'},svg);t.textContent=f2(s);}
+      const tv=el('text',{x:X(i),y:212,class:'es-tm','text-anchor':'middle'},svg);tv.textContent='v'+(i+1);
+    });
+    $('#es-lista').innerHTML=h.map((ev,i)=>'<div class="es-ev'+(i<v?'':' es-fut')+'"><span>v'+(i+1)+'</span><span>'+ev[0]+'</span><span class="es-hora">'+ev[1].slice(11,19)+(ev[2].detalle?' · '+ev[2].detalle:'')+'</span><span>'+(i<v?f2(es[i].debido-es[i].pagado):'')+'</span></div>').join('');
+    const e=es[v-1];
+    const l=['<b>Estado reconstruido (hasta v'+v+'): '+e.estado+', saldo '+f2(e.debido-e.pagado)+' USD</b>'];
+    l.push('Debido '+f2(e.debido)+' · pagado '+f2(e.pagado)+' · versión '+v+' de '+h.length+'.');
+    if(id==='60234'&&v===4)l.push('Entre la cancelación y el reembolso, la tienda le debe 90,80 a Renata: por eso el saldo es negativo.');
+    if(id==='60234'&&v===2)l.push('El pago rechazado no cambia el saldo, pero queda en la historia: con una tabla de estado se habría perdido.');
+    if(aviso)l.push(aviso);
+    $('#es-out').innerHTML=l.map(x=>'<div>'+x+'</div>').join('');
+  }
+  $('#es-pedido').addEventListener('change',()=>{const n=H[$('#es-pedido').value].length;const r=$('#es-v');r.max=n;r.value=n;aviso='';pintar();});
+  $('#es-v').addEventListener('input',()=>{aviso='';pintar();});
+  $('#es-viejo').addEventListener('click',()=>{
+    const id=$('#es-pedido').value, n=H[id].length, v=+$('#es-v').value;
+    aviso=v<n?'<span class="warn">ConflictoDeVersion: El pedido '+id+' va en la versión '+n+', no en la '+v+'.</span> Leíste el pedido en la versión '+v+' y otro proceso escribió después: el almacén rechaza el evento en lugar de pisar la historia.'
+      :'<span class="ok">Se aceptaría como versión '+(n+1)+'</span>: el pedido seguía en la versión '+n+'. Mueve el deslizador a una versión anterior y vuelve a intentarlo.';
+    pintar();
+  });
+  pintar();
+})();
+</script>
+</body>
+</html>

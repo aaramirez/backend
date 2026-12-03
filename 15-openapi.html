@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Contrato primero · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="openapi">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 15 DE 25</span><h1>Contrato primero con OpenAPI</h1><p class="lede">Una API es una promesa entre equipos: la app promete pedir de cierta forma y el servicio de pedidos promete responder de cierta forma. Mientras esa promesa vive en la cabeza de Diego o en un documento que nadie actualiza, se rompe sin que nadie lo note. Este capítulo la escribe en un formato que leen las personas y las máquinas, OpenAPI 3.1: compara escribir el contrato antes del código con generarlo desde el código, recorre el documento por dentro, reutiliza el sobre y los errores de los lineamientos con referencias, y saca del mismo archivo la documentación navegable, un cliente generado, la validación en el borde, las pruebas de contrato y un detector de cambios que rompen.</p></header>
+<section><h2>Contrato primero frente a código primero</h2><div class="prose"><p>Con los lineamientos del capítulo anterior, la API de pedidos ya tiene reglas claras. Pero cuando el equipo de la app le pregunta a Diego Paz «¿qué campos trae un pago?», él abre su código y busca. Cuando la bodega quiere saber qué códigos de error puede recibir, Diego escribe un correo. Y el día que alguien del equipo de pagos cambia el nombre de un campo «porque se leía mejor», la app instalada en miles de teléfonos empieza a mostrar «NaN USD» en el total, y nadie entiende por qué hasta que alguien compara las respuestas a mano.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en los planos de una casa. Un arquitecto los dibuja antes de que llegue el primer albañil, y todos trabajan con ellos: el electricista sabe dónde van los enchufes sin esperar a que se levanten las paredes, el carpintero corta las puertas a la medida y el inspector compara lo construido con lo dibujado. También se puede hacer al revés: construir primero y dibujar los planos de lo que quedó. Sirve para registrar, pero ya no para coordinar, y lo que el albañil hizo «porque se veía mejor» quedó en el plano como si se hubiera decidido.</p></div><div class="prose"><p>Un <b>contrato de API</b> (<i>API contract</i>) es la descripción precisa de lo que la API acepta y devuelve: sus rutas, sus métodos, sus parámetros, los cuerpos de cada petición y de cada respuesta, y los errores posibles. Hay dos formas de llegar a él:</p><ul><li><b>Contrato primero</b> (<i>contract-first</i>, también <i>design-first</i> o <i>API-first</i>): el equipo escribe el contrato antes que el código, lo discute con quienes lo van a usar, y después el servidor se programa para cumplirlo. El contrato es la fuente; el código lo cumple.</li><li><b>Código primero</b> (<i>code-first</i>): se programa el servidor y el contrato se genera desde el código, con anotaciones o con los tipos del framework. El código es la fuente; el contrato lo describe.</li></ul></div><figure class="fig fig-esquema" id="15-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Contrato primero frente a código primero. Arriba, contrato primero: el equipo de la app, el de pagos y Diego discuten y escriben openapi.json; de ese contrato salen, en paralelo, el servidor que Diego programa y valida contra el contrato, la app que trabaja contra un servidor simulado generado del contrato, y la documentación. El contrato es la fuente; el código lo cumple. Abajo, código primero: Diego programa el servidor con FastAPI; el framework genera el documento OpenAPI desde el código; recién entonces los demás equipos lo ven, y lo que el código hizo sin querer, como un error con otra forma, ya es parte de la API. El código es la fuente; el contrato lo describe. A la derecha, cuándo conviene cada uno: contrato primero cuando varios equipos dependen de la API o es pública; código primero para un servicio interno de un solo equipo que cambia rápido.">
+<defs>
+<marker id="f15d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="30" class="t t-xs t-b k-apl">CONTRATO PRIMERO (DISEÑO PRIMERO)</text>
+<rect x="20" y="42" width="140" height="70" rx="10" class="caja"/>
+<text x="90" y="68" class="t t-s t-b" text-anchor="middle">acordar</text>
+<text x="90" y="86" class="t t-xs t-m" text-anchor="middle">app, pagos, bodega</text>
+<text x="90" y="100" class="t t-xs t-m" text-anchor="middle">y Diego</text>
+<path d="M160 77H196" class="ln" marker-end="url(#f15d1-a)"/>
+<rect x="198" y="42" width="140" height="70" rx="10" class="c-apl"/>
+<text x="268" y="72" class="t t-s t-b k-apl" text-anchor="middle">openapi.json</text>
+<text x="268" y="92" class="t t-xs k-apl" text-anchor="middle">LA FUENTE</text>
+<path d="M338 60H396" class="ln" marker-end="url(#f15d1-a)"/>
+<path d="M338 77H396" class="ln" marker-end="url(#f15d1-a)"/>
+<path d="M338 94H396" class="ln" marker-end="url(#f15d1-a)"/>
+<text x="400" y="64" class="t t-s">el servidor lo cumple (se valida)</text>
+<text x="400" y="81" class="t t-s">la app usa un simulado del contrato</text>
+<text x="400" y="98" class="t t-s">la documentación sale sola</text>
+<text x="400" y="126" class="t t-xs t-m">todo en paralelo, desde el día 1</text>
+<text x="20" y="190" class="t t-xs t-b">CÓDIGO PRIMERO</text>
+<rect x="20" y="202" width="140" height="70" rx="10" class="c-apl"/>
+<text x="90" y="232" class="t t-s t-b k-apl" text-anchor="middle">el código</text>
+<text x="90" y="252" class="t t-xs k-apl" text-anchor="middle">LA FUENTE</text>
+<path d="M160 237H196" class="ln" marker-end="url(#f15d1-a)"/>
+<rect x="198" y="202" width="140" height="70" rx="10" class="caja"/>
+<text x="268" y="228" class="t t-s t-b" text-anchor="middle">FastAPI genera</text>
+<text x="268" y="248" class="t t-xs t-m" text-anchor="middle">el documento</text>
+<text x="268" y="262" class="t t-xs t-m" text-anchor="middle">OpenAPI</text>
+<path d="M338 237H396" class="ln" marker-end="url(#f15d1-a)"/>
+<text x="400" y="232" class="t t-s">los demás equipos lo ven después</text>
+<text x="400" y="252" class="t t-xs t-m">lo que el código hizo sin querer (un 422 con otra</text>
+<text x="400" y="266" class="t t-xs t-m">forma) ya es parte de la API</text>
+<rect x="20" y="304" width="860" height="80" rx="10" class="caja"/>
+<text x="36" y="330" class="t t-s"><tspan class="t-b">Contrato primero</tspan> conviene cuando varios equipos dependen de la API, cuando es pública</text>
+<text x="36" y="348" class="t t-s">o cuando el contrato se discute con alguien que no programa el servidor.</text>
+<text x="36" y="370" class="t t-s"><tspan class="t-b">Código primero</tspan> conviene para un servicio interno de un solo equipo que cambia rápido.</text>
+</svg></div><figcaption><b>Contrato primero frente a código primero.</b> Arriba, contrato primero: la app, pagos, la bodega y Diego acuerdan, escriben <code>openapi.json</code> (resaltado como «la fuente») y de ahí salen, en paralelo desde el día 1, el servidor que se valida contra el contrato, la app que trabaja contra un servidor simulado y la documentación. Abajo, código primero: el código es la fuente, FastAPI genera el documento OpenAPI, los demás equipos lo ven después, y lo que el código hizo sin querer (un 422 con otra forma) ya es parte de la API. Al pie, cuándo conviene cada uno.</figcaption></figure><div class="prose"><p>Las dos funcionan, y la diferencia está en quién se entera y cuándo. Con el contrato primero, el equipo de la app puede empezar el mismo día, contra un servidor simulado que responde con los ejemplos del contrato, sin esperar a que Diego termine. La discusión sobre si un campo se llama <code>total</code> o <code>importe</code> ocurre una vez, en una revisión del contrato, y no en producción. Con el código primero, el contrato nunca está desactualizado, porque sale del código; pero refleja todo lo que el código hace, también lo que nadie decidió.</p><p>El proyecto del curso tiene la prueba. <code>cap15_openapi/codigo_primero.py</code> escribe dos operaciones de la API de pedidos con <b>FastAPI</b>, el framework de Python que genera OpenAPI desde los tipos de Pydantic, y compara lo que genera con el contrato escrito a mano. FastAPI documenta, por su cuenta, un <code>422</code> en cada operación con un esquema propio, <code>HTTPValidationError</code>, cuyo único campo es <code>detail</code>: no es el sobre de errores de los lineamientos. Y no documenta el <code>404</code> del pedido que no existe, porque ese error se lanza adentro de la función y el framework no lo ve. Nada de eso está mal en FastAPI: el contrato generado describe con exactitud lo que el código hace. Para que diga lo que el equipo decidió, hay que decírselo al código (<code>responses=</code> en cada ruta y un manejador propio para los errores de validación).</p><p>Una regla práctica: contrato primero cuando varios equipos dependen de la API, cuando es pública o cuando el contrato se discute con alguien que no programa el servidor; código primero para un servicio interno de un solo equipo que cambia rápido. La API de pedidos, que usan la app, la web y la bodega, va con contrato primero. En el curso <a href="https://aaramirez.github.io/typescript/12-punta-a-punta.html" target="_blank" rel="noopener">TypeScript, cap. 12</a>, la API de la lista de tareas sigue el camino contrario, generando OpenAPI desde los esquemas de Zod, y es una buena comparación.</p></div></section>
+<section><h2>OpenAPI por dentro: rutas, operaciones, esquemas y componentes</h2><div class="prose"><p><b>OpenAPI</b> (<i>OpenAPI Specification</i>, OAS) es el formato estándar para escribir ese contrato, en JSON o en YAML. Nació en 2011 como <b>Swagger</b>, creado por Tony Tam en la empresa Wordnik. En noviembre de 2015 la especificación pasó a la <b>OpenAPI Initiative</b>, dentro de la Linux Foundation, y tomó su nombre actual; «Swagger» quedó como la marca de un grupo de herramientas. La versión 3.0 es de 2017. La 3.1.0, de febrero de 2021, adoptó por completo <b>JSON Schema</b> (<i>JSON Schema</i>, el estándar para describir la forma de un documento JSON), y la 3.1.1, de octubre de 2024, corrigió y aclaró su texto. La 3.2.0 salió en septiembre de 2025. El contrato de la API de pedidos usa la 3.1.1, igual que el de TypeScript.</p></div><figure class="fig fig-esquema" id="15-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Un documento OpenAPI por dentro, como un árbol. En la raíz, openapi con la versión 3.1.1. De ahí salen info, con el título y la versión de la API, 1.0.0; servers, con la dirección base http://localhost:8000/api/v1; paths, las rutas; y components, lo reutilizable. Dentro de paths, la ruta /pedidos/{pedidoId}, con sus parameters comunes y la operación get, que tiene operationId obtenerPedido, summary y responses: la 200 con su contenido application/json y su esquema, y la 404. Dentro de components: schemas, como Pedido, Dinero y Error; responses, como NoEncontrado; parameters, como PedidoId; y headers, como XTraceId. Flechas punteadas van desde la operación hasta components: es donde apuntan los $ref.">
+<defs>
+<marker id="f15d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="20" width="200" height="40" rx="8" class="caja"/>
+<text x="34" y="45" class="t t-s t-mono">openapi: <tspan class="t-b">3.1.1</tspan></text>
+<path d="M40 60V420" class="ln"/>
+<path d="M40 92H64" class="ln"/>
+<rect x="64" y="76" width="300" height="32" rx="6" class="caja"/>
+<text x="76" y="97" class="t t-s t-mono">info: title, version 1.0.0</text>
+<path d="M40 132H64" class="ln"/>
+<rect x="64" y="116" width="300" height="32" rx="6" class="caja"/>
+<text x="76" y="137" class="t t-s t-mono">servers: …:8000/api/v1</text>
+<path d="M40 172H64" class="ln"/>
+<rect x="64" y="156" width="110" height="32" rx="6" class="c-apl"/>
+<text x="76" y="177" class="t t-s t-mono t-b k-apl">paths</text>
+<path d="M90 188V340" class="ln"/>
+<path d="M90 212H112" class="ln"/>
+<text x="116" y="216" class="t t-s t-mono">/pedidos/{pedidoId}</text>
+<path d="M130 222V340" class="ln"/>
+<path d="M130 242H150" class="ln"/>
+<text x="154" y="246" class="t t-s t-mono">parameters: [PedidoId]</text>
+<path d="M130 272H150" class="ln"/>
+<rect x="150" y="258" width="240" height="96" rx="6" class="caja"/>
+<text x="160" y="276" class="t t-s t-mono t-b">get</text>
+<text x="160" y="294" class="t t-xs t-mono">operationId: obtenerPedido</text>
+<text x="160" y="310" class="t t-xs t-mono">summary: Devuelve un pedido</text>
+<text x="160" y="326" class="t t-xs t-mono">responses: 200 → application/json</text>
+<text x="160" y="342" class="t t-xs t-mono">           404</text>
+<path d="M40 400H64" class="ln"/>
+<rect x="64" y="384" width="150" height="32" rx="6" class="c-apl"/>
+<text x="76" y="405" class="t t-s t-mono t-b k-apl">components</text>
+<rect x="470" y="76" width="410" height="340" rx="10" class="c-apl"/>
+<text x="486" y="102" class="t t-xs t-b k-apl">COMPONENTS: LO QUE SE REUTILIZA</text>
+<rect x="486" y="116" width="378" height="64" rx="8" class="caja"/>
+<text x="498" y="138" class="t t-s t-mono t-b">schemas</text>
+<text x="498" y="160" class="t t-xs t-mono">Pedido · Dinero · Pago · Error · Meta · …</text>
+<rect x="486" y="190" width="378" height="64" rx="8" class="caja"/>
+<text x="498" y="212" class="t t-s t-mono t-b">responses</text>
+<text x="498" y="234" class="t t-xs t-mono">NoEncontrado · Conflicto · NoProcesable · …</text>
+<rect x="486" y="264" width="180" height="64" rx="8" class="caja"/>
+<text x="498" y="286" class="t t-s t-mono t-b">parameters</text>
+<text x="498" y="308" class="t t-xs t-mono">PedidoId · PagoId</text>
+<rect x="684" y="264" width="180" height="64" rx="8" class="caja"/>
+<text x="696" y="286" class="t t-s t-mono t-b">headers</text>
+<text x="696" y="308" class="t t-xs t-mono">XTraceId · Location</text>
+<text x="486" y="360" class="t t-xs t-m">22 esquemas en el contrato de pedidos;</text>
+<text x="486" y="376" class="t t-xs t-m">cada uno se escribe una vez y se usa en muchas</text>
+<text x="486" y="392" class="t t-xs t-m">operaciones</text>
+<path d="M390 320C430 320 440 150 482 150" class="ln ln-d" marker-end="url(#f15d2-a)"/>
+<path d="M390 342C440 342 440 222 482 222" class="ln ln-d" marker-end="url(#f15d2-a)"/>
+<path d="M330 246C420 246 420 296 482 296" class="ln ln-d" marker-end="url(#f15d2-a)"/>
+<text x="400" y="440" class="t t-xs t-m">las flechas punteadas son los $ref</text>
+</svg></div><figcaption><b>Un documento OpenAPI por dentro.</b> A la izquierda, un árbol: la raíz <code>openapi: 3.1.1</code>, de la que cuelgan <code>info</code> (título y versión 1.0.0), <code>servers</code> (la dirección base con <code>/api/v1</code>), <code>paths</code> y <code>components</code>. Dentro de <code>paths</code>, la ruta <code>/pedidos/{pedidoId}</code>, con sus <code>parameters</code> comunes y la operación <code>get</code> (<code>operationId: obtenerPedido</code>, <code>summary</code> y <code>responses</code> con la 200 y la 404). A la derecha, la caja de <code>components</code> con sus cuatro cajones: <code>schemas</code> (Pedido, Dinero, Pago, Error, Meta…), <code>responses</code> (NoEncontrado, Conflicto, NoProcesable…), <code>parameters</code> (PedidoId, PagoId) y <code>headers</code> (XTraceId, Location). Flechas punteadas van de la operación a los componentes: son las referencias.</figcaption></figure><div class="prose"><p>El contrato de la API de pedidos está en <code>cap15_openapi/openapi.json</code>, con 5 rutas, 7 operaciones y 22 esquemas. Sus partes, de arriba abajo:</p><ul><li><b><code>openapi</code></b> dice qué versión de la especificación se usa.</li><li><b><code>info</code></b> tiene el título y la <b>versión del contrato</b> (<code>1.0.0</code>), que no es la de la ruta: la ruta lleva solo el número mayor (<code>v1</code>); el contrato puede ir por la 1.3.0 mientras siga siendo compatible.</li><li><b><code>servers</code></b> da la dirección base: <code>http://localhost:8000/api/v1</code>. Las rutas se escriben a partir de ahí.</li><li><b><code>paths</code></b> tiene una entrada por <b>ruta</b> (<code>/pedidos/{pedidoId}</code>), y dentro, una <b>operación</b> (<i>operation</i>) por método: <code>get</code>, <code>post</code>. Cada operación tiene un <code>operationId</code> único (<code>obtenerPedido</code>), que los generadores usan como nombre de función, un <code>summary</code>, sus <code>parameters</code> (en la ruta, en la consulta o en una cabecera), su <code>requestBody</code> si recibe un cuerpo, y sus <code>responses</code>, una por código de estado.</li><li><b><code>components</code></b> guarda lo que se reutiliza: esquemas, respuestas, parámetros y cabeceras.</li></ul><p>Así se ve la operación que devuelve un pedido. El proyecto guarda el contrato en JSON, porque Python lo lee sin instalar nada; los fragmentos se muestran en YAML, que es lo mismo con menos llaves y comillas, y lo que la mayoría de los equipos escribe a mano:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">paths:</span>
+<span class="ln">  /pedidos/{pedidoId}:</span>
+<span class="ln">    parameters:</span>
+<span class="ln">      - $ref: "#/components/parameters/PedidoId"</span>
+<span class="ln">    get:</span>
+<span class="ln">      operationId: obtenerPedido</span>
+<span class="ln">      tags: [pedidos]</span>
+<span class="ln">      summary: Devuelve un pedido</span>
+<span class="ln">      responses:</span>
+<span class="ln">        "200":</span>
+<span class="ln">          description: El pedido</span>
+<span class="ln">          headers:</span>
+<span class="ln">            X-Trace-Id:</span>
+<span class="ln">              $ref: "#/components/headers/XTraceId"</span>
+<span class="ln">          content:</span>
+<span class="ln">            application/json:</span>
+<span class="ln">              schema:</span>
+<span class="ln">                $ref: "#/components/schemas/RespuestaPedido"</span>
+<span class="ln">        "404":</span>
+<span class="ln">          $ref: "#/components/responses/NoEncontrado"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y así el esquema del dinero, en JSON Schema. Fíjate que el contrato no dice solo «texto»: el patrón exige dos decimales, como piden los lineamientos.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">components:</span>
+<span class="ln">  schemas:</span>
+<span class="ln">    Dinero:</span>
+<span class="ln">      type: object</span>
+<span class="ln">      description: Un monto con su moneda. El monto es texto decimal, nunca un número de coma flotante.</span>
+<span class="ln">      required: [monto, moneda]</span>
+<span class="ln">      properties:</span>
+<span class="ln">        monto:   {type: string, pattern: "^-?[0-9]+\\.[0-9]{2}$", examples: ["173.70"]}</span>
+<span class="ln">        moneda:  {type: string, pattern: "^[A-Z]{3}$", examples: ["USD"]}</span>
+<span class="ln">      additionalProperties: false</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>required</code> lista los campos obligatorios, <code>additionalProperties: false</code> prohíbe campos que el contrato no nombra, y <code>examples</code> da valores de muestra que la documentación y los servidores simulados usan. Un detalle de la versión 3.1: un campo que puede ser nulo se escribe como en JSON Schema, con una lista de tipos (<code>type: [string, "null"]</code>, como <code>siguienteCursor</code> en el esquema <code>Meta</code>), y ya no con el <code>nullable: true</code> de la 3.0.</p></div><div class="lab" id="15-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Editor de OpenAPI con vista previa: escribe el contrato de pedidos y mira la documentación</h3></div><p class="hint">A la izquierda, una versión corta del contrato de pedidos en YAML, que puedes editar; a la derecha, la documentación que sale de él, con cada operación, sus parámetros, su cuerpo y sus respuestas, y los esquemas con sus campos obligatorios marcados con asterisco. Debajo, los problemas que detendrían a un generador. Prueba las variantes: agregar la operación de pago, romper una referencia, olvidar declarar el parámetro de la ruta o dejar una operación sin respuestas.</p><style>
+[id="15-lab-1"] .r15a-pres{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+[id="15-lab-1"] .r15a-par{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;align-items:start}
+[id="15-lab-1"] textarea{width:100%;box-sizing:border-box;min-height:420px;font:400 .78rem/1.45 var(--f-mono);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);resize:vertical;font-variant-ligatures:none;tab-size:2}
+[id="15-lab-1"] .r15a-doc{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0;max-height:560px;overflow:auto}
+[id="15-lab-1"] .r15a-doc h4{margin:0 0 2px;font:700 1rem var(--f-display)}
+[id="15-lab-1"] .r15a-doc h5{margin:14px 0 6px;font:700 .72rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+[id="15-lab-1"] .r15a-sub{font:400 .8rem var(--f-mono);color:var(--muted);overflow-wrap:anywhere}
+[id="15-lab-1"] .r15a-op{border:1.5px solid var(--line);border-radius:8px;margin:6px 0;overflow:hidden}
+[id="15-lab-1"] .r15a-cab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px;background:var(--paper)}
+[id="15-lab-1"] .r15a-m{font:700 .72rem var(--f-mono);padding:2px 7px;border-radius:5px;color:#fff;min-width:44px;text-align:center}
+[id="15-lab-1"] .r15a-m.get{background:var(--c-tra)} [id="15-lab-1"] .r15a-m.post{background:var(--c-apl)} [id="15-lab-1"] .r15a-m.otro{background:var(--muted)}
+[id="15-lab-1"] .r15a-ruta{font:600 .8rem var(--f-mono);overflow-wrap:anywhere}
+[id="15-lab-1"] .r15a-cuerpo{padding:6px 10px;font:400 .8rem/1.45 var(--f-body)}
+[id="15-lab-1"] .r15a-cuerpo code{font-size:.74rem}
+[id="15-lab-1"] .r15a-resp{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+[id="15-lab-1"] .r15a-resp span{font:600 .72rem var(--f-mono);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+[id="15-lab-1"] .r15a-resp span.e2{border-color:var(--good);color:var(--good)} [id="15-lab-1"] .r15a-resp span.e4{border-color:var(--warm);color:var(--warm)}
+[id="15-lab-1"] .r15a-esq{font:400 .76rem/1.5 var(--f-mono);margin:4px 0 8px;overflow-wrap:anywhere}
+[id="15-lab-1"] .r15a-esq b{font-weight:700}
+[id="15-lab-1"] .r15a-err{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px}
+[id="15-lab-1"] .r15a-err li{border-left:3px solid var(--warm);padding:3px 8px;font:400 .8rem/1.4 var(--f-body);background:var(--warm-soft);border-radius:0 6px 6px 0}
+[id="15-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Escribe el contrato en YAML (a la izquierda) y mira la documentación que sale de él (a la derecha). El editor entiende un subconjunto de YAML: claves, listas con guion, listas entre corchetes y texto entre comillas.</p>
+<div class="r15a-pres btns" id="r15a-pres" role="group" aria-label="Variantes del contrato"></div>
+<div class="r15a-par">
+  <div><label for="r15a-src" class="hint">openapi.yaml</label><textarea id="r15a-src" spellcheck="false" wrap="off"></textarea></div>
+  <div class="r15a-doc" id="r15a-doc" aria-live="polite"></div>
+</div>
+<div class="readout texto" id="r15a-out"></div></div></section>
+<section><h2>Reutilizar el sobre y los errores con <code>$ref</code></h2><div class="prose"><p>Las siete operaciones de la API de pedidos responden errores, y todos tienen la misma forma: <code>{"error": {"codigo", "mensaje", "detalles"}, "traceId"}</code>. Escribir ese esquema siete veces sería invitar a que una de las copias quede distinta. OpenAPI resuelve la repetición con <b>referencias</b>: un objeto con una sola clave, <code>$ref</code>, cuyo valor es la dirección de otra parte del documento. La dirección es un <b>puntero JSON</b> (<i>JSON Pointer</i>, <a href="https://www.rfc-editor.org/rfc/rfc6901" target="_blank" rel="noopener">RFC 6901</a>): <code>#</code> es la raíz del documento y cada <code>/</code> baja un nivel, así que <code>#/components/schemas/Error</code> es el esquema <code>Error</code> dentro de <code>components</code>.</p><p>El contrato usa referencias en tres niveles:</p><ol class="steps"><li><span><b>Un esquema para el error.</b> <code>Error</code> se define una sola vez, con su patrón de kebab-case para <code>codigo</code> y su <code>traceId</code> de 16 caracteres hexadecimales.</span></li><li><span><b>Una respuesta por tipo de error.</b> <code>components/responses</code> tiene <code>NoEncontrado</code>, <code>Conflicto</code>, <code>NoProcesable</code>, <code>PeticionInvalida</code> y <code>TipoNoSoportado</code>: cada una con su descripción, la cabecera <code>X-Trace-Id</code> y el esquema <code>Error</code>. Una operación que puede responder 404 escribe una línea que apunta a <code>NoEncontrado</code>.</span></li><li><span><b>Un esquema por respuesta de éxito.</b> El sobre <code>data</code> envuelve cosas distintas en cada operación, así que no puede ser un solo esquema. El contrato define uno por forma: <code>RespuestaPedido</code> es <code>data</code> con un <code>Pedido</code> adentro, <code>RespuestaPago</code> es <code>data</code> con un <code>Pago</code>, <code>ListaPedidos</code> es <code>data</code> con un arreglo de pedidos más <code>meta</code>. Cada uno, a su vez, apunta a los esquemas de adentro.</span></li></ol><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">components:</span>
+<span class="ln">  schemas:</span>
+<span class="ln">    RespuestaPedido:</span>
+<span class="ln">      type: object</span>
+<span class="ln">      required: [data]</span>
+<span class="ln">      properties:</span>
+<span class="ln">        data:</span>
+<span class="ln">          $ref: "#/components/schemas/Pedido"</span>
+<span class="ln">      additionalProperties: false</span>
+<span class="ln">  responses:</span>
+<span class="ln">    NoEncontrado:</span>
+<span class="ln">      description: El recurso no existe</span>
+<span class="ln">      headers:</span>
+<span class="ln">        X-Trace-Id:</span>
+<span class="ln">          $ref: "#/components/headers/XTraceId"</span>
+<span class="ln">      content:</span>
+<span class="ln">        application/json:</span>
+<span class="ln">          schema:</span>
+<span class="ln">            $ref: "#/components/schemas/Error"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-esquema" id="15-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Reutilizar el sobre y los errores con $ref. A la izquierda, cuatro operaciones del contrato: obtenerPedido, crearPedido, pagarPedido y cancelarPedido. Sus respuestas de error, 404, 409 y 422, apuntan a una sola respuesta reutilizable en components, NoEncontrado, Conflicto o NoProcesable, y las tres apuntan a un solo esquema, Error, con error.codigo en kebab-case, error.mensaje, error.detalles y traceId. Sus respuestas de éxito apuntan a RespuestaPedido, que es data más Pedido, y a RespuestaPago, que es data más Pago. Pedido y Pago, a su vez, apuntan a Dinero tres veces: total, precioUnitario y monto. Al pie: si mañana el error gana un campo, se cambia en un lugar y llega a las siete operaciones.">
+<defs>
+<marker id="f15d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f15d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<text x="20" y="28" class="t t-xs t-b t-m">OPERACIONES</text>
+<rect x="20" y="40" width="170" height="40" rx="8" class="caja"/><text x="32" y="65" class="t t-s t-mono">obtenerPedido</text>
+<rect x="20" y="96" width="170" height="40" rx="8" class="caja"/><text x="32" y="121" class="t t-s t-mono">crearPedido</text>
+<rect x="20" y="152" width="170" height="40" rx="8" class="caja"/><text x="32" y="177" class="t t-s t-mono">pagarPedido</text>
+<rect x="20" y="208" width="170" height="40" rx="8" class="caja"/><text x="32" y="233" class="t t-s t-mono">cancelarPedido</text>
+<text x="300" y="28" class="t t-xs t-b t-m">COMPONENTS/RESPONSES</text>
+<rect x="300" y="190" width="170" height="34" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="312" y="212" class="t t-s t-mono">NoEncontrado</text>
+<rect x="300" y="234" width="170" height="34" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="312" y="256" class="t t-s t-mono">Conflicto</text>
+<rect x="300" y="278" width="170" height="34" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="312" y="300" class="t t-s t-mono">NoProcesable</text>
+<path d="M190 66C240 66 250 200 296 204" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d3-w)"/>
+<path d="M190 176C240 176 250 246 296 248" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d3-w)"/>
+<path d="M190 122C250 122 250 290 296 292" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d3-w)"/>
+<path d="M190 232C240 232 250 210 296 210" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d3-w)"/>
+<text x="560" y="28" class="t t-xs t-b t-m">COMPONENTS/SCHEMAS</text>
+<rect x="560" y="212" width="320" height="96" rx="10" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="574" y="234" class="t t-s t-mono t-b">Error</text>
+<text x="574" y="254" class="t t-xs t-mono">error: {codigo, mensaje, detalles?}</text>
+<text x="574" y="270" class="t t-xs t-mono">traceId</text>
+<text x="574" y="292" class="t t-xs t-m">codigo con el patrón kebab-case</text>
+<path d="M470 207H556" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d3-w)"/>
+<path d="M470 251H556" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d3-w)"/>
+<path d="M470 295H556" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d3-w)"/>
+<rect x="300" y="44" width="170" height="34" rx="8" class="c-apl"/><text x="312" y="66" class="t t-s t-mono">RespuestaPedido</text>
+<rect x="300" y="100" width="170" height="34" rx="8" class="c-apl"/><text x="312" y="122" class="t t-s t-mono">RespuestaPago</text>
+<path d="M190 58H296" class="ln" marker-end="url(#f15d3-a)"/>
+<path d="M190 112C240 112 250 66 296 64" class="ln" marker-end="url(#f15d3-a)"/>
+<path d="M190 166C240 166 250 120 296 118" class="ln" marker-end="url(#f15d3-a)"/>
+<rect x="560" y="40" width="150" height="40" rx="8" class="c-apl"/><text x="572" y="58" class="t t-s t-mono">Pedido</text><text x="572" y="73" class="t t-xs t-m">dentro de data</text>
+<rect x="560" y="100" width="150" height="40" rx="8" class="c-apl"/><text x="572" y="118" class="t t-s t-mono">Pago</text><text x="572" y="133" class="t t-xs t-m">dentro de data</text>
+<rect x="760" y="70" width="120" height="44" rx="8" class="caja"/><text x="772" y="90" class="t t-s t-mono t-b">Dinero</text><text x="772" y="106" class="t t-xs t-mono">monto, moneda</text>
+<path d="M470 61H556" class="ln" marker-end="url(#f15d3-a)"/>
+<path d="M470 117H556" class="ln" marker-end="url(#f15d3-a)"/>
+<path d="M710 54C735 54 735 82 756 84" class="ln" marker-end="url(#f15d3-a)"/>
+<path d="M710 120C735 120 735 102 756 100" class="ln" marker-end="url(#f15d3-a)"/>
+<text x="716" y="44" class="t t-xs t-m">total, precioUnitario</text>
+<text x="716" y="156" class="t t-xs t-m">monto</text>
+<rect x="20" y="340" width="860" height="72" rx="10" class="caja"/>
+<text x="36" y="366" class="t t-s t-b">Se escribe una vez y se usa en todas partes.</text>
+<text x="36" y="388" class="t t-s t-m">Si mañana el error gana un campo, se cambia en un solo lugar y llega a las siete operaciones del contrato.</text>
+</svg></div><figcaption><b>Reutilizar el sobre y los errores con referencias.</b> A la izquierda, cuatro operaciones: <code>obtenerPedido</code>, <code>crearPedido</code>, <code>pagarPedido</code> y <code>cancelarPedido</code>. Sus errores (flechas naranjas) apuntan a tres respuestas reutilizables, <code>NoEncontrado</code>, <code>Conflicto</code> y <code>NoProcesable</code>, que apuntan las tres a un solo esquema, <code>Error</code>. Sus éxitos apuntan a <code>RespuestaPedido</code> y <code>RespuestaPago</code>, que apuntan a <code>Pedido</code> y <code>Pago</code>, y estos dos, a su vez, a <code>Dinero</code> (por <code>total</code>, <code>precioUnitario</code> y <code>monto</code>). Al pie: si mañana el error gana un campo, se cambia en un lugar y llega a las siete operaciones.</figcaption></figure><div class="prose"><p>¿Por qué no un sobre «genérico», <code>Respuesta</code> de cualquier cosa? Porque OpenAPI no tiene genéricos como TypeScript o Java. La versión 3.1 heredó de JSON Schema una herramienta que se le parece (las referencias dinámicas), pero casi ningún generador la entiende todavía, y el resultado sería un contrato que solo algunas herramientas leen. Un esquema por forma de respuesta es más largo y lo entiende todo el mundo. La otra opción habitual es componer con <code>allOf</code> («esto es un sobre y además tiene un <code>data</code> de tipo <code>Pedido</code>»), que también funciona, a costa de documentación más difícil de leer.</p><p>Un aviso práctico sobre el editor de Swagger o cualquier visor: las referencias se resuelven dentro del mismo archivo, como aquí, o hacia otros archivos (<code>comun.yaml#/components/schemas/Error</code>). Un contrato partido en varios archivos sirve cuando varias APIs comparten el sobre y los errores: el error de los lineamientos se escribe una vez para todos los servicios de la casa.</p></div></section>
+<section><h2>Documentación navegable</h2><div class="prose"><p>El primer producto de un contrato es la documentación, y sale sola. <b>Swagger UI</b>, la herramienta más conocida, lee el documento OpenAPI y dibuja una página con cada operación agrupada por etiqueta (<code>tags</code>), sus parámetros, sus esquemas desplegables y un botón <b>Try it out</b> que llama a la API desde la misma página. <b>Redoc</b> produce una página de tres columnas, más parecida a un manual. Las dos son de código abierto, y muchos frameworks las incluyen: FastAPI sirve Swagger UI en <code>/docs</code> y Redoc en <code>/redoc</code> sin configurar nada.</p><p>La ventaja de fondo no es estética: la documentación <b>no se puede desactualizar</b> mientras el contrato sea la fuente, porque es el contrato mismo, dibujado. El correo de Diego explicando los códigos de error deja de hacer falta. Y como la página permite probar, el equipo de la app puede explorar la API antes de escribir una línea de código.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Abre la documentación de la API de pedidos y pruébala desde el navegador</h3></div><p>Vas a levantar la API validada contra el contrato y a navegar su documentación con Swagger UI. La página descarga Swagger UI de un CDN público, así que necesitas Internet. Si ya tienes <code>pedidos-ejemplo</code> con su entorno virtual de un capítulo anterior, actívalo y empieza por la línea del servidor.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap15_openapi.servidor</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap15_openapi.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Abre <code>http://localhost:8000/docs</code> en el navegador.</span></li><li><span>Despliega <code>GET /pedidos/{pedidoId}</code>, presiona <b>Try it out</b>, escribe <code>59521</code> y presiona <b>Execute</b>. Repite con <code>99999</code>.</span></li><li><span>Despliega <code>POST /pedidos</code>, presiona <b>Try it out</b> y agrega al cuerpo de ejemplo un campo <code>"cupon": "GRATIS"</code>. Ejecuta.</span></li><li><span>Abre <code>http://localhost:8000/openapi.json</code> en otra pestaña. Al terminar, detén el servidor con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> la página muestra las siete operaciones agrupadas en <code>pedidos</code> y <code>pagos</code>, con los esquemas al final; en <code>Dinero</code>, el patrón del monto. El 59521 responde <code>200</code> con el total <code>"173.70"</code>, y entre las cabeceras de la respuesta que muestra la página está <code>X-Trace-Id</code>. El 99999 responde <code>404</code> con <code>pedido-no-encontrado</code>. El cuerpo con el cupón responde <code>422</code> con el código <code>cuerpo-invalido</code> y el detalle <code>{"campo": "cuerpo.cupon", "problema": "no está en el contrato"}</code>: el borde lo rechazó antes de que llegara a la API, porque el esquema <code>NuevoPedido</code> tiene <code>additionalProperties: false</code>. En la terminal del servidor aparece una línea por petición. El documento de <code>/openapi.json</code> es el mismo archivo del proyecto, con <code>servers</code> cambiado para que la página llame a este servidor.</p></div></section>
+<section><h2>Generar clientes y servidores (los tipos generados en TypeScript están en ese curso)</h2><div class="prose"><p>Si el contrato dice exactamente qué acepta y devuelve cada operación, el código que llama a la API se puede escribir solo. Un <b>generador de código</b> (<i>code generator</i>) lee el documento OpenAPI y produce un <b>cliente</b> (<i>client SDK</i>): una clase con un método por operación, que arma la URL, pone las cabeceras, convierte el JSON y lanza un error con forma cuando la respuesta no es un éxito. Del mismo documento puede salir un <b>esqueleto del servidor</b> (<i>server stub</i>): las rutas, los modelos y las firmas de cada manejador, para que el equipo solo escriba la lógica.</p><p>Las herramientas públicas más usadas:</p><ul><li><b>OpenAPI Generator</b>, un proyecto comunitario que nació en 2018 como continuación de swagger-codegen, genera clientes y servidores para decenas de lenguajes y frameworks (Java con Spring, Kotlin, C#, Go, Python, TypeScript, PHP, Ruby, Rust…). Corre sobre Java.</li><li><b>openapi-python-client</b> genera clientes de Python con tipos, y <b>datamodel-code-generator</b> genera los modelos de Pydantic desde los esquemas.</li><li><b>openapi-typescript</b> genera los tipos de TypeScript, sin código que se ejecute, y <b>Orval</b> o <b>Hey API</b> generan además las funciones. Cómo se usan esos tipos de punta a punta está en <a href="https://aaramirez.github.io/typescript/12-punta-a-punta.html" target="_blank" rel="noopener">TypeScript, cap. 12</a>.</li></ul></div><figure class="fig fig-esquema" id="15-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Lo que sale de un contrato. En el centro, openapi.json. A su alrededor, seis cosas que se generan o se hacen a partir de él, cada una con herramientas públicas de ejemplo. Documentación navegable: Swagger UI y Redoc. Clientes generados: OpenAPI Generator, openapi-python-client, y openapi-typescript para los tipos de TypeScript. Esqueleto del servidor: OpenAPI Generator y, en Python, datamodel-code-generator para los modelos. Servidor simulado: Prism. Validación en el borde: openapi-core o jsonschema en Python. Pruebas: pruebas de contrato y Schemathesis, que genera casos raros desde el contrato; y la revisión de cambios que rompen con oasdiff. En el proyecto del curso, cada una tiene su versión pequeña: /docs, cliente_generado.py, validador.py y borde.py, test_contrato.py y cambios.py.">
+<defs>
+<marker id="f15d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="360" y="170" width="180" height="70" rx="12" class="c-apl"/>
+<text x="450" y="200" class="t t-b k-apl" text-anchor="middle">openapi.json</text>
+<text x="450" y="220" class="t t-xs k-apl" text-anchor="middle">EL CONTRATO</text>
+<rect x="20" y="20" width="260" height="110" rx="10" class="caja"/>
+<text x="34" y="44" class="t t-s t-b">Documentación navegable</text>
+<text x="34" y="66" class="t t-xs t-m">Swagger UI, Redoc</text>
+<text x="34" y="100" class="t t-xs t-mono">proyecto: /docs</text>
+<rect x="320" y="20" width="260" height="110" rx="10" class="caja"/>
+<text x="334" y="44" class="t t-s t-b">Clientes generados</text>
+<text x="334" y="66" class="t t-xs t-m">OpenAPI Generator, openapi-python-client;</text>
+<text x="334" y="82" class="t t-xs t-m">tipos: openapi-typescript</text>
+<text x="334" y="110" class="t t-xs t-mono">proyecto: cliente_generado.py</text>
+<rect x="620" y="20" width="260" height="110" rx="10" class="caja"/>
+<text x="634" y="44" class="t t-s t-b">Esqueleto del servidor</text>
+<text x="634" y="66" class="t t-xs t-m">OpenAPI Generator;</text>
+<text x="634" y="82" class="t t-xs t-m">modelos: datamodel-code-generator</text>
+<rect x="20" y="280" width="260" height="110" rx="10" class="caja"/>
+<text x="34" y="304" class="t t-s t-b">Servidor simulado</text>
+<text x="34" y="326" class="t t-xs t-m">Prism: responde con los ejemplos</text>
+<text x="34" y="342" class="t t-xs t-m">del contrato antes de que exista</text>
+<text x="34" y="358" class="t t-xs t-m">el servidor de verdad</text>
+<rect x="320" y="280" width="260" height="110" rx="10" class="caja"/>
+<text x="334" y="304" class="t t-s t-b">Validación en el borde</text>
+<text x="334" y="326" class="t t-xs t-m">openapi-core, jsonschema</text>
+<text x="334" y="370" class="t t-xs t-mono">proyecto: validador.py, borde.py</text>
+<rect x="620" y="280" width="260" height="110" rx="10" class="caja"/>
+<text x="634" y="304" class="t t-s t-b">Pruebas y cambios</text>
+<text x="634" y="326" class="t t-xs t-m">pruebas de contrato, Schemathesis;</text>
+<text x="634" y="342" class="t t-xs t-m">cambios que rompen: oasdiff</text>
+<text x="634" y="370" class="t t-xs t-mono">proyecto: test_contrato.py,</text>
+<text x="634" y="384" class="t t-xs t-mono">cambios.py</text>
+<path d="M400 170L180 132" class="ln" marker-end="url(#f15d4-a)"/>
+<path d="M450 170V134" class="ln" marker-end="url(#f15d4-a)"/>
+<path d="M500 170L720 132" class="ln" marker-end="url(#f15d4-a)"/>
+<path d="M400 240L180 278" class="ln" marker-end="url(#f15d4-a)"/>
+<path d="M450 240V276" class="ln" marker-end="url(#f15d4-a)"/>
+<path d="M500 240L720 278" class="ln" marker-end="url(#f15d4-a)"/>
+<text x="450" y="420" class="t t-xs t-m" text-anchor="middle">los productos son ejemplos públicos; el proyecto trae una versión pequeña de cada idea</text>
+</svg></div><figcaption><b>Lo que sale de un contrato.</b> En el centro, <code>openapi.json</code>. Alrededor, seis cosas que salen de él, cada una con herramientas públicas de ejemplo y, cuando existe, su versión pequeña en el proyecto: la documentación navegable (Swagger UI, Redoc; en el proyecto, <code>/docs</code>), los clientes generados (OpenAPI Generator, openapi-python-client, openapi-typescript; <code>cliente_generado.py</code>), el esqueleto del servidor (OpenAPI Generator, datamodel-code-generator), el servidor simulado (Prism, que responde con los ejemplos del contrato antes de que exista el servidor de verdad), la validación en el borde (openapi-core, jsonschema; <code>validador.py</code> y <code>borde.py</code>) y las pruebas y los cambios (Schemathesis, oasdiff; <code>test_contrato.py</code> y <code>cambios.py</code>).</figcaption></figure><div class="prose"><p>El proyecto trae un generador de juguete, en lugar de instalar uno de verdad: <code>generar_cliente.py</code> lee el contrato y escribe <code>cliente_generado.py</code>, con una clase <code>ClientePedidos</code> que tiene un método por <code>operationId</code> (<code>obtener_pedido</code>, <code>crear_pedido</code>, <code>pagar_pedido</code>…) y un <code>ErrorApi</code> con el <code>codigo</code> y el <code>traceId</code> del sobre. Un fragmento de lo que escribe:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class ClientePedidos:</span>
+<span class="ln">    def __init__(self, base: str = "http://localhost:8000/api/v1") -&gt; None:</span>
+<span class="ln">        self.base = base.rstrip("/")</span>
+<span class="ln"></span>
+<span class="ln">    def obtener_pedido(self, pedido_id: int) -&gt; dict:</span>
+<span class="ln">        """GET /pedidos/{pedidoId}: Devuelve un pedido."""</span>
+<span class="ln">        return self._llamar("GET", f"/pedidos/{pedido_id}", {}, None, {})</span>
+<span class="ln"></span>
+<span class="ln">    def pagar_pedido(self, pedido_id: int, cuerpo: dict, *, idempotency_key=None) -&gt; dict:</span>
+<span class="ln">        """POST /pedidos/{pedidoId}/pagos: Paga un pedido que está «creado»."""</span>
+<span class="ln">        return self._llamar("POST", f"/pedidos/{pedido_id}/pagos", {}, cuerpo,</span>
+<span class="ln">                            {"Idempotency-Key": idempotency_key})</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Fíjate en <code>idempotency_key</code>: el contrato declara la cabecera <code>Idempotency-Key</code> en la operación de pago, y el generador la convirtió en un argumento. Para qué sirve es el tema del capítulo 16. La regla más importante con el código generado es que <b>no se edita a mano</b>: si algo tiene que cambiar, se cambia el contrato y se vuelve a generar. Por eso el proyecto tiene una prueba que regenera el cliente y lo compara con el archivo guardado; si alguien cambió el contrato y se olvidó de regenerar, la prueba falla.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Genera el cliente y compáralo con el contrato que genera FastAPI</h3></div><p>Vas a regenerar el cliente desde el contrato, usarlo contra el servidor, y después instalar FastAPI para ver el contrato que sale del código. Necesitas el proyecto con el entorno virtual activado. En una terminal, desde <code>pedidos-ejemplo</code>, levanta el servidor con <code>python -m cap15_openapi.servidor</code>. En otra, también desde <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap15_openapi.generar_cliente</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -c "from cap15_openapi.cliente_generado import ClientePedidos as C; print(C().obtener_pedido(59521)['data']['total'])"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -c "from cap15_openapi.cliente_generado import ClientePedidos as C; C().obtener_pedido(99999)"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r cap15_openapi/requisitos.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap15_openapi.codigo_primero</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Abre <code>cap15_openapi/cliente_generado.py</code> y busca el método de cada una de las siete operaciones.</span></li><li><span>Lee la última línea del error del tercer comando.</span></li><li><span>En la salida de <code>codigo_primero</code>, compara las respuestas que documenta FastAPI con las del contrato escrito.</span></li><li><span>Al terminar, detén el servidor con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> el generador imprime <code>escrito cliente_generado.py</code>, y el archivo no cambia si el contrato no cambió. El segundo comando imprime <code>{'monto': '173.70', 'moneda': 'USD'}</code>. El tercero termina con <code>cap15_openapi.cliente_generado.ErrorApi: 404 pedido-no-encontrado: No existe el pedido 99999. (traceId …)</code>: el cliente convirtió el sobre de error en una excepción con el código y el <code>traceId</code>. <code>codigo_primero</code> imprime <code>FastAPI genera OpenAPI 3.1.0</code>, que cada operación responde <code>200, 422</code> o <code>201, 422</code>, que su 422 usa <code>HTTPValidationError</code> con el campo <code>['detail']</code>, y que el contrato escrito documenta además el <code>['404']</code>. FastAPI 0.163.2 es la única dependencia del capítulo y solo la usa este archivo; sin ella, todo lo demás funciona.</p></div></section>
+<section><h2>Validar peticiones y respuestas contra el contrato</h2><div class="prose"><p>Un contrato que solo se lee es una promesa de palabra. Un contrato que se ejecuta en cada petición es una garantía. <b>Validar contra el contrato</b> (<i>contract validation</i>) es comprobar, en el borde del servicio, que cada petición que entra y cada respuesta que sale cumplen los esquemas del documento OpenAPI.</p></div><figure class="fig fig-flujo" id="15-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Validar en el borde, como un diagrama de secuencia con cuatro participantes: la app, el borde, la API de pedidos y el registro. Camino bueno: uno, la app envía POST /api/v1/pedidos con clienteId y lineas. Dos, el borde valida la petición contra el esquema NuevoPedido del contrato y la deja pasar. Tres, la API crea el pedido 60234. Cuatro, el borde valida la respuesta 201 contra RespuestaPedido. Cinco, la app recibe 201 con Location. Camino malo, en naranja: seis, la app envía un cupón que el contrato no tiene. Siete, el borde responde 422 cuerpo-invalido con el detalle cuerpo.cupon no está en el contrato, sin molestar a la API. Si es la respuesta la que se sale del contrato, el borde la deja pasar pero escribe un aviso en el registro con su traceId.">
+<defs>
+<marker id="f15d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f15d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="14" width="120" height="40" rx="8" class="caja"/><text x="80" y="39" class="t t-s t-b" text-anchor="middle">app</text>
+<rect x="260" y="14" width="160" height="40" rx="8" class="c-apl"/><text x="340" y="39" class="t t-s t-b k-apl" text-anchor="middle">borde + contrato</text>
+<rect x="540" y="14" width="150" height="40" rx="8" class="caja"/><text x="615" y="39" class="t t-s t-b" text-anchor="middle">API de pedidos</text>
+<rect x="760" y="14" width="120" height="40" rx="8" class="caja"/><text x="820" y="39" class="t t-s t-b" text-anchor="middle">registro</text>
+<path d="M80 54V450" class="vida"/><path d="M340 54V450" class="vida"/><path d="M615 54V450" class="vida"/><path d="M820 54V450" class="vida"/>
+<path d="M80 86H336" class="ln" marker-end="url(#f15d5-a)"/>
+<text x="90" y="80" class="t t-s t-mono">① POST /api/v1/pedidos</text>
+<rect x="346" y="96" width="186" height="26" rx="6" class="caja"/>
+<text x="356" y="114" class="t t-xs">② ¿cumple NuevoPedido? sí</text>
+<path d="M340 140H611" class="ln" marker-end="url(#f15d5-a)"/>
+<text x="350" y="134" class="t t-xs t-m">pasa</text>
+<rect x="622" y="150" width="130" height="26" rx="6" class="caja"/>
+<text x="632" y="168" class="t t-xs">③ crea el 60234</text>
+<path d="M615 194H344" class="ln" marker-end="url(#f15d5-a)"/>
+<text x="460" y="188" class="t t-xs t-mono">201 + data</text>
+<rect x="346" y="202" width="200" height="26" rx="6" class="caja"/>
+<text x="356" y="220" class="t t-xs">④ ¿cumple RespuestaPedido? sí</text>
+<path d="M340 246H84" class="ln" marker-end="url(#f15d5-a)"/>
+<text x="96" y="240" class="t t-s t-mono">⑤ 201 · Location</text>
+<path d="M20 272H880" class="ln" style="stroke:var(--line)"/>
+<path d="M80 308H336" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d5-w)"/>
+<text x="90" y="302" class="t t-s t-mono k-warm">⑥ {… "cupon": "GRATIS"}</text>
+<rect x="346" y="318" width="200" height="40" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="356" y="334" class="t t-xs">cuerpo.cupon:</text>
+<text x="356" y="350" class="t t-xs">no está en el contrato</text>
+<path d="M340 376H84" class="ln" style="stroke:var(--warm)" marker-end="url(#f15d5-w)"/>
+<text x="96" y="370" class="t t-s t-mono k-warm">⑦ 422 cuerpo-invalido</text>
+<text x="560" y="330" class="t t-xs t-m">la API ni se entera</text>
+<path d="M340 420H816" class="ln ln-d" marker-end="url(#f15d5-a)"/>
+<text x="350" y="414" class="t t-xs t-m">si la RESPUESTA se sale del contrato: pasa, y queda un aviso con su traceId</text>
+<text x="20" y="462" class="t t-xs t-m">El contrato se valida dos veces: lo que entra protege a la API; lo que sale protege a los clientes.</text>
+</svg></div><figcaption><b>Validar en el borde.</b> Cuatro participantes: la app, el borde con el contrato (resaltado), la API de pedidos y el registro. Camino bueno: ① la app envía <code>POST /api/v1/pedidos</code>; ② el borde comprueba que el cuerpo cumple <code>NuevoPedido</code> y lo deja pasar; ③ la API crea el 60234; ④ el borde comprueba que la respuesta cumple <code>RespuestaPedido</code>; ⑤ la app recibe <code>201</code> con <code>Location</code>. Camino malo, en naranja: ⑥ la app envía un cuerpo con <code>"cupon": "GRATIS"</code>; ⑦ el borde responde <code>422 cuerpo-invalido</code> con el detalle «<code>cuerpo.cupon</code>: no está en el contrato», y la API ni se entera. Una línea punteada al registro: si es la respuesta la que se sale del contrato, pasa, y queda un aviso con su <code>traceId</code>.</figcaption></figure><div class="prose"><p>Las dos direcciones protegen cosas distintas:</p><ul><li><b>Validar la petición</b> protege a la API. Un campo con el tipo equivocado, un parámetro fuera de rango o un campo que nadie pidió se rechazan antes de llegar a la lógica, con un error que sigue los lineamientos: <code>400 parametro-invalido</code> si es la consulta, <code>422 cuerpo-invalido</code> si es el cuerpo, con un detalle por problema. La lógica del negocio no tiene que repetir esas comprobaciones.</li><li><b>Validar la respuesta</b> protege a los clientes. Si una refactorización hace que el total salga como número, el contrato lo detecta antes de que lo note la app. En desarrollo y en las pruebas conviene que eso falle; en producción, que avise en el registro sin cortar la respuesta, porque un cliente que tolera el cambio es mejor que uno que recibe un 500.</li></ul><p>El proyecto lo hace con dos archivos. <code>validador.py</code> implementa, con la biblioteca estándar, el pedazo de JSON Schema que usa el contrato (tipos, campos obligatorios, campos extra, enumeraciones, patrones, mínimos y máximos, listas y fechas), resuelve las referencias y encuentra la operación que corresponde a cada ruta. <code>borde.py</code> lo pone delante de la API del capítulo 14. En un proyecto real no se escribe el validador: en Python se usan <b>jsonschema</b> u <b>openapi-core</b>; en Java, el validador de Atlassian o los filtros de Spring; en Node, middleware como express-openapi-validator. FastAPI, NestJS o ASP.NET validan la entrada con sus propios modelos, que es la misma idea con el código como fuente.</p><p>Un efecto que se ve en la práctica anterior: como el esquema <code>NuevoPedido</code> tiene <code>additionalProperties: false</code>, un campo de más se rechaza. Es una decisión de diseño, no una obligación. Rechazar lo desconocido evita errores silenciosos (un cliente que escribe <code>cantdad</code> y cree que mandó la cantidad), pero vuelve más difícil que un cliente nuevo mande campos que el servidor todavía no conoce. Para las respuestas, en cambio, el contrato es estricto con lo que promete, y los clientes harían bien en ser tolerantes con lo que no conocen.</p></div></section>
+<section><h2>Pruebas de contrato y cambios que rompen</h2><div class="prose"><p>Validar en el borde detecta los problemas cuando ya están corriendo. Las <b>pruebas de contrato</b> (<i>contract tests</i>) los detectan antes, en cada cambio, como cualquier otra prueba automática. Hay dos familias:</p><ul><li><b>Del lado del proveedor</b> (<i>provider-side</i>): el equipo del servicio comprueba que su API cumple el contrato. En el proyecto, <code>test_contrato.py</code> hace trece peticiones reales a la API (una o más por cada operación y por cada respuesta de éxito documentada, más los errores principales) y valida cada respuesta contra <code>openapi.json</code>. Una prueba más comprueba que <b>ninguna operación del contrato quedó sin probar</b>: si alguien agrega una ruta al contrato y no le escribe un caso, falla. Herramientas como <b>Schemathesis</b> van más lejos: generan miles de peticiones a partir del contrato, incluidas las raras (textos vacíos, números enormes, caracteres extraños), y avisan de cada respuesta que se sale de lo documentado.</li><li><b>Dirigidas por el consumidor</b> (<i>consumer-driven contracts</i>): cada cliente escribe lo que espera de la API (la app espera que el pedido traiga <code>total</code> con <code>monto</code> y <code>moneda</code>), y el proveedor corre esas expectativas en su propio proceso de integración. Así el servicio sabe, antes de publicar, qué cliente rompería un cambio. Ian Robinson describió el patrón en 2006, y <b>Pact</b> es la herramienta de código abierto más usada para aplicarlo.</li></ul><p>El archivo <code>rojo_contrato.py</code> muestra por qué valen la pena. Simula una «mejora» que nadie revisó: el dinero pasa a salir como <code>float</code>. La API sigue respondiendo <code>200</code>, una prueba manual con el navegador no nota nada (el total se ve como <code>173.7</code>), y la prueba de contrato falla con tres problemas: los dos <code>precioUnitario</code> y el <code>total</code>, «se esperaba object y llegó float».</p><p>La otra mitad del problema es el contrato que cambia. No todo cambio en <code>openapi.json</code> es igual: algunos son <b>compatibles</b> (<i>backward compatible</i>), y los clientes que ya existen siguen funcionando sin tocar nada; otros son <b>cambios que rompen</b> (<i>breaking changes</i>). La regla de fondo es una sola: el cliente que ya existe debe seguir funcionando. En lo que el servidor devuelve, quitar o cambiar de tipo rompe, y agregar no rompe. En lo que el servidor recibe, exigir algo nuevo rompe, y aceptar algo más no rompe. Es una versión acotada de la vieja recomendación de Jon Postel en la especificación de TCP (<a href="https://www.rfc-editor.org/rfc/rfc761" target="_blank" rel="noopener">RFC 761</a>, de 1980): ser conservador en lo que se hace y liberal en lo que se acepta.</p></div><figure class="fig fig-comparacion" id="15-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="Cambios que rompen y cambios compatibles, en una tabla de dos columnas: lo que el servidor recibe, la petición, y lo que devuelve, la respuesta. En la petición: aceptar un campo opcional nuevo es compatible; exigir un campo nuevo, o volver obligatorio uno que no lo era, rompe; quitar un valor de un enum rompe; agregar un valor a un enum es compatible. En la respuesta: agregar un campo es compatible; quitar o renombrar un campo rompe, como total a importe; cambiar un tipo rompe, como el monto de texto a número; que un campo deje de venir siempre rompe; agregar un valor a un enum pide cuidado, porque rompe al cliente que no esperaba valores nuevos, como un estado de pago pendiente. Quitar una operación siempre rompe; agregar una es compatible. Al pie, la regla: el cliente que ya existe debe seguir funcionando; exigir más en lo que se recibe, o dar menos en lo que se devuelve, lo rompe.">
+<rect x="20" y="16" width="860" height="40" rx="8" class="caja"/>
+<text x="36" y="41" class="t t-xs t-b t-m">EL CAMBIO</text>
+<text x="470" y="41" class="t t-xs t-b t-m">EN LO QUE RECIBE</text>
+<text x="680" y="41" class="t t-xs t-b t-m">EN LO QUE DEVUELVE</text>
+<g class="t t-s">
+<text x="36" y="86">agregar un campo opcional</text>
+<text x="470" y="86" class="k-apl">compatible</text>
+<text x="680" y="86" class="k-apl">compatible</text>
+<path d="M20 100H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="126">exigir un campo nuevo, o volver obligatorio uno</text>
+<text x="470" y="126" class="k-warm t-b">rompe</text>
+<text x="680" y="126" class="t-m">no aplica</text>
+<path d="M20 140H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="166">quitar o renombrar un campo (total → importe)</text>
+<text x="470" y="166" class="k-apl">compatible si era opcional</text>
+<text x="680" y="166" class="k-warm t-b">rompe</text>
+<path d="M20 180H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="206">cambiar el tipo (monto: texto → número)</text>
+<text x="470" y="206" class="k-warm t-b">rompe</text>
+<text x="680" y="206" class="k-warm t-b">rompe</text>
+<path d="M20 220H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="246">que un campo deje de venir siempre</text>
+<text x="470" y="246" class="t-m">no aplica</text>
+<text x="680" y="246" class="k-warm t-b">rompe</text>
+<path d="M20 260H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="286">quitar un valor de un enum</text>
+<text x="470" y="286" class="k-warm t-b">rompe</text>
+<text x="680" y="286" class="k-apl">compatible</text>
+<path d="M20 300H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="326">agregar un valor a un enum (pago «pendiente»)</text>
+<text x="470" y="326" class="k-apl">compatible</text>
+<text x="680" y="326" class="t-b">cuidado</text>
+<path d="M20 340H880" class="ln" style="stroke:var(--line)"/>
+<text x="36" y="366">quitar una operación · agregar una</text>
+<text x="470" y="366"><tspan class="k-warm t-b">rompe</tspan> · <tspan class="k-apl">compatible</tspan></text>
+</g>
+<rect x="20" y="384" width="860" height="52" rx="10" class="c-apl"/>
+<text x="36" y="408" class="t t-s t-b k-apl">La regla: el cliente que ya existe debe seguir funcionando.</text>
+<text x="36" y="426" class="t t-s">Exigir más en lo que recibes, o dar menos en lo que devuelves, lo rompe.</text>
+</svg></div><figcaption><b>Cambios que rompen y cambios compatibles.</b> Una tabla con ocho tipos de cambio y su efecto en lo que el servidor recibe y en lo que devuelve. Agregar un campo opcional: compatible en los dos lados. Exigir un campo nuevo o volver obligatorio uno: rompe en lo que recibe. Quitar o renombrar un campo (<code>total</code> → <code>importe</code>): rompe en lo que devuelve. Cambiar el tipo (el monto de texto a número): rompe en los dos. Que un campo deje de venir siempre: rompe en lo que devuelve. Quitar un valor de un enum: rompe en lo que recibe. Agregar un valor a un enum (un pago «pendiente»): compatible en lo que recibe y «cuidado» en lo que devuelve. Quitar una operación rompe; agregar una es compatible. Al pie, la regla del cliente que ya existe.</figcaption></figure><div class="prose"><p>El caso de la enumeración merece su palabra aparte. Agregar <code>pendiente</code> a los estados de un pago no cambia nada para un cliente que muestra el estado como texto. Pero una app que hizo un <code>switch</code> sobre los tres estados conocidos, sin caso por defecto, se encuentra con un valor que nunca vio. El contrato es compatible y el cliente igual se cae. Por eso el detector del proyecto lo marca «cuidado», y por eso los lineamientos de muchas empresas piden documentar desde el principio que una enumeración de respuesta puede crecer.</p><p><code>cambios.py</code> compara dos versiones del contrato y clasifica cada diferencia. Con <code>--demo</code>, aplica uno por uno los ocho cambios del laboratorio siguiente. En producción se usan herramientas como <b>oasdiff</b>, que hacen lo mismo con cientos de reglas y se corren en el proceso de integración: si un cambio rompe, la revisión se detiene hasta que alguien decida si se publica una versión mayor. Un cambio que rompe no está prohibido; está prohibido publicarlo como si no rompiera. Sube el número mayor del contrato (<code>info.version: 2.0.0</code>), va en <code>/api/v2</code>, y la v1 sigue viva con su fecha de retiro, como vio el capítulo 14 y detalla el capítulo 23.</p></div><div class="lab" id="15-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Detector de cambios que rompen: modifica el contrato y mira qué clientes se caen</h3></div><p class="hint">Ocho cambios posibles al contrato de pedidos (agregar un campo, renombrar el total, volver obligatorio el motivo de la cancelación, un estado de pago nuevo, quitar una operación, cambiar el tipo del monto, agregar una operación y volver obligatorio un parámetro) y tres clientes en producción: la app móvil instalada, la web de la tienda y el servicio de envíos de la bodega. Marca uno o varios cambios y mira la clasificación de cada uno, qué cliente se cae y por qué, y qué versión debería llevar el contrato. Las clasificaciones son las mismas que imprime <code>cambios.py --demo</code>.</p><style>
+[id="15-lab-2"] .r15b-cambios{display:grid;gap:6px;margin-bottom:12px}
+[id="15-lab-2"] .r15b-cambios label{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:center;border:1.5px solid var(--line);border-radius:8px;padding:6px 9px;background:var(--card);font:500 .88rem/1.35 var(--f-body);cursor:pointer;min-width:0}
+[id="15-lab-2"] .r15b-cambios label.on{border-color:var(--accent)}
+[id="15-lab-2"] .r15b-tag{font:700 .66rem var(--f-display);letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap}
+[id="15-lab-2"] .r15b-tag.compatible{background:var(--good-soft);color:var(--good)}
+[id="15-lab-2"] .r15b-tag.rompe{background:var(--warm-soft);color:var(--warm)}
+[id="15-lab-2"] .r15b-tag.cuidado{background:var(--paper);color:var(--ink);border:1px solid var(--line)}
+[id="15-lab-2"] .r15b-tag.oculto{visibility:hidden}
+[id="15-lab-2"] .r15b-clientes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;margin-bottom:10px}
+[id="15-lab-2"] .r15b-cli{border:2px solid var(--good);border-radius:10px;padding:8px 10px;background:var(--card);min-width:0}
+[id="15-lab-2"] .r15b-cli.cae{border-color:var(--warm);background:var(--warm-soft)}
+[id="15-lab-2"] .r15b-cli.ojo{border-color:var(--accent)}
+[id="15-lab-2"] .r15b-cli h5{margin:0 0 2px;font:700 .85rem var(--f-display)}
+[id="15-lab-2"] .r15b-cli .usa{font:400 .74rem/1.4 var(--f-mono);color:var(--muted);overflow-wrap:anywhere}
+[id="15-lab-2"] .r15b-cli .est{font:700 .8rem var(--f-display);margin-top:6px}
+[id="15-lab-2"] .r15b-cli ul{margin:4px 0 0;padding-left:18px;font:400 .8rem/1.4 var(--f-body)}
+[id="15-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Marca uno o varios cambios al contrato de la API de pedidos y mira qué clientes, que ya están en producción, se caen.</p>
+<div class="r15b-cambios" id="r15b-cambios"></div>
+<div class="r15b-clientes" id="r15b-clientes" aria-live="polite"></div>
+<div class="readout texto" id="r15b-out"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Corre las pruebas de contrato, rómpelas y clasifica los cambios</h3></div><p>Vas a correr las pruebas de contrato del capítulo, la que falla a propósito y el detector de cambios. Necesitas el proyecto con el entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m pytest cap15_openapi</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap15_openapi/rojo_contrato.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap15_openapi.cambios --demo</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Cuenta cuántas pruebas pasan en el primer comando y cuál se salta, si no instalaste FastAPI en la práctica anterior.</span></li><li><span>En el segundo, lee los problemas que encontró el contrato.</span></li><li><span>En el tercero, busca los dos cambios que no rompen nada y el que pide cuidado.</span></li><li><span>Abre <code>cap15_openapi/test_contrato.py</code> y busca la lista <code>CASOS</code>: cada línea es una petición con el código que debe responder.</span></li></ol><p><b>Qué observar:</b> con FastAPI instalado, el primer comando termina con <code>10 passed</code>; sin él, con <code>9 passed, 1 skipped</code>. El segundo falla a propósito con <code>1 failed</code>: la API respondió <code>200</code>, y el contrato encontró tres problemas, empezando por <code>data.lineas[0].precioUnitario: se esperaba object y llegó float</code>. El detector imprime <code>COMPATIBLE</code> para la propiedad opcional <code>notas</code> y para la operación nueva <code>GET /clientes/{clienteId}/pedidos</code>, <code>CUIDADO</code> para el estado de pago <code>pendiente</code> (en las tres operaciones que devuelven un pago) y <code>ROMPE</code> para los otros cinco: renombrar <code>total</code> aparece una vez por cada operación que devuelve un pedido, porque todas comparten el esquema.</p></div><div class="caso"><b>Un caso real</b><p>Varias de las APIs públicas más usadas publican su contrato OpenAPI como un producto más. Stripe mantiene en GitHub el repositorio de su especificación OpenAPI, actualizado con cada versión de su API, y recomienda usar esos archivos para generar bibliotecas cliente. GitHub publica también la descripción OpenAPI de su API REST en un repositorio propio, para que cualquiera genere clientes, pruebe o construya herramientas. La consecuencia para un equipo como el de Diego es la misma a menor escala: cuando el contrato es un archivo versionado, revisado y probado, el cliente de la app, la documentación y las pruebas salen del mismo lugar, y la pregunta «¿qué campos trae un pago?» se responde abriendo un archivo en lugar de buscar en el código.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>El contrato como única fuente de verdad entre equipos.</b> El problema era que la promesa entre la API de pedidos y quienes la usan vivía en el código de Diego y en sus correos, y se rompía sin que nadie lo notara. OpenAPI la escribe en un archivo que leen las personas y las máquinas: rutas y operaciones, esquemas en JSON Schema y componentes reutilizables con referencias, de modo que el sobre y los errores de los lineamientos se escriben una vez para las siete operaciones. Escrito primero, el contrato coordina a los equipos desde el primer día; generado desde el código, describe con exactitud lo que el código hace, también lo que nadie decidió. Del mismo archivo salen la documentación navegable, los clientes generados que no se editan a mano, la validación en el borde de lo que entra y de lo que sale, las pruebas de contrato y la revisión automática de los cambios que rompen, que no están prohibidos pero obligan a una versión mayor. El capítulo siguiente usa una línea de ese contrato, la cabecera <code>Idempotency-Key</code>, para que un pago reenviado no se cobre dos veces.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué diferencia hay entre contrato primero y código primero, y cuándo conviene cada uno?</summary><p>En contrato primero se escribe el documento OpenAPI antes del código y el servidor lo cumple; en código primero el documento se genera desde el código. Contrato primero conviene cuando varios equipos dependen de la API o es pública; código primero, para un servicio interno de un solo equipo.</p></details><details><summary>¿Por qué FastAPI documenta un 422 con <code>HTTPValidationError</code> y no el 404 de un pedido inexistente?</summary><p>Porque documenta lo que ve en el código: sus propios errores de validación, con su propia forma, y no los errores que la función lanza por dentro. Para que el contrato generado siga los lineamientos hay que declararlo en el código.</p></details><details><summary>¿A dónde apunta una referencia como <code>#/components/schemas/Error</code>?</summary><p>Es un puntero JSON: <code>#</code> es la raíz del documento, y cada <code>/</code> baja un nivel. Apunta al esquema <code>Error</code> dentro de <code>schemas</code>, dentro de <code>components</code>.</p></details><details><summary>¿Por qué el contrato tiene <code>RespuestaPedido</code> y <code>RespuestaPago</code> en lugar de un solo sobre genérico?</summary><p>Porque OpenAPI no tiene genéricos que entiendan todas las herramientas. Un esquema por forma de respuesta, con <code>data</code> apuntando a <code>Pedido</code> o a <code>Pago</code>, es más largo pero lo lee cualquier generador.</p></details><details><summary>¿Qué protege validar la petición y qué protege validar la respuesta?</summary><p>Validar la petición protege a la API: rechaza en el borde lo que no cumple el contrato. Validar la respuesta protege a los clientes: detecta cuando el servidor devuelve algo distinto de lo prometido.</p></details><details><summary>Agregar el estado «pendiente» a los pagos, ¿rompe o no rompe?</summary><p>En el contrato es compatible, porque en la respuesta se agrega un valor. Pero rompe al cliente que hizo un <code>switch</code> sobre los estados conocidos sin caso por defecto; por eso se marca «cuidado».</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es <b>AsyncAPI</b> y qué describe que OpenAPI no puede, como los mensajes de una cola o de un webhook?<small>Pista: busca «AsyncAPI vs OpenAPI».</small></li><li>¿Qué proponen las especificaciones <b>Arazzo</b> y <b>Overlay</b> de la OpenAPI Initiative?<small>Pista: busca «OpenAPI Arazzo workflows» y «OpenAPI Overlay specification».</small></li><li>¿Qué son las <b>pruebas basadas en propiedades</b> (<i>property-based testing</i>) y cómo las usa Schemathesis junto con la biblioteca Hypothesis?<small>Pista: busca «Schemathesis Hypothesis property-based».</small></li><li>¿Cómo se escribe un esquema «genérico» con <code>$dynamicRef</code> en JSON Schema 2020-12, y qué generadores lo soportan?<small>Pista: busca «JSON Schema dynamicRef generics OpenAPI 3.1».</small></li><li>¿Qué es el <b>versionado semántico</b> (<i>semantic versioning</i>) y cómo se aplica a la versión de un contrato y no solo a una biblioteca?<small>Pista: busca «semver.org API versioning».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://spec.openapis.org/oas/v3.1.1.html" target="_blank" rel="noopener">OpenAPI Specification v3.1.1 <small>el texto oficial de la versión que usa el contrato de pedidos, en inglés</small></a><a class="vid" href="https://learn.openapis.org/" target="_blank" rel="noopener">Learn OpenAPI <small>la guía introductoria de la OpenAPI Initiative, con ejemplos de cada parte del documento, en inglés</small></a><a class="vid" href="https://editor.swagger.io/" target="_blank" rel="noopener">Swagger Editor <small>editor en el navegador, gratuito y sin registro, con vista previa de la documentación</small></a><a class="vid" href="https://martinfowler.com/articles/consumerDrivenContracts.html" target="_blank" rel="noopener">Consumer-Driven Contracts: A Service Evolution Pattern <small>el artículo de Ian Robinson (2006) sobre los contratos dirigidos por el consumidor, en inglés</small></a><a class="vid" href="https://github.com/oasdiff/oasdiff" target="_blank" rel="noopener">oasdiff <small>la herramienta de código abierto que compara dos versiones de un contrato y lista los cambios que rompen, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="15-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const BASE=[
+'openapi: 3.1.1',
+'info:',
+'  title: API de pedidos de Tienda Ejemplo',
+'  version: 1.0.0',
+'servers:',
+'  - url: http://localhost:8000/api/v1',
+'paths:',
+'  /pedidos:',
+'    get:',
+'      operationId: listarPedidos',
+'      summary: Lista los pedidos',
+'      parameters:',
+'        - name: estado',
+'          in: query',
+'          schema:',
+'            type: string',
+'            enum: [creado, pagado, enviado, entregado, cancelado, devuelto]',
+'        - name: limite',
+'          in: query',
+'          schema:',
+'            type: integer',
+'      responses:',
+'        "200":',
+'          description: Una página de pedidos',
+'        "400":',
+'          $ref: "#/components/responses/PeticionInvalida"',
+'    post:',
+'      operationId: crearPedido',
+'      summary: Crea un pedido',
+'      requestBody:',
+'        required: true',
+'        content:',
+'          application/json:',
+'            schema:',
+'              $ref: "#/components/schemas/NuevoPedido"',
+'      responses:',
+'        "201":',
+'          description: El pedido creado',
+'          content:',
+'            application/json:',
+'              schema:',
+'                $ref: "#/components/schemas/RespuestaPedido"',
+'        "422":',
+'          $ref: "#/components/responses/NoProcesable"',
+'  /pedidos/{pedidoId}:',
+'    get:',
+'      operationId: obtenerPedido',
+'      summary: Devuelve un pedido',
+'      parameters:',
+'        - name: pedidoId',
+'          in: path',
+'          required: true',
+'          schema:',
+'            type: integer',
+'      responses:',
+'        "200":',
+'          description: El pedido',
+'          content:',
+'            application/json:',
+'              schema:',
+'                $ref: "#/components/schemas/RespuestaPedido"',
+'        "404":',
+'          $ref: "#/components/responses/NoEncontrado"',
+'components:',
+'  schemas:',
+'    Dinero:',
+'      type: object',
+'      required: [monto, moneda]',
+'      properties:',
+'        monto:',
+'          type: string',
+"          pattern: '^-?[0-9]+\\.[0-9]{2}$'",
+'        moneda:',
+'          type: string',
+'    Pedido:',
+'      type: object',
+'      required: [pedidoId, estado, total]',
+'      properties:',
+'        pedidoId:',
+'          type: integer',
+'        estado:',
+'          type: string',
+'        creadoEn:',
+'          type: string',
+'          format: date-time',
+'        total:',
+'          $ref: "#/components/schemas/Dinero"',
+'    RespuestaPedido:',
+'      type: object',
+'      required: [data]',
+'      properties:',
+'        data:',
+'          $ref: "#/components/schemas/Pedido"',
+'    NuevoPedido:',
+'      type: object',
+'      required: [clienteId, lineas]',
+'      properties:',
+'        clienteId:',
+'          type: integer',
+'        lineas:',
+'          type: array',
+'    Error:',
+'      type: object',
+'      required: [error, traceId]',
+'      properties:',
+'        error:',
+'          type: object',
+'        traceId:',
+'          type: string',
+'  responses:',
+'    NoEncontrado:',
+'      description: El recurso no existe',
+'      content:',
+'        application/json:',
+'          schema:',
+'            $ref: "#/components/schemas/Error"',
+'    NoProcesable:',
+'      description: El JSON no cumple las reglas',
+'      content:',
+'        application/json:',
+'          schema:',
+'            $ref: "#/components/schemas/Error"',
+'    Conflicto:',
+'      description: Choca con el estado del pedido',
+'      content:',
+'        application/json:',
+'          schema:',
+'            $ref: "#/components/schemas/Error"',
+'    PeticionInvalida:',
+'      description: La petición no se pudo leer',
+'      content:',
+'        application/json:',
+'          schema:',
+'            $ref: "#/components/schemas/Error"'
+  ].join('\n');
+  const PAGOS=['  /pedidos/{pedidoId}/pagos:','    post:','      operationId: pagarPedido','      summary: Paga un pedido','      parameters:','        - name: pedidoId','          in: path','          required: true','          schema:','            type: integer','      responses:','        "201":','          description: El pago aprobado','        "404":','          $ref: "#/components/responses/NoEncontrado"','        "409":','          $ref: "#/components/responses/Conflicto"'].join('\n');
+  const VARIANTES={
+    'Contrato de pedidos':s=>s,
+    'Agregar el pago':s=>s.replace('components:\n',PAGOS+'\ncomponents:\n'),
+    'Romper un $ref':s=>s.replace('$ref: "#/components/schemas/Dinero"','$ref: "#/components/schemas/Moneda"'),
+    'Olvidar el parámetro de ruta':s=>s.replace(/  \/pedidos\/\{pedidoId\}:\n    get:\n      operationId: obtenerPedido\n      summary: Devuelve un pedido\n      parameters:\n        - name: pedidoId\n          in: path\n          required: true\n          schema:\n            type: integer\n/,'  /pedidos/{pedidoId}:\n    get:\n      operationId: obtenerPedido\n      summary: Devuelve un pedido\n'),
+    'Sin respuestas':s=>s.replace(/      summary: Lista los pedidos\n[\s\S]*?(?=    post:)/,'      summary: Lista los pedidos\n')
+  };
+  // ---- YAML mínimo ----
+  function escalar(t,n){
+    t=t.trim();
+    if(t==='')return null;
+    if((t[0]==='"'&&t.endsWith('"'))){try{return JSON.parse(t);}catch(e){throw new Error('línea '+n+': texto entre comillas mal cerrado');}}
+    if(t[0]==="'"&&t.endsWith("'"))return t.slice(1,-1).replace(/''/g,"'");
+    if(t[0]==='['){if(!t.endsWith(']'))throw new Error('línea '+n+': falta el ] de la lista');const d=t.slice(1,-1).trim();return d?d.split(',').map(x=>escalar(x,n)):[];}
+    if(t==='true')return true;if(t==='false')return false;if(t==='null'||t==='~')return null;
+    if(/^-?\d+(\.\d+)?$/.test(t)&&!/^\d+\.\d+\.\d+/.test(t))return Number(t);
+    return t;
+  }
+  function sinComentario(l){let q=null;for(let i=0;i<l.length;i++){const c=l[i];if(q){if(c===q)q=null;}else if(c==='"'||c==="'")q=c;else if(c==='#'&&(i===0||l[i-1]===' '))return l.slice(0,i);}return l;}
+  function parsear(texto){
+    const lineas=[];
+    texto.split('\n').forEach((l,i)=>{if(/\t/.test(l.match(/^\s*/)[0]))throw new Error('línea '+(i+1)+': usa espacios, no tabulaciones');const s=sinComentario(l).replace(/\s+$/,'');if(s.trim())lineas.push({ind:s.match(/^ */)[0].length,txt:s.trim(),n:i+1});});
+    let p=0;
+    function bloque(ind){
+      if(p>=lineas.length)return null;
+      if(lineas[p].txt.startsWith('- ')||lineas[p].txt==='-')return lista(lineas[p].ind);
+      return mapa(lineas[p].ind);
+    }
+    function par(txt,n){
+      const m=txt.match(/^("(?:[^"\\]|\\.)*"|'[^']*'|[^:]+?):(\s+(.*))?$/);
+      if(!m)throw new Error('línea '+n+': se esperaba «clave: valor»');
+      let k=m[1];if(k[0]==='"'||k[0]==="'")k=k.slice(1,-1);
+      return [k,m[3]===undefined?undefined:m[3]];
+    }
+    function mapa(ind){
+      const o={};
+      while(p<lineas.length&&lineas[p].ind===ind&&!lineas[p].txt.startsWith('- ')){
+        const {txt,n}=lineas[p];const [k,v]=par(txt,n);p++;
+        if(k in o)throw new Error('línea '+n+': la clave «'+k+'» está repetida');
+        if(v===undefined||v===''){o[k]=(p<lineas.length&&lineas[p].ind>ind)?bloque(lineas[p].ind):null;}
+        else o[k]=escalar(v,n);
+      }
+      if(p<lineas.length&&lineas[p].ind>ind)throw new Error('línea '+lineas[p].n+': sangría inesperada');
+      return o;
+    }
+    function lista(ind){
+      const a=[];
+      while(p<lineas.length&&lineas[p].ind===ind&&(lineas[p].txt.startsWith('- ')||lineas[p].txt==='-')){
+        const l=lineas[p];const resto=l.txt.slice(1).trim();
+        if(resto===''){p++;a.push(p<lineas.length&&lineas[p].ind>ind?bloque(lineas[p].ind):null);continue;}
+        if(/^("[^"]*"|'[^']*'|[^:"'\[]+):(\s|$)/.test(resto)){
+          // un mapa que empieza en la misma línea del guion
+          lineas[p]={ind:ind+2,txt:resto,n:l.n};
+          a.push(mapa(ind+2));
+        }else{a.push(escalar(resto,l.n));p++;}
+      }
+      return a;
+    }
+    const doc=bloque(0);
+    if(p<lineas.length)throw new Error('línea '+lineas[p].n+': sangría inesperada');
+    return doc||{};
+  }
+  // ---- documentación ----
+  function esc(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+  function resolver(doc,ref,errores,donde){
+    if(typeof ref!=='string'||!ref.startsWith('#/')){errores.push(donde+': $ref debe empezar con #/');return null;}
+    let n=doc;for(const parte of ref.slice(2).split('/')){if(n&&typeof n==='object'&&parte in n)n=n[parte];else{errores.push(donde+': el $ref «'+ref+'» no apunta a nada');return null;}}
+    return n;
+  }
+  function nombreEsquema(doc,s,errores,donde){
+    if(!s)return '—';
+    if(s.$ref){resolver(doc,s.$ref,errores,donde);return s.$ref.split('/').pop();}
+    if(s.type==='array')return 'lista de '+nombreEsquema(doc,s.items,errores,donde);
+    return s.type||'—';
+  }
+  function generar(){
+    const errores=[];let doc;
+    try{doc=parsear($('#r15a-src').value);}catch(e){$('#r15a-doc').innerHTML='<ul class="r15a-err"><li>'+esc(e.message)+'</li></ul>';$('#r15a-out').innerHTML='<b>El YAML no se pudo leer.</b> Corrige la línea indicada; la documentación vuelve sola.';return;}
+    if(!doc||typeof doc!=='object'||Array.isArray(doc)){doc={};}
+    if(!doc.openapi)errores.push('falta «openapi» con la versión (3.1.1)');
+    const info=doc.info||{};if(!info.title)errores.push('falta info.title');if(!info.version)errores.push('falta info.version');
+    let h='<h4>'+esc(info.title||'(sin título)')+'</h4><div class="r15a-sub">versión '+esc(info.version||'?')+' · OpenAPI '+esc(doc.openapi||'?')+(Array.isArray(doc.servers)&&doc.servers[0]&&doc.servers[0].url?' · '+esc(doc.servers[0].url):'')+'</div>';
+    const paths=doc.paths&&typeof doc.paths==='object'?doc.paths:{};
+    if(!doc.paths)errores.push('falta «paths»');
+    const ids={};let nops=0;
+    h+='<h5>Operaciones</h5>';
+    for(const [ruta,item] of Object.entries(paths)){
+      const metodos=Object.keys(item||{}).filter(m=>['get','post','put','patch','delete'].includes(m));
+      if(!metodos.length)errores.push(ruta+': la ruta no tiene ninguna operación');
+      const enRuta=[...ruta.matchAll(/\{(\w+)\}/g)].map(m=>m[1]);
+      for(const m of metodos){
+        nops++;const op=item[m]||{};const donde=m.toUpperCase()+' '+ruta;
+        if(op.operationId){if(ids[op.operationId])errores.push(donde+': operationId «'+op.operationId+'» repetido');ids[op.operationId]=1;}else errores.push(donde+': falta operationId');
+        const params=[...(item.parameters||[]),...(op.parameters||[])].map(x=>x&&x.$ref?resolver(doc,x.$ref,errores,donde)||{}:x||{});
+        for(const v of enRuta)if(!params.some(x=>x.name===v&&x.in==='path'))errores.push(donde+': la ruta usa {'+v+'} y no lo declara en parameters');
+        for(const x of params)if(x.in==='path'&&x.required!==true)errores.push(donde+': el parámetro de ruta «'+x.name+'» debe ser required: true');
+        const resp=op.responses&&typeof op.responses==='object'?op.responses:null;
+        if(!resp||!Object.keys(resp).length)errores.push(donde+': no documenta ninguna respuesta');
+        let cuerpo='';
+        if(op.requestBody){const rb=op.requestBody.$ref?resolver(doc,op.requestBody.$ref,errores,donde):op.requestBody;const sc=rb&&rb.content&&rb.content['application/json']&&rb.content['application/json'].schema;cuerpo='<div>Cuerpo: <code>'+esc(nombreEsquema(doc,sc,errores,donde))+'</code>'+(rb&&rb.required?' (obligatorio)':'')+'</div>';}
+        const ps=params.length?'<div>Parámetros: '+params.map(x=>'<code>'+esc(x.name||'?')+'</code> <span class="r15a-sub">('+esc(x.in||'?')+(x.required?', obligatorio':'')+(x.schema&&x.schema.type?', '+esc(x.schema.type):'')+')</span>').join(' · ')+'</div>':'';
+        const rs=resp?'<div class="r15a-resp">'+Object.entries(resp).map(([c,r])=>{let d=r||{};let nom='';if(d.$ref){const t=resolver(doc,d.$ref,errores,donde+' '+c);nom=d.$ref.split('/').pop();d=t||{};}const sc=d.content&&d.content['application/json']&&d.content['application/json'].schema;const s=sc?nombreEsquema(doc,sc,errores,donde+' '+c):'';return '<span class="'+(String(c)[0]==='2'?'e2':String(c)[0]==='4'?'e4':'')+'" title="'+esc(d.description||'')+'">'+esc(c)+(nom?' '+esc(nom):'')+(s?' → '+esc(s):'')+'</span>';}).join('')+'</div>':'';
+        h+='<div class="r15a-op"><div class="r15a-cab"><span class="r15a-m '+(m==='get'?'get':m==='post'?'post':'otro')+'">'+m.toUpperCase()+'</span><span class="r15a-ruta">'+esc(ruta)+'</span><span class="r15a-sub">'+esc(op.summary||'')+'</span></div><div class="r15a-cuerpo">'+(op.operationId?'<div class="r15a-sub">'+esc(op.operationId)+'</div>':'')+ps+cuerpo+rs+'</div></div>';
+      }
+    }
+    const esquemas=(doc.components&&doc.components.schemas)||{};
+    h+='<h5>Esquemas</h5>';
+    for(const [n,s] of Object.entries(esquemas)){
+      const req=(s&&s.required)||[];
+      const props=Object.entries((s&&s.properties)||{}).map(([k,v])=>'<b>'+esc(k)+'</b>'+(req.includes(k)?'*':'')+': '+esc(nombreEsquema(doc,v||{},errores,'esquema '+n+'.'+k))+(v&&v.format?' ('+esc(v.format)+')':'')+(v&&v.enum?' ['+esc(v.enum.join(', '))+']':'')).join(' · ');
+      h+='<div class="r15a-esq"><b>'+esc(n)+'</b> '+esc((s&&s.type)||'')+(props?' { '+props+' }':'')+'</div>';
+    }
+    if(errores.length){const k=h.indexOf('<h5>Operaciones</h5>');h=h.slice(0,k)+'<h5>Problemas del contrato</h5><ul class="r15a-err">'+[...new Set(errores)].map(e=>'<li>'+esc(e)+'</li>').join('')+'</ul>'+h.slice(k);}
+    $('#r15a-doc').innerHTML=h;
+    const nref=($('#r15a-src').value.match(/\$ref:/g)||[]).length;
+    let t='<b>Operaciones:</b> '+nops+' · <b>Esquemas:</b> '+Object.keys(esquemas).length+' · <b>$ref:</b> '+nref+' · ';
+    t+=errores.length?'<b class="warn">'+[...new Set(errores)].length+' problema'+([...new Set(errores)].length>1?'s':'')+'</b>: un generador o un validador se detendría aquí.':'<b class="ok">sin problemas</b>: este contrato ya sirve para documentar, generar un cliente y validar.';
+    $('#r15a-out').innerHTML=t;
+  }
+  $('#r15a-pres').innerHTML=Object.keys(VARIANTES).map(k=>'<button type="button" data-k="'+k+'">'+k+'</button>').join('');
+  function cargar(k){$('#r15a-src').value=VARIANTES[k](BASE);raiz.querySelectorAll('#r15a-pres button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===k)));generar();}
+  $('#r15a-pres').addEventListener('click',ev=>{const b=ev.target.closest('button');if(b)cargar(b.dataset.k);});
+  let espera=null;
+  $('#r15a-src').addEventListener('input',()=>{clearTimeout(espera);espera=setTimeout(generar,250);});
+  cargar('Contrato de pedidos');
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="15-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const CAMBIOS=[
+    ['notas','Agregar la propiedad opcional «notas» al pedido','compatible','Un campo nuevo en la respuesta: quien no lo conoce lo ignora.'],
+    ['importe','Renombrar «total» a «importe» en el pedido','rompe','Para el cliente, «total» desaparece: lee undefined y muestra «NaN USD».'],
+    ['motivo','Hacer obligatorio el «motivo» de la cancelación','rompe','Lo que antes se aceptaba ahora responde 422.'],
+    ['pendiente','Agregar el estado de pago «pendiente»','cuidado','Un valor que el cliente nunca vio: rompe a quien hizo un switch sin caso por defecto.'],
+    ['sinpago','Quitar GET /pedidos/{pedidoId}/pagos/{pagoId}','rompe','La operación responde 404 o 405 a quien la usaba.'],
+    ['numero','Pasar el monto de texto a número','rompe','Quien hacía Decimal("173.70") o validaba el patrón recibe 173.7.'],
+    ['nueva','Agregar GET /clientes/{clienteId}/pedidos','compatible','Una operación nueva no cambia las que ya existen.'],
+    ['limite','Volver obligatorio el parámetro «limite» de la lista','rompe','Quien pedía la lista sin limite ahora recibe 400.']
+  ];
+  const CLIENTES=[
+    {id:'app',nombre:'App móvil 1.4',nota:'instalada en miles de teléfonos; no se actualiza el mismo día',
+     usa:'GET pedido (total) · GET pago por id · cancela sin motivo · switch sobre el estado del pago sin caso por defecto',
+     cae:{importe:'muestra «NaN USD» en el total',motivo:'el botón «Cancelar» recibe 422',sinpago:'la pantalla del recibo no carga',numero:'Decimal(monto) falla con un número',pendiente:'el switch no tiene el caso «pendiente»'}},
+    {id:'web',nombre:'Web de la tienda',nota:'se publica con cada cambio, pero alguien tiene que hacerlo',
+     usa:'GET lista sin limite · GET pedido (total, precioUnitario) · cancela con motivo · estados con caso por defecto',
+     cae:{importe:'el carrito muestra el total vacío',numero:'el formato de precios espera texto',limite:'la lista de pedidos responde 400'}},
+    {id:'envios',nombre:'Servicio de envíos',nota:'otro equipo, otro calendario',
+     usa:'GET lista ?estado=pagado sin limite · lee lineas (sku, cantidad); no mira dinero',
+     cae:{limite:'la bodega deja de ver los pedidos pagados'}}
+  ];
+  const marcados=new Set();
+  $('#r15b-cambios').innerHTML=CAMBIOS.map(([k,t])=>'<label data-k="'+k+'"><input type="checkbox" data-k="'+k+'" aria-label="'+t+'"><span>'+t+'</span><span class="r15b-tag oculto" data-tag="'+k+'"></span></label>').join('');
+  function pintar(){
+    for(const [k,,nivel] of CAMBIOS){
+      const tag=raiz.querySelector('[data-tag="'+k+'"]');const on=marcados.has(k);
+      tag.className='r15b-tag '+(on?nivel:'oculto');tag.textContent=on?nivel:'';
+      raiz.querySelector('label[data-k="'+k+'"]').classList.toggle('on',on);
+    }
+    let caidos=0;
+    $('#r15b-clientes').innerHTML=CLIENTES.map(c=>{
+      const fallas=[...marcados].filter(k=>c.cae[k]);
+      if(fallas.length)caidos++;
+      return '<div class="r15b-cli '+(fallas.length?'cae':'')+'"><h5>'+c.nombre+'</h5><div class="usa">'+c.usa+'</div><div class="est">'+(fallas.length?'Se cae':'Sigue funcionando')+'</div>'+(fallas.length?'<ul>'+fallas.map(k=>'<li>'+c.cae[k]+'</li>').join('')+'</ul>':'<div class="usa">'+c.nota+'</div>')+'</div>';
+    }).join('');
+    const niveles=[...marcados].map(k=>CAMBIOS.find(x=>x[0]===k)[2]);
+    const rompe=niveles.filter(n=>n==='rompe').length, cuid=niveles.filter(n=>n==='cuidado').length;
+    let t;
+    if(!marcados.size)t='Ningún cambio marcado: los tres clientes funcionan. Prueba primero con «notas» y después con «importe».';
+    else{
+      t='<b>Cambios:</b> '+marcados.size+' · <b>rompen:</b> '+rompe+' · <b>cuidado:</b> '+cuid+' · <b>clientes caídos:</b> '+caidos+' de 3. ';
+      t+=rompe?'<b class="warn">Esto no es la v1.</b> Con un cambio que rompe, el contrato sube a <code>info.version: 2.0.0</code> y, si se publica, va en <code>/api/v2</code> mientras la v1 sigue viva.':cuid?'Compatible en el contrato, pero un cliente con un switch exhaustivo se cae: avisa antes y documenta que pueden llegar valores nuevos.':'<b class="ok">Compatible:</b> <code>info.version</code> pasa a 1.1.0 y nadie se entera.';
+      const ult=CAMBIOS.find(x=>x[0]===[...marcados].pop());t+=' <br>'+ult[3];
+    }
+    $('#r15b-out').innerHTML=t;
+  }
+  $('#r15b-cambios').addEventListener('change',ev=>{const k=ev.target.dataset.k;if(!k)return;if(ev.target.checked)marcados.add(k);else marcados.delete(k);pintar();});
+  pintar();
+})();
+</script>
+</body>
+</html>

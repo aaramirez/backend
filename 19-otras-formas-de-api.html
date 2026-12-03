@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GraphQL, gRPC y WebSockets · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="otras-formas-de-api">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 19 DE 25</span><h1>Otras formas de API: GraphQL, gRPC y WebSockets</h1><p class="lede">REST no es la única manera de exponer un servicio. La app de Tienda Ejemplo quiere armar la pantalla del pedido 59521 en un solo viaje, el servicio de envíos quiere hablar con pedidos en binario y sin rodeos, y el chat de soporte necesita que el servidor hable primero. Este capítulo arma esa misma pantalla en REST, GraphQL y gRPC, cuenta viajes, bytes y campos, muestra el problema N+1 de GraphQL y el streaming de gRPC, abre un WebSocket escrito a mano y termina con un criterio para elegir: quién consume la API y cómo.</p></header>
+<section><h2>GraphQL: el cliente pide la forma de los datos</h2><div class="prose"><p>Diego Paz tiene la API REST de pedidos funcionando y bien diseñada: recursos en plural, el sobre <code>{"data": …}</code>, el dinero en texto decimal. Un lunes llega el pedido del equipo de la app: la pantalla «detalle del pedido» tarda en aparecer en los celulares con mala señal. Diego abre las DevTools y cuenta. Para mostrar el pedido 59521 de Renata Ortiz, con su estado, su total, el nombre de la clienta y el nombre de cada producto, la app hace <b>cuatro</b> peticiones: el pedido, la clienta 1042 y los productos 17 y 88. Y cada respuesta trae el recurso entero, aunque la pantalla use una parte.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en dos maneras de pedir en un restaurante. En la primera hay menús fijos: pides el «menú del día» y te traen entrada, plato, postre y bebida, aunque solo querías el plato; si además quieres pan, es otro viaje del mesero. En la segunda, escribes en una hoja exactamente lo que quieres («el plato sin salsa, pan y agua») y el mesero vuelve una sola vez con eso. REST es el menú fijo: recursos completos, uno por viaje. GraphQL es la hoja: el cliente describe la forma de lo que quiere y recibe esa forma.</p></div><div class="prose"><p>Los dos problemas que Diego encontró tienen nombre. <b>Traer de más</b> (<i>over-fetching</i>) es recibir campos que la pantalla no usa: el correo y la ciudad de Renata, el SKU, la categoría y el precio de cada producto. <b>Traer de menos</b> (<i>under-fetching</i>) es que un recurso no alcance y haya que pedir otro, y otro: el pedido trae el <code>productoId</code> de cada línea, pero no su nombre. En una red de oficina no se nota; en un celular con 300 milisegundos de latencia, cuatro viajes en cadena son más de un segundo de pantalla en blanco.</p><p><b>GraphQL</b> (<i>Graph Query Language</i>, lenguaje de consulta de grafos) nació en Facebook en 2012 por el mismo problema, con la app de noticias en celulares, y se publicó como especificación abierta en 2015. Hoy la cuida la GraphQL Foundation, dentro de la Linux Foundation. La idea central es que el servidor publica un <b>esquema</b> (<i>schema</i>) con los tipos y sus relaciones, y el cliente envía una <b>consulta</b> (<i>query</i>) que dice qué campos quiere, anidados como los quiere:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">query DetallePedido($id: ID!) {</span>
+<span class="ln">  pedido(id: $id) {</span>
+<span class="ln">    pedidoId</span>
+<span class="ln">    estado</span>
+<span class="ln">    total { monto moneda }</span>
+<span class="ln">    cliente { nombre }</span>
+<span class="ln">    lineas { cantidad producto { nombre } }</span>
+<span class="ln">  }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La respuesta tiene exactamente esa forma, ni un campo más:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{"data": {"pedido": {"pedidoId": "59521", "estado": "entregado",</span>
+<span class="ln">  "total": {"monto": "173.70", "moneda": "USD"}, "cliente": {"nombre": "Renata Ortiz"},</span>
+<span class="ln">  "lineas": [{"cantidad": 1, "producto": {"nombre": "Reloj de pared modelo C"}},</span>
+<span class="ln">             {"cantidad": 2, "producto": {"nombre": "Parlante modelo D"}}]}}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Tres cosas cambian respecto de REST. Hay <b>un solo punto de entrada</b>, casi siempre <code>POST /graphql</code>, en lugar de una URL por recurso: el «qué» va en la consulta, no en la ruta. Las operaciones se llaman de otra manera: <b>consultas</b> (<i>queries</i>) para leer, <b>mutaciones</b> (<i>mutations</i>) para escribir y <b>suscripciones</b> (<i>subscriptions</i>) para recibir avisos, que suelen viajar por WebSockets. Y los errores no usan los códigos de estado de HTTP de la misma forma: una respuesta GraphQL suele llegar con <code>200 OK</code> y, si algo falló, con una lista <code>errors</code> junto a <code>data</code>, que puede venir a medias. Para quien opera la API, eso significa que el 200 ya no dice si la petición salió bien; hay que mirar adentro.</p><p>En el proyecto, la misma pantalla con las tres formas da estas cifras, contadas sobre el cuerpo de cada respuesta:</p></div><figure class="fig fig-comparacion" id="19-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="La misma pantalla en REST, GraphQL y gRPC. Arriba, la pantalla detalle del pedido 59521 con estado, total, nombre de la clienta y, por línea, producto y cantidad: 9 campos. Columna REST: cuatro viajes, a pedidos 59521, clientes 1042, productos 17 y productos 88; 743 bytes y 33 campos recibidos, de los que sobran 24. Columna GraphQL: un viaje a POST /graphql; 270 bytes de respuesta más 190 de la consulta que sube, y 9 campos. Columna gRPC: una llamada a Pedidos/ObtenerPedido; 98 bytes en Protocol Buffers y 9 campos. Abajo: REST cuesta viajes y campos de más; GraphQL y gRPC, un contrato más estricto del lado del servidor.">
+<defs>
+<marker id="f19d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="150" y="12" width="600" height="46" rx="8" class="caja"/>
+<text x="450" y="31" class="t t-b" text-anchor="middle">Pantalla «detalle del pedido 59521» en la app</text>
+<text x="450" y="48" class="t t-s t-m" text-anchor="middle">estado · total · nombre de la clienta · por línea: producto y cantidad = 9 campos</text>
+
+<rect x="20" y="78" width="270" height="300" rx="10" class="caja"/>
+<text x="155" y="102" class="t t-b k-red" text-anchor="middle">REST</text>
+<rect x="36" y="116" width="54" height="28" rx="6" class="c-red"/><text x="63" y="134" class="t t-s t-b" text-anchor="middle">app</text>
+<path d="M90 124H128" class="ln" marker-end="url(#f19d1-a)"/><path d="M128 136H90" class="ln" marker-end="url(#f19d1-a)"/>
+<text x="134" y="134" class="t t-s t-mono">/pedidos/59521</text>
+<path d="M90 156H128" class="ln" marker-end="url(#f19d1-a)"/><path d="M128 168H90" class="ln" marker-end="url(#f19d1-a)"/>
+<text x="134" y="166" class="t t-s t-mono">/clientes/1042</text>
+<path d="M90 188H128" class="ln" marker-end="url(#f19d1-a)"/><path d="M128 200H90" class="ln" marker-end="url(#f19d1-a)"/>
+<text x="134" y="198" class="t t-s t-mono">/productos/17</text>
+<path d="M90 220H128" class="ln" marker-end="url(#f19d1-a)"/><path d="M128 232H90" class="ln" marker-end="url(#f19d1-a)"/>
+<text x="134" y="230" class="t t-s t-mono">/productos/88</text>
+<text x="36" y="268" class="t t-s">viajes</text><text x="274" y="268" class="t t-b" text-anchor="end">4</text>
+<text x="36" y="292" class="t t-s">bytes recibidos</text><text x="274" y="292" class="t t-b" text-anchor="end">743</text>
+<rect x="36" y="300" width="238" height="10" rx="5" class="c-red"/>
+<text x="36" y="332" class="t t-s">campos recibidos</text><text x="274" y="332" class="t t-b" text-anchor="end">33</text>
+<rect x="36" y="340" width="65" height="10" rx="3" class="c-red"/>
+<rect x="101" y="340" width="173" height="10" rx="3" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="36" y="368" class="t t-xs t-m">9 que se usan · 24 de más</text>
+
+<rect x="315" y="78" width="270" height="300" rx="10" class="caja"/>
+<text x="450" y="102" class="t t-b k-apl" text-anchor="middle">GraphQL</text>
+<rect x="331" y="116" width="54" height="28" rx="6" class="c-apl"/><text x="358" y="134" class="t t-s t-b" text-anchor="middle">app</text>
+<path d="M385 124H423" class="ln" marker-end="url(#f19d1-a)"/><path d="M423 136H385" class="ln" marker-end="url(#f19d1-a)"/>
+<text x="429" y="134" class="t t-s t-mono">POST /graphql</text>
+<text x="331" y="168" class="t t-s t-m">sube la consulta con la forma:</text>
+<text x="331" y="186" class="t t-xs t-mono">pedido { estado total {…}</text>
+<text x="331" y="200" class="t t-xs t-mono" xml:space="preserve">  cliente { nombre }</text>
+<text x="331" y="214" class="t t-xs t-mono" xml:space="preserve">  lineas { cantidad</text>
+<text x="331" y="228" class="t t-xs t-mono" xml:space="preserve">    producto { nombre } } }</text>
+<text x="331" y="268" class="t t-s">viajes</text><text x="569" y="268" class="t t-b" text-anchor="end">1</text>
+<text x="331" y="292" class="t t-s">bytes recibidos (+190 que suben)</text><text x="569" y="292" class="t t-b" text-anchor="end">270</text>
+<rect x="331" y="300" width="86" height="10" rx="5" class="c-apl"/>
+<text x="331" y="332" class="t t-s">campos recibidos</text><text x="569" y="332" class="t t-b" text-anchor="end">9</text>
+<rect x="331" y="340" width="65" height="10" rx="3" class="c-apl"/>
+<text x="331" y="368" class="t t-xs t-m">exactamente los que se piden</text>
+
+<rect x="610" y="78" width="270" height="300" rx="10" class="caja"/>
+<text x="745" y="102" class="t t-b k-enl" text-anchor="middle">gRPC</text>
+<rect x="626" y="116" width="62" height="28" rx="6" class="c-enl"/><text x="657" y="134" class="t t-s t-b" text-anchor="middle">envios</text>
+<path d="M688 124H718" class="ln" marker-end="url(#f19d1-a)"/><path d="M718 136H688" class="ln" marker-end="url(#f19d1-a)"/>
+<text x="722" y="134" class="t t-s t-mono">ObtenerPedido</text>
+<text x="626" y="168" class="t t-s t-m">mensaje Pedido de pedidos.proto,</text>
+<text x="626" y="184" class="t t-s t-m">binario, sobre HTTP/2</text>
+<text x="626" y="268" class="t t-s">viajes</text><text x="864" y="268" class="t t-b" text-anchor="end">1</text>
+<text x="626" y="292" class="t t-s">bytes recibidos (+5 del marco)</text><text x="864" y="292" class="t t-b" text-anchor="end">98</text>
+<rect x="626" y="300" width="31" height="10" rx="5" class="c-enl"/>
+<text x="626" y="332" class="t t-s">campos recibidos</text><text x="864" y="332" class="t t-b" text-anchor="end">9</text>
+<rect x="626" y="340" width="65" height="10" rx="3" class="c-enl"/>
+<text x="626" y="368" class="t t-xs t-m">los que fija el contrato</text>
+<text x="450" y="410" class="t t-s" text-anchor="middle">REST cuesta viajes y campos de más; GraphQL y gRPC, un contrato más estricto del lado del servidor.</text>
+<text x="450" y="432" class="t t-xs t-m" text-anchor="middle">Bytes del cuerpo de cada respuesta, sin cabeceras · cifras de comparar.py</text>
+</svg></div><figcaption><b>La misma pantalla en REST, GraphQL y gRPC.</b> Tres columnas, una por forma de API, con la pantalla «detalle del pedido 59521» arriba de las tres: estado, total, nombre de la clienta y, por línea, producto y cantidad, 9 campos en total. REST: cuatro flechas de ida y vuelta (<code>/pedidos/59521</code>, <code>/clientes/1042</code>, <code>/productos/17</code>, <code>/productos/88</code>), 743 bytes y 33 campos recibidos, de los que sobran 24 (en naranja). GraphQL: una flecha a <code>POST /graphql</code>, 270 bytes de respuesta (más 190 de la consulta que sube) y 9 campos. gRPC: una flecha a <code>Pedidos/ObtenerPedido</code>, 98 bytes en Protocol Buffers y 9 campos. Abajo, la regla: REST cuesta viajes y campos de más; GraphQL y gRPC, un contrato más estricto del lado del servidor.</figcaption></figure><div class="prose"><p>GraphQL no es gratis, y conviene decirlo pronto. La caché de HTTP, que en el capítulo 2 hacía el trabajo con <code>ETag</code> y <code>Cache-Control</code>, se apoya en que cada recurso tiene su URL y se lee con <code>GET</code>; con un único <code>POST /graphql</code>, esa caché no sirve y hay que resolverla en el cliente (Apollo Client y Relay guardan los objetos por su identificador) o con <b>consultas persistidas</b> (<i>persisted queries</i>), en las que el cliente envía el <i>hash</i> de una consulta ya registrada. Y como el cliente decide la forma, también puede pedir algo enorme: los servidores en producción limitan la profundidad y el costo de cada consulta.</p></div></section>
+<section><h2>Esquema, resolvers y el problema N+1 de GraphQL</h2><div class="prose"><p>El esquema es el contrato. Se escribe en <b>SDL</b> (<i>Schema Definition Language</i>, lenguaje de definición de esquemas), que se lee casi como una lista de tipos:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">type Query { pedido(id: ID!): Pedido }</span>
+<span class="ln"></span>
+<span class="ln">type Pedido {</span>
+<span class="ln">  pedidoId: ID!</span>
+<span class="ln">  estado: String!</span>
+<span class="ln">  total: Dinero!</span>
+<span class="ln">  cliente: Cliente!</span>
+<span class="ln">  lineas: [Linea!]!</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">type Linea { cantidad: Int! precioUnitario: Dinero! producto: Producto! }</span>
+<span class="ln">type Dinero { monto: String! moneda: String! }</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El signo <code>!</code> dice que el campo nunca es nulo, y <code>[Linea!]!</code> es una lista no nula de líneas no nulas. <code>Dinero</code> repite la decisión de los lineamientos del curso: el monto viaja como texto decimal con su moneda, nunca como un número de coma flotante. Con el esquema, el servidor <b>valida</b> cada consulta antes de ejecutarla: si alguien pide <code>pedido { tarjeta }</code>, la respuesta es un error «Cannot query field 'tarjeta'» sin tocar la base. Y el esquema se puede preguntar a sí mismo con la <b>introspección</b> (<i>introspection</i>), que es lo que usan las herramientas como GraphiQL para autocompletar mientras escribes.</p><p>Cada campo que necesita datos tiene un <b>resolver</b> (<i>resolver</i>, resolutor): una función que recibe el objeto padre y devuelve el valor del campo. En el proyecto, con graphql-core (la versión en Python de la implementación de referencia), el resolver de <code>Pedido.cliente</code> es una línea:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">campos["cliente"].resolve = lambda p, info: dict(info.context["base"].cliente(p["cliente_id"]))</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Ejecutar una consulta es recorrer el árbol: el resolver de <code>pedido</code> trae la fila del pedido; con ella, el de <code>cliente</code> trae la clienta y el de <code>lineas</code> trae las líneas; y por <b>cada</b> línea, el resolver de <code>producto</code> trae su producto. Esa última frase esconde el problema más conocido de GraphQL. Si cada resolver hace su propia consulta, un pedido con N líneas cuesta una consulta para el pedido, una para la clienta, una para las líneas y <b>N</b> para los productos. Es el <b>problema N+1</b> (<i>N+1 problem</i>): una consulta para la lista y una más por cada elemento.</p></div><figure class="fig fig-esquema" id="19-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Los resolvers recorren el árbol y el N+1 aparece en las hojas. A la izquierda, el árbol de la consulta DetallePedido: pedido arriba; debajo total, cliente y lineas; de lineas cuelgan dos nodos producto, el 17 y el 88. En el medio, la versión ingenua: SELECT de pedidos, de lineas, de clientes y dos SELECT de productos con producto_id igual a un valor, cinco consultas, las dos últimas en naranja. A la derecha, la versión por lotes: las dos consultas de productos se juntan en una sola con producto_id IN 17, 88: cuatro consultas. Abajo, con 10 líneas: 13 consultas contra 4.">
+<defs>
+<marker id="f19d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="24" class="t t-b">El árbol de la consulta</text>
+<rect x="110" y="40" width="110" height="32" rx="6" class="c-apl"/><text x="165" y="61" class="t t-s t-b t-mono" text-anchor="middle">pedido</text>
+<path d="M165 72V90M60 90H280M60 90V104M165 90V104M270 90V104" class="ln"/>
+<rect x="20" y="104" width="80" height="30" rx="6" class="caja"/><text x="60" y="124" class="t t-s t-mono" text-anchor="middle">total</text>
+<rect x="125" y="104" width="80" height="30" rx="6" class="caja"/><text x="165" y="124" class="t t-s t-mono" text-anchor="middle">cliente</text>
+<rect x="230" y="104" width="80" height="30" rx="6" class="caja"/><text x="270" y="124" class="t t-s t-mono" text-anchor="middle">lineas</text>
+<path d="M270 134V152M215 152H325M215 152V166M325 152V166" class="ln"/>
+<rect x="160" y="166" width="110" height="44" rx="6" class="caja" style="stroke:var(--warm)"/><text x="215" y="185" class="t t-s t-mono" text-anchor="middle">producto</text><text x="215" y="201" class="t t-xs t-m" text-anchor="middle">línea 1 · 17</text>
+<rect x="276" y="166" width="54" height="44" rx="6" class="caja" style="stroke:var(--warm)"/><text x="303" y="185" class="t t-s t-mono" text-anchor="middle">prod.</text><text x="303" y="201" class="t t-xs t-m" text-anchor="middle">88</text>
+<text x="20" y="240" class="t t-s t-m">Cada campo con datos tiene su resolver;</text>
+<text x="20" y="256" class="t t-s t-m">producto se resuelve una vez por línea.</text>
+
+<rect x="350" y="12" width="260" height="262" rx="10" class="caja"/>
+<text x="480" y="36" class="t t-b" text-anchor="middle">Resolvers ingenuos</text>
+<text x="366" y="66" class="t t-s t-mono">1 SELECT … FROM pedidos</text>
+<text x="366" y="90" class="t t-s t-mono">2 SELECT … FROM lineas</text>
+<text x="366" y="114" class="t t-s t-mono">3 SELECT … FROM clientes</text>
+<text x="366" y="144" class="t t-s t-mono" style="fill:var(--warm)">4 SELECT … FROM productos</text>
+<text x="380" y="160" class="t t-xs t-mono" style="fill:var(--warm)">WHERE producto_id = 17</text>
+<text x="366" y="186" class="t t-s t-mono" style="fill:var(--warm)">5 SELECT … FROM productos</text>
+<text x="380" y="202" class="t t-xs t-mono" style="fill:var(--warm)">WHERE producto_id = 88</text>
+<text x="480" y="244" class="t t-b" text-anchor="middle">5 consultas = 3 + N</text>
+<text x="480" y="262" class="t t-xs t-m" text-anchor="middle">una más por cada línea</text>
+
+<rect x="630" y="12" width="250" height="262" rx="10" class="caja"/>
+<text x="755" y="36" class="t t-b" text-anchor="middle">Por lotes (DataLoader)</text>
+<text x="646" y="66" class="t t-s t-mono">1 SELECT … FROM pedidos</text>
+<text x="646" y="90" class="t t-s t-mono">2 SELECT … FROM lineas</text>
+<text x="646" y="114" class="t t-s t-mono">3 SELECT … FROM clientes</text>
+<text x="646" y="144" class="t t-s t-mono k-enl">4 SELECT … FROM productos</text>
+<text x="660" y="160" class="t t-xs t-mono k-enl">WHERE producto_id IN (17, 88)</text>
+<text x="755" y="244" class="t t-b" text-anchor="middle">4 consultas = 3 + 1</text>
+<text x="755" y="262" class="t t-xs t-m" text-anchor="middle">las claves se juntan en una ronda</text>
+<path d="M610 150H630" class="ln" marker-end="url(#f19d2-a)"/>
+
+<text x="20" y="312" class="t t-b">Consultas a la base según las líneas del pedido</text>
+<text x="20" y="344" class="t t-s">2 líneas (el 59521)</text>
+<rect x="190" y="332" width="100" height="14" rx="3" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="298" y="344" class="t t-s t-b">5 ingenuos</text>
+<rect x="420" y="332" width="80" height="14" rx="3" class="c-enl"/><text x="508" y="344" class="t t-s t-b">4 por lotes</text>
+<text x="20" y="378" class="t t-s">10 líneas (pedido de prueba)</text>
+<rect x="190" y="366" width="260" height="14" rx="3" style="fill:var(--warm-soft);stroke:var(--warm)"/><text x="458" y="378" class="t t-s t-b">13 ingenuos</text>
+<rect x="580" y="366" width="80" height="14" rx="3" class="c-enl"/><text x="668" y="378" class="t t-s t-b">4 por lotes</text>
+<text x="20" y="412" class="t t-xs t-m">Cifras de las pruebas de test_graphql.py, contando cada SELECT con set_trace_callback de sqlite3.</text>
+</svg></div><figcaption><b>Los resolvers recorren el árbol, y el N+1 aparece en las hojas.</b> A la izquierda, el árbol de la consulta <code>DetallePedido</code>: <code>pedido</code> arriba, y debajo <code>total</code>, <code>cliente</code> y <code>lineas</code>; de <code>lineas</code> cuelgan dos nodos <code>producto</code>. A cada nodo lo acompaña la consulta SQL que hace su resolver. En la columna del medio, la versión ingenua: <code>SELECT … FROM pedidos</code>, <code>SELECT … FROM lineas</code>, <code>SELECT … FROM clientes</code> y dos <code>SELECT … FROM productos WHERE producto_id = ?</code>, cinco en total, con las dos últimas en naranja. En la columna de la derecha, la versión por lotes: las dos consultas de productos se juntan en una sola <code>WHERE producto_id IN (17, 88)</code>, cuatro en total. Abajo, la curva: con 10 líneas, 13 consultas contra 4.</figcaption></figure><div class="prose"><p>Con las dos líneas del pedido 59521 la diferencia es chica: cinco consultas contra cuatro. Pero la cuenta crece con el pedido. Las pruebas del proyecto arman un pedido de prueba con los diez productos de la muestra, y ahí son 13 consultas contra 4. En una pantalla que lista 50 pedidos con su clienta, el N+1 son 51 consultas, y nadie lo nota en la oficina hasta que la base se pone lenta.</p><p>La solución clásica es el <b>DataLoader</b>, una biblioteca que Facebook publicó en 2015 junto con GraphQL: en lugar de ir a la base de inmediato, cada resolver le pide su producto al cargador; el cargador espera a que todos los resolvers de esa ronda hayan pedido, junta las claves y hace una sola consulta <code>WHERE producto_id IN (…)</code>. Además guarda lo que trajo durante la petición, así que dos líneas del mismo producto no lo leen dos veces. En el proyecto, la versión por lotes hace lo mismo sin la biblioteca: el resolver de <code>lineas</code> trae todos los productos de una vez y los deja colgados de cada línea.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La misma pantalla en REST, GraphQL y gRPC, y el N+1 contado</h3></div><p>Vas a descargar el proyecto, instalar las bibliotecas de este capítulo y comparar las tres formas de API con las cifras de la figura. Si ya tienes <code>pedidos-ejemplo</code> con su entorno virtual de un capítulo anterior, actívalo y empieza por la línea del <code>requisitos.txt</code>.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r cap19_otras_formas_de_api/requisitos.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap19_otras_formas_de_api.comparar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap19_otras_formas_de_api -v</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r cap19_otras_formas_de_api/requisitos.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap19_otras_formas_de_api.comparar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap19_otras_formas_de_api -v</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la tabla de <code>comparar</code>, anota viajes, bytes y campos de cada forma.</span></li><li><span>En la salida de las pruebas, busca <code>test_n_mas_uno_con_el_pedido_59521</code> y <code>test_n_mas_uno_crece_con_las_lineas</code>.</span></li><li><span>Abre <code>cap19_otras_formas_de_api/api_graphql.py</code> y busca la función <code>linea_producto</code>: es el resolver que hace una consulta por línea.</span></li></ol><p><b>Qué observar:</b> REST hace 4 viajes y trae 743 bytes con 33 campos; GraphQL, 1 viaje, 270 bytes y los 9 campos que la pantalla usa; gRPC, 1 viaje y 98 bytes. Las pruebas terminan en <code>16 passed</code>. La base cuenta cada <code>SELECT</code> (<code>tienda.py</code> usa <code>set_trace_callback</code> de <code>sqlite3</code>), y por eso las pruebas pueden afirmar 5 consultas contra 4 para el pedido 59521, y 13 contra 4 para el pedido de diez líneas. El N+1 no se ve en la respuesta: se ve contando lo que llega a la base.</p></div></section>
+<section><h2>gRPC: contratos con Protocol Buffers y HTTP/2</h2><div class="prose"><p>GraphQL resuelve el problema de las pantallas. Entre servicios el problema es otro. Cuando el servicio <code>envios</code> le pregunta a <code>pedidos</code> por un pedido, no hay un celular con mala señal ni una pantalla que cambie cada semana: hay dos programas del mismo equipo, en el mismo centro de datos, que se llaman miles de veces por minuto y quieren un contrato estricto, rápido y con tipos.</p></div><div class="analogia"><b>Imagínalo así</b><p>Un formulario impreso en una oficina pública: cada casilla tiene un número y un tipo (fecha, número, texto), y quien lo procesa no necesita leer etiquetas, solo mira la casilla 4. Es más rígido que una carta libre, pero se llena y se lee mucho más rápido, y nadie confunde «fecha de nacimiento» con «fecha de hoy». gRPC es ese formulario: el contrato numera cada campo y ambos lados lo conocen de antemano.</p></div><div class="prose"><p><b>gRPC</b> es un sistema de <b>llamadas a procedimientos remotos</b> (<i>RPC</i>, <i>Remote Procedure Call</i>): el cliente llama a una función como si fuera local, <code>stub.ObtenerPedido(...)</code>, y la llamada viaja por la red al servidor. Google lo publicó como código abierto en 2015, a partir de un sistema interno llamado Stubby, y hoy es un proyecto de la <b>CNCF</b> (<i>Cloud Native Computing Foundation</i>). Se apoya en dos piezas.</p><p>La primera son los <b>Protocol Buffers</b> (<i>protobuf</i>), el formato de Google para describir y serializar datos, abierto en 2008. El contrato se escribe en un archivo <code>.proto</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">syntax = "proto3";</span>
+<span class="ln">package tienda.pedidos.v1;</span>
+<span class="ln"></span>
+<span class="ln">service Pedidos {</span>
+<span class="ln">  rpc ObtenerPedido (ObtenerPedidoRequest) returns (Pedido);</span>
+<span class="ln">  rpc SeguirPedido (SeguirPedidoRequest) returns (stream EventoPedido);</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">message Pedido {</span>
+<span class="ln">  int64 pedido_id = 1;</span>
+<span class="ln">  string estado = 2;</span>
+<span class="ln">  Dinero total = 3;</span>
+<span class="ln">  Cliente cliente = 4;</span>
+<span class="ln">  repeated Linea lineas = 5;</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Los números <code>= 1</code>, <code>= 2</code> no son valores: son las <b>etiquetas de campo</b> (<i>field numbers</i>), y son lo que viaja por la red en lugar del nombre. Por eso el mensaje del pedido 59521 pesa 98 bytes en lugar de los 270 del JSON de GraphQL: <code>estado</code> no se escribe como siete letras entre comillas, sino como la etiqueta 2 y el largo del texto. Y por eso hay una regla sagrada al cambiar un <code>.proto</code>: una etiqueta no se cambia ni se reutiliza nunca, porque los programas que ya están en producción la siguen leyendo con el significado viejo.</p><p>Del <code>.proto</code>, el compilador <code>protoc</code> genera el código de los dos lados en el lenguaje de cada uno: el <b>stub</b> del cliente (en inglés, «talón»: el representante local del servicio remoto), con un método por cada <code>rpc</code>, y la clase base del servidor, que el programador completa. Un servicio en Go y otro en Python comparten el mismo <code>.proto</code> y se entienden sin que nadie escriba un analizador de JSON. En el proyecto ni siquiera hay archivos generados: <code>grpc.protos_and_services</code> compila el <code>.proto</code> al importar el módulo.</p><p>La segunda pieza es <b>HTTP/2</b> (<a href="https://www.rfc-editor.org/rfc/rfc9113" target="_blank" rel="noopener">RFC 9113</a>): gRPC viaja sobre una sola conexión TCP en la que cada llamada es un <b>flujo</b> (<i>stream</i>) independiente, multiplexado con los demás, con las cabeceras comprimidas. Cada mensaje va precedido de un marco de 5 bytes (un indicador de compresión y el largo), y el resultado de la llamada viaja al final como un <b>tráiler</b> (<i>trailer</i>) con un estado propio de gRPC: <code>OK</code>, <code>NOT_FOUND</code>, <code>DEADLINE_EXCEEDED</code>, <code>UNAVAILABLE</code> y una docena más. Cada llamada lleva además un <b>plazo</b> (<i>deadline</i>): el <code>timeout=5</code> del cliente del proyecto viaja al servidor, que sabe cuánto le queda para contestar.</p></div><figure class="fig fig-flujo" id="19-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 480" style="min-width:760px" role="img" aria-label="De un archivo .proto a una llamada gRPC. Arriba, pedidos.proto entra en protoc, que genera el stub del cliente en el servicio envios y la base del servidor en el servicio pedidos. Abajo, la secuencia sobre una conexión HTTP/2. Uno, envios llama ObtenerPedido con pedido_id 59521: viaja como un flujo con cabeceras path, content-type application/grpc y grpc-timeout, y un marco de datos de 5 más 4 bytes. Dos, pedidos responde con un marco de datos de 5 más 98 bytes. Tres, el tráiler cierra el flujo con grpc-status 0, OK. Nota: un pedido que no existe vuelve con grpc-status 5, NOT_FOUND, y sin datos.">
+<defs>
+<marker id="f19d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f19d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="330" y="14" width="150" height="40" rx="8" class="caja"/>
+<text x="405" y="39" class="t t-s t-b t-mono" text-anchor="middle">pedidos.proto</text>
+<path d="M480 34H530" class="ln" marker-end="url(#f19d3-a)"/>
+<rect x="530" y="14" width="90" height="40" rx="8" class="d-inet"/>
+<text x="575" y="39" class="t t-s t-b t-mono" text-anchor="middle">protoc</text>
+<path d="M575 54V70H160V86" class="ln" marker-end="url(#f19d3-a)"/>
+<path d="M575 70H740V86" class="ln" marker-end="url(#f19d3-a)"/>
+<text x="300" y="86" class="t t-xs t-m">genera código para los dos lados</text>
+<rect x="60" y="86" width="200" height="48" rx="8" class="c-fis"/>
+<text x="160" y="106" class="t t-s t-b k-fis" text-anchor="middle">envios (cliente)</text>
+<text x="160" y="124" class="t t-xs t-mono" text-anchor="middle">PedidosStub</text>
+<rect x="640" y="86" width="200" height="48" rx="8" class="c-red"/>
+<text x="740" y="106" class="t t-s t-b k-red" text-anchor="middle">pedidos (servidor)</text>
+<text x="740" y="124" class="t t-xs t-mono" text-anchor="middle">PedidosServicer</text>
+<path d="M160 134V440" class="vida"/>
+<path d="M740 134V440" class="vida"/>
+<text x="450" y="160" class="t t-xs t-m" text-anchor="middle">UNA CONEXIÓN HTTP/2 · CADA LLAMADA ES UN FLUJO</text>
+<path d="M160 196H736" class="ln s-red" style="stroke-width:1.8" marker-end="url(#f19d3-r)"/>
+<text x="176" y="188" class="t t-s">① cabeceras: :path /tienda.pedidos.v1.Pedidos/ObtenerPedido</text>
+<text x="176" y="214" class="t t-xs t-mono">content-type: application/grpc · grpc-timeout: 5S</text>
+<path d="M160 250H736" class="ln s-red" style="stroke-width:1.8" marker-end="url(#f19d3-r)"/>
+<text x="176" y="242" class="t t-s">datos: 5 bytes de marco + 4 bytes (pedido_id = 59521)</text>
+<path d="M740 306H164" class="ln s-red" style="stroke-width:1.8" marker-end="url(#f19d3-r)"/>
+<text x="724" y="298" class="t t-s" text-anchor="end">② datos: 5 bytes de marco + 98 bytes (el Pedido)</text>
+<path d="M740 356H164" class="ln" marker-end="url(#f19d3-a)"/>
+<text x="724" y="348" class="t t-s" text-anchor="end">③ tráiler: grpc-status: 0 (OK) · fin del flujo</text>
+<rect x="250" y="384" width="400" height="44" rx="8" class="caja" style="stroke:var(--warm)"/>
+<text x="450" y="403" class="t t-s" text-anchor="middle">Un pedido que no existe: tráiler con grpc-status: 5</text>
+<text x="450" y="419" class="t t-s" text-anchor="middle">(NOT_FOUND) y grpc-message, sin marco de datos</text>
+<text x="20" y="466" class="t t-xs t-m">El plazo (deadline) viaja en la cabecera grpc-timeout: el servidor sabe cuánto le queda para responder.</text>
+</svg></div><figcaption><b>De un archivo .proto a una llamada gRPC.</b> Arriba, <code>pedidos.proto</code> entra en <code>protoc</code>, que genera dos piezas: el <i>stub</i> del cliente (en el servicio <code>envios</code>) y la base del servidor (en el servicio <code>pedidos</code>). Abajo, el diagrama de secuencia sobre una conexión HTTP/2: ① <code>envios</code> llama <code>ObtenerPedido(pedido_id=59521)</code>; viaja como un flujo con cabeceras (<code>:path /tienda.pedidos.v1.Pedidos/ObtenerPedido</code>, <code>content-type: application/grpc</code>, <code>grpc-timeout: 5S</code>) y un marco de datos de 5 + 4 bytes. ② <code>pedidos</code> responde con un marco de datos de 5 + 98 bytes. ③ El tráiler cierra el flujo con <code>grpc-status: 0</code> (OK). Abajo, una nota: un pedido que no existe vuelve con <code>grpc-status: 5</code> (NOT_FOUND) y sin datos.</figcaption></figure><div class="prose"><p>gRPC tiene su costo. Un navegador no puede hablarle directamente, porque no expone los tráileres de HTTP/2 a JavaScript; para eso existe <b>gRPC-Web</b>, que necesita un traductor en el medio (un proxy como Envoy), o protocolos compatibles como Connect. Un mensaje binario no se lee con <code>curl</code> ni en las DevTools sin el <code>.proto</code> a mano. Y el contrato estricto obliga a coordinar: cambiar un campo es cambiar el <code>.proto</code> y volver a generar en todos los servicios que lo usan.</p></div></section>
+<section><h2><i>Streaming</i> en gRPC</h2><div class="prose"><p>Un <code>rpc</code> no tiene por qué ser una pregunta y una respuesta. La palabra <code>stream</code> en el <code>.proto</code> cambia la forma de la llamada, y gRPC tiene cuatro:</p><div class="tbl"><table><thead><tr><th>Tipo</th><th>En el <code>.proto</code></th><th>Ejemplo en la tienda</th></tr></thead><tbody><tr><td>Unaria (<i>unary</i>)</td><td><code>rpc F (A) returns (B)</code></td><td><code>ObtenerPedido</code>: un pedido, una respuesta</td></tr><tr><td>Streaming del servidor</td><td><code>rpc F (A) returns (stream B)</code></td><td><code>SeguirPedido</code>: un pedido, y un evento por cada cambio de estado</td></tr><tr><td>Streaming del cliente</td><td><code>rpc F (stream A) returns (B)</code></td><td><code>envios</code> sube las lecturas de un lote de etiquetas y recibe un resumen</td></tr><tr><td>Bidireccional</td><td><code>rpc F (stream A) returns (stream B)</code></td><td>un canal de chat entre dos servicios</td></tr></tbody></table></div><p>En el streaming del servidor, el cliente hace una sola llamada y lee mensajes a medida que llegan, sobre el mismo flujo de HTTP/2. En el proyecto, <code>SeguirPedido(59521)</code> devuelve cuatro eventos, uno cada 0,3 segundos (simulados): <code>creado</code> a las 19:32:05, <code>pagado</code> a las 19:35:05, <code>enviado</code> y <code>entregado</code>, estos dos sin hora porque la muestra de la tienda no la trae. En Python, el servidor es un generador que hace <code>yield</code> por cada evento, y el cliente, un <code>for</code> sobre la llamada:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">for evento in stub.SeguirPedido(pb.SeguirPedidoRequest(pedido_id=59521), timeout=10):</span>
+<span class="ln">    print(evento.estado, evento.ocurrido_en)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El flujo es de HTTP/2, así que hereda su <b>control de flujo</b> (<i>flow control</i>): si el cliente lee despacio, el servidor no puede llenarle la memoria, porque HTTP/2 solo le deja enviar lo que el otro lado anunció que puede recibir.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un servidor gRPC, una llamada unaria y un streaming</h3></div><p>Vas a levantar el servidor gRPC de pedidos y llamarlo desde otra terminal. Necesitas el proyecto con el entorno virtual activado y el <code>requisitos.txt</code> del capítulo instalado (la práctica anterior). En la primera terminal:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap19_otras_formas_de_api.servidor_grpc</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En una segunda terminal, desde la carpeta <code>pedidos-ejemplo</code> y con el entorno virtual activado:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap19_otras_formas_de_api.cliente_grpc</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Mira cómo los eventos de <code>SeguirPedido</code> aparecen de a uno, no todos juntos.</span></li><li><span>Abre <code>cap19_otras_formas_de_api/servidor_grpc.py</code> y busca el <code>yield</code> de <code>SeguirPedido</code>.</span></li><li><span>Detén el servidor con Ctrl+C y corre el cliente otra vez.</span></li></ol><p><b>Qué observar:</b> la llamada unaria trae el pedido 59521 en 98 bytes de Protocol Buffers, y el streaming entrega <code>creado</code>, <code>pagado</code>, <code>enviado</code> y <code>entregado</code> por la misma llamada, cada uno cuando el servidor lo produce. El pedido 1 vuelve como <code>NOT_FOUND: pedido-no-encontrado: 1</code>, con el código estable de los lineamientos dentro del detalle. Con el servidor detenido, el cliente falla con <code>UNAVAILABLE</code>: es el estado de gRPC para «no hay nadie al otro lado», el que el capítulo 22 trata como un fallo que se puede reintentar.</p></div><div class="lab" id="19-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La misma consulta de un pedido con su cliente y sus líneas en REST, GraphQL y gRPC: viajes, bytes y campos</h3></div><p class="hint">Marca qué campos necesita la pantalla y cuántas líneas tiene el pedido, y elige la latencia de la red. Mira, para cada forma, cuántos viajes hace, cuántos bytes trae, cuántos campos sobran y cuánto tarda en total. Con GraphQL, activa «resolvers por lotes» y mira cómo cambia el número de consultas a la base. Con el pedido 59521 tal como está, las cifras son las de <code>comparar.py</code>.</p><style>
+[id="19-lab-1"] .o19a-cas{display:flex;flex-wrap:wrap;gap:6px 18px;font:500 .86rem var(--f-display);margin:8px 0}
+[id="19-lab-1"] .o19a-cas label{display:flex;gap:6px;align-items:center}
+[id="19-lab-1"] .o19a-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;margin-top:10px}
+[id="19-lab-1"] .o19a-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="19-lab-1"] .o19a-col h4{margin:0 0 6px;font:700 1rem var(--f-display)}
+[id="19-lab-1"] .o19a-viajes{display:grid;gap:3px;margin:6px 0 8px}
+[id="19-lab-1"] .o19a-viaje{font:500 .72rem var(--f-mono);background:var(--accent-soft);color:var(--ink);border-left:3px solid var(--accent);border-radius:4px;padding:2px 6px;overflow-wrap:anywhere}
+[id="19-lab-1"] .o19a-fila{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font:500 .8rem var(--f-display);align-items:center}
+[id="19-lab-1"] .o19a-fila b{font:600 .82rem var(--f-mono);text-align:right;white-space:nowrap}
+[id="19-lab-1"] .o19a-barra{height:10px;border-radius:5px;background:var(--paper);overflow:hidden;grid-column:1/-1;margin-bottom:4px}
+[id="19-lab-1"] .o19a-barra i{display:block;height:100%;background:var(--accent);transition:width .25s}
+[id="19-lab-1"] .o19a-barra i.o19a-sobra{background:var(--warm)}
+[id="19-lab-1"] .o19a-campos{display:flex;height:10px;border-radius:5px;overflow:hidden;grid-column:1/-1;margin-bottom:4px;background:var(--paper)}
+[id="19-lab-1"] .o19a-campos i{display:block;height:100%}
+[id="19-lab-1"] .readout.texto{display:block;line-height:1.55;margin-top:10px}
+@media (prefers-reduced-motion: reduce){[id="19-lab-1"] .o19a-barra i{transition:none}}
+</style>
+<p class="hint">La pantalla «detalle del pedido» de la app, armada con las tres formas de API del proyecto. Los bytes son los del cuerpo de cada respuesta (JSON compacto o Protocol Buffers), calculados con los datos de la muestra de Tienda Ejemplo; el tiempo es solo la latencia por la cantidad de rondas (simulado).</p>
+<div class="o19a-cas" role="group" aria-label="Qué muestra la pantalla">
+  <span>La pantalla muestra estado y total, y además:</span>
+  <label><input type="checkbox" id="o19a-cli" checked> el nombre de la clienta</label>
+  <label><input type="checkbox" id="o19a-lin" checked> las líneas (producto y cantidad)</label>
+</div>
+<div class="ctls">
+  <label class="ctl" for="o19a-n">Líneas del pedido <input type="range" id="o19a-n" min="1" max="10" step="1" value="2"><output id="o19a-n-o">2</output></label>
+  <label class="ctl" for="o19a-rtt">Latencia de la red (ida y vuelta) <input type="range" id="o19a-rtt" min="20" max="400" step="10" value="100"><output id="o19a-rtt-o">100 ms</output></label>
+</div>
+<div class="o19a-cas">
+  <label><input type="checkbox" id="o19a-par"> el cliente REST pide en paralelo lo que puede</label>
+  <label><input type="checkbox" id="o19a-lot"> GraphQL con resolvers por lotes (DataLoader)</label>
+</div>
+<div class="legend"><span><i style="background:var(--accent)"></i>campos que la pantalla usa</span><span><i style="background:var(--warm)"></i>campos de más</span></div>
+<div class="o19a-cols">
+  <div class="o19a-col"><h4>REST</h4><div class="o19a-viajes" id="o19a-v-rest"></div><div class="o19a-fila" id="o19a-f-rest"></div></div>
+  <div class="o19a-col"><h4>GraphQL</h4><div class="o19a-viajes" id="o19a-v-gql"></div><div class="o19a-fila" id="o19a-f-gql"></div></div>
+  <div class="o19a-col"><h4>gRPC</h4><div class="o19a-viajes" id="o19a-v-grpc"></div><div class="o19a-fila" id="o19a-f-grpc"></div></div>
+</div>
+<div class="readout texto" id="o19a-out" aria-live="polite"></div></div></section>
+<section><h2>WebSockets: un canal en ambos sentidos</h2><div class="prose"><p>Hay un caso que ni REST, ni GraphQL, ni el gRPC de los navegadores resuelven bien: cuando el servidor tiene algo que decir y el cliente no lo preguntó. El chat de soporte de la tienda es el ejemplo: Renata escribe «¿Dónde está mi pedido 59521?» y, unos segundos después, quien atiende contesta. En HTTP, el servidor solo responde peticiones; para recibir esa respuesta, el navegador tendría que estar preguntando todo el tiempo.</p></div><div class="analogia"><b>Imagínalo así</b><p>HTTP es el correo: mandas una carta y esperas la respuesta, y si quieres saber si hay novedades, tienes que escribir otra vez. Un WebSocket es una llamada telefónica: se marca una vez, el otro contesta, y desde ahí los dos hablan cuando quieren, por la misma línea, hasta que alguien cuelga.</p></div><div class="prose"><p>El protocolo <b>WebSocket</b> (<a href="https://www.rfc-editor.org/rfc/rfc6455" target="_blank" rel="noopener">RFC 6455</a>, de 2011) abre un canal <b>bidireccional</b> (<i>full-duplex</i>, en ambos sentidos a la vez) sobre una conexión TCP. Empieza como una petición HTTP normal con un pedido de cambio, el <b>saludo</b> (<i>handshake</i>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">GET /chat HTTP/1.1</span>
+<span class="ln">Host: localhost:8000</span>
+<span class="ln">Upgrade: websocket</span>
+<span class="ln">Connection: Upgrade</span>
+<span class="ln">Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==</span>
+<span class="ln">Sec-WebSocket-Version: 13</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Si el servidor acepta, responde <code>101 Switching Protocols</code> y una prueba de que entendió el pedido: <code>Sec-WebSocket-Accept</code>, que es el SHA-1 de la clave del cliente concatenada con un identificador fijo que define la RFC, en Base64. Para la clave de arriba, la RFC dice que debe salir <code>s3pPLMBiTxaQ9kYGzzhZRbK+xOo=</code>, y es lo que responde el chat del proyecto. Desde ese momento, la conexión deja de hablar HTTP: por ella viajan <b>marcos</b> (<i>frames</i>), pequeños paquetes con un tipo (texto, binario, cierre, <i>ping</i>, <i>pong</i>) y un largo. Los marcos que manda el cliente van <b>enmascarados</b> con cuatro bytes al azar, una protección que la RFC exige para que un proxy viejo no confunda los datos con peticiones HTTP.</p></div><figure class="fig fig-flujo" id="19-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:760px" role="img" aria-label="El saludo de un WebSocket y la conversación que sigue. Tres participantes: el navegador de Renata, el servidor del chat y la pestaña de quien atiende. Uno, el navegador envía GET /chat con Upgrade websocket y su Sec-WebSocket-Key. Dos, el servidor responde 101 Switching Protocols con Sec-WebSocket-Accept; desde aquí la conexión ya no habla HTTP. Tres, Renata envía un marco de texto enmascarado: dónde está mi pedido 59521. Cuatro, el servidor lo difunde a la otra pestaña. Cinco, el asistente responde: el pedido 59521 está entregado, en un marco sin máscara que llega a las dos pestañas sin que nadie lo pida. Seis, ping y pong mantienen viva la conexión. Siete, un marco de cierre con el código 1000 la termina. A la derecha: un viaje de ida y vuelta para abrir y ninguno por mensaje.">
+<defs>
+<marker id="f19d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f19d4-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-tra)"/></marker>
+</defs>
+<rect x="30" y="14" width="170" height="40" rx="8" class="caja"/><text x="115" y="39" class="t t-s t-b" text-anchor="middle">navegador de Renata</text>
+<rect x="330" y="14" width="170" height="40" rx="8" class="c-tra"/><text x="415" y="39" class="t t-s t-b k-tra" text-anchor="middle">servidor del chat</text>
+<rect x="590" y="14" width="170" height="40" rx="8" class="caja"/><text x="675" y="39" class="t t-s t-b" text-anchor="middle">pestaña de soporte</text>
+<path d="M115 54V470" class="vida"/><path d="M415 54V470" class="vida"/><path d="M675 54V470" class="vida"/>
+<path d="M115 92H411" class="ln" marker-end="url(#f19d4-a)"/>
+<text x="125" y="84" class="t t-s">① GET /chat · Upgrade: websocket</text>
+<text x="125" y="108" class="t t-xs t-mono">Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==</text>
+<path d="M415 136H119" class="ln" marker-end="url(#f19d4-a)"/>
+<text x="405" y="128" class="t t-s" text-anchor="end">② 101 Switching Protocols</text>
+<text x="405" y="152" class="t t-xs t-mono" text-anchor="end">Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=</text>
+<rect x="111" y="166" width="8" height="300" rx="3" class="c-tra"/>
+<rect x="411" y="166" width="8" height="300" rx="3" class="c-tra"/>
+<rect x="671" y="166" width="8" height="300" rx="3" class="c-tra"/>
+<text x="126" y="180" class="t t-xs k-tra">DESDE AQUÍ, MARCOS (YA NO HTTP)</text>
+<path d="M119 214H407" class="ln s-tra" style="stroke-width:1.8" marker-end="url(#f19d4-t)"/>
+<text x="130" y="206" class="t t-s">③ texto (enmascarado):</text>
+<text x="130" y="230" class="t t-xs">«¿Dónde está mi pedido 59521?»</text>
+<path d="M419 250H667" class="ln s-tra" style="stroke-width:1.8" marker-end="url(#f19d4-t)"/>
+<text x="430" y="242" class="t t-s">④ el servidor lo difunde</text>
+<path d="M419 290H667" class="ln s-tra" style="stroke-width:1.8" marker-end="url(#f19d4-t)"/>
+<path d="M411 290H123" class="ln s-tra" style="stroke-width:1.8" marker-end="url(#f19d4-t)"/>
+<text x="130" y="282" class="t t-s">⑤ «El pedido 59521 está entregado.»</text>
+<text x="430" y="282" class="t t-s">⑤ el mismo marco</text>
+<text x="130" y="306" class="t t-xs t-m">nadie lo pidió: el servidor habla primero</text>
+<path d="M119 344H407" class="ln ln-d" marker-end="url(#f19d4-a)"/>
+<path d="M407 360H123" class="ln ln-d" marker-end="url(#f19d4-a)"/>
+<text x="130" y="338" class="t t-s">⑥ ping</text><text x="400" y="376" class="t t-s" text-anchor="end">pong</text>
+<path d="M119 420H407" class="ln" marker-end="url(#f19d4-a)"/>
+<text x="130" y="412" class="t t-s">⑦ cierre (código 1000)</text>
+<rect x="780" y="80" width="110" height="80" rx="8" class="caja"/>
+<text x="835" y="102" class="t t-xs t-m" text-anchor="middle">PARA ABRIR</text>
+<text x="835" y="124" class="t t-b" text-anchor="middle">1 ida y vuelta</text>
+<text x="835" y="144" class="t t-xs t-m" text-anchor="middle">el saludo HTTP</text>
+<rect x="780" y="200" width="110" height="80" rx="8" class="caja"/>
+<text x="835" y="222" class="t t-xs t-m" text-anchor="middle">POR MENSAJE</text>
+<text x="835" y="244" class="t t-b" text-anchor="middle">0 peticiones</text>
+<text x="835" y="264" class="t t-xs t-m" text-anchor="middle">solo marcos</text>
+<text x="30" y="492" class="t t-xs t-m">Los marcos del cliente van enmascarados con 4 bytes al azar; los del servidor, no (RFC 6455).</text>
+</svg></div><figcaption><b>El saludo de un WebSocket y la conversación que sigue.</b> Tres participantes: el navegador de Renata, el servidor del chat y la pestaña de quien atiende. ① El navegador envía <code>GET /chat</code> con <code>Upgrade: websocket</code> y su <code>Sec-WebSocket-Key</code>. ② El servidor responde <code>101 Switching Protocols</code> con <code>Sec-WebSocket-Accept</code>; desde aquí la línea de la conexión cambia de color: ya no es HTTP. ③ Renata envía un marco de texto enmascarado: «¿Dónde está mi pedido 59521?». ④ El servidor lo difunde a la otra pestaña. ⑤ El asistente responde «El pedido 59521 está entregado.» en un marco sin máscara, que llega a las dos pestañas sin que nadie lo haya pedido. ⑥ <i>Ping</i> y <i>pong</i> cada cierto tiempo mantienen viva la conexión. ⑦ Un marco de cierre con el código 1000 la termina. A la derecha, la barra: un viaje de ida y vuelta para abrir, y después, ninguno por mensaje.</figcaption></figure><div class="prose"><p>El chat del proyecto está escrito solo con la biblioteca estándar, en unas 150 líneas, para que se vea todo: el saludo, la máscara y el largo de 7, 16 o 64 bits. En producción nadie lo escribe a mano: se usa la biblioteca <code>websockets</code> en Python, Socket.IO o <code>ws</code> en Node, o el soporte que traen FastAPI, Django Channels, Spring o ASP.NET Core con SignalR. Esas bibliotecas resuelven lo que el ejemplo deja fuera: mensajes partidos en varios marcos, compresión, límites de tamaño y reconexión.</p><p>Un WebSocket abierto cambia la manera de operar el servidor. Cada cliente es una conexión que vive minutos u horas, y el servidor guarda en memoria quién está conectado. Eso tiene tres consecuencias: el servidor necesita un modelo de concurrencia que aguante miles de conexiones quietas (el event loop o los hilos virtuales del capítulo 3); un balanceador de carga tiene que dejar pasar el <code>Upgrade</code> y no cortar las conexiones largas; y si hay varias copias del servidor, un mensaje que llega a una tiene que llegar a los clientes conectados a las otras, cosa que se resuelve con un canal de publicar/suscribir como el del capítulo 20. Además, el saludo es HTTP: la autenticación se hace ahí, con la cookie o con un token, y conviene revisar la cabecera <code>Origin</code>, porque el navegador no aplica CORS a los WebSockets.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Mira el saludo 101 y los marcos de un chat real</h3></div><p>Vas a levantar el chat de soporte del proyecto y abrirlo en dos pestañas del navegador, con las DevTools abiertas. Necesitas el proyecto con el entorno virtual activado (no hace falta el <code>requisitos.txt</code>). En una terminal, desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap19_otras_formas_de_api.chat_websocket</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Abre <code>http://localhost:8000/</code> en dos pestañas. En la primera, abre las DevTools (F12), pestaña Red (<i>Network</i>), filtra por <code>WS</code> y recarga la página.</span></li><li><span>Escribe en la segunda pestaña «¿Dónde está mi pedido 59521?» y presiona «Enviar».</span></li><li><span>En la primera pestaña, haz clic en la petición <code>chat</code> de las DevTools y mira sus cabeceras y la pestaña Mensajes (<i>Messages</i>).</span></li><li><span>Si quieres ver el saludo sin navegador, en otra terminal corre el <code>curl</code> del README del capítulo, que usa la clave de ejemplo de la <a href="https://www.rfc-editor.org/rfc/rfc6455" target="_blank" rel="noopener">RFC 6455</a>.</span></li></ol><p><b>Qué observar:</b> la petición <code>chat</code> tiene el estado <code>101 Switching Protocols</code> y las cabeceras <code>Upgrade: websocket</code> y <code>Sec-WebSocket-Accept</code>. En Mensajes aparecen dos marcos que la primera pestaña no pidió: tu mensaje y la respuesta del asistente, «El pedido 59521 está entregado.». No hay una petición nueva por mensaje: todo viaja por la misma conexión, que sigue abierta mientras la página lo esté. El <code>curl</code> devuelve <code>s3pPLMBiTxaQ9kYGzzhZRbK+xOo=</code>, el valor que la RFC da para esa clave.</p></div></section>
+<section><h2>SSE, WebSockets o consultas periódicas</h2><div class="prose"><p>Un canal bidireccional es mucho para lo que muchas pantallas necesitan. Hay cuatro maneras de que el navegador se entere de algo que pasó en el servidor, y conviene compararlas con el mismo caso: un minuto de chat en el que quien atiende escribe en los segundos 7, 19, 42 y 50.</p><p>Las <b>consultas periódicas</b> (<i>polling</i>) son lo más simple: cada cierto intervalo, el navegador pregunta «¿hay algo nuevo?». Funcionan con cualquier servidor y cualquier proxy, pero cuestan peticiones vacías y espera. Con una consulta cada 5 segundos, el navegador hace 12 peticiones en el minuto, 8 vuelven vacías, y cada mensaje tarda en promedio 1,75 segundos en aparecer. Preguntar cada 2 segundos baja la espera a medio segundo a cambio de 30 peticiones, 26 de ellas vacías; preguntar cada 10 la sube a 3 segundos.</p><p>Las <b>consultas largas</b> (<i>long polling</i>) son un truco sobre lo mismo: el navegador pregunta y el servidor <b>retiene</b> la respuesta hasta que tiene algo que contar (o hasta un tiempo máximo). Al recibir, el navegador vuelve a preguntar de inmediato. Son 5 peticiones en el minuto, una por mensaje más la que queda esperando, ninguna vacía y casi sin espera. Fue la técnica de los chats web de los años 2000, antes de que existieran los WebSockets.</p><p>Los <b>eventos enviados por el servidor</b> (<i>SSE</i>, <i>Server-Sent Events</i>) son una sola petición <code>GET</code> que el servidor deja abierta y en la que va escribiendo eventos, con el tipo <code>text/event-stream</code>. Los define el estándar HTML, y el navegador los lee con <code>EventSource</code>, que además <b>se reconecta solo</b> y le dice al servidor, con la cabecera <code>Last-Event-ID</code>, cuál fue el último evento que recibió. Es el mismo mecanismo que el capítulo 17 usa para avisar el final de una conciliación larga. SSE va en un solo sentido, del servidor al cliente: lo que escribe Renata viaja en peticiones <code>POST</code> normales. Y viaja sobre HTTP corriente, así que pasa por los proxies, aprovecha HTTP/2 y usa la autenticación de siempre.</p><p>Los <b>WebSockets</b>, por último, son una conexión en ambos sentidos: un saludo y después marcos sin costo de petición. Son lo indicado cuando los dos lados hablan seguido: un chat, un juego, un editor compartido, una pantalla de operaciones que también envía órdenes.</p></div><figure class="fig fig-comparacion" id="19-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="Un minuto de chat con cuatro técnicas. Cuatro líneas de tiempo de 0 a 60 segundos con los mensajes del agente en 7, 19, 42 y 50. Consultas cada 5 segundos: doce marcas, ocho vacías y cuatro con novedad, y la espera desde cada mensaje hasta la consulta que lo recoge; 12 peticiones, 8 vacías, espera media 1,75 segundos. Consulta larga: cinco peticiones encadenadas, cada una cerrada por un mensaje; 5, 0, casi 0 segundos. SSE: una sola petición larga con cuatro eventos del servidor al navegador; 1, 0, casi 0, solo del servidor al cliente. WebSocket: una conexión con flechas en ambos sentidos; 1, 0, casi 0, en ambos sentidos.">
+<text x="20" y="22" class="t t-xs t-m">MENSAJES DEL AGENTE EN 7, 19, 42 Y 50 s · SIMULADO</text>
+
+<g>
+<text x="20" y="74" class="t t-s t-b">Consulta cada 5 s</text>
+<path d="M160 80H640" class="ln"/>
+<path d="M216 52l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M312 52l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M496 52l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M560 52l6 6-6 6-6-6z" style="fill:var(--warm)"/>
+<path d="M200 70V90M280 70V90M360 70V90M400 70V90M440 70V90M480 70V90M600 70V90M640 70V90" style="stroke:var(--line);stroke-width:2"/>
+<path d="M240 66V94M320 66V94M520 66V94M560 66V94" style="stroke:var(--accent);stroke-width:2.6"/>
+<path d="M216 100H240M312 100H320M496 100H520" style="stroke:var(--warm);stroke-width:3"/>
+<text x="660" y="78" class="t t-s">12 peticiones · 8 vacías</text>
+<text x="660" y="94" class="t t-s">espera media 1,75 s</text>
+</g>
+<g>
+<text x="20" y="164" class="t t-s t-b">Consulta larga</text>
+<path d="M160 160H216" style="stroke:var(--accent);stroke-width:3"/><path d="M216 168H312" style="stroke:var(--accent);stroke-width:3"/><path d="M312 160H496" style="stroke:var(--accent);stroke-width:3"/><path d="M496 168H560" style="stroke:var(--accent);stroke-width:3"/><path d="M560 160H640" style="stroke:var(--accent);stroke-width:3;stroke-dasharray:5 4"/>
+<path d="M216 140l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M312 140l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M496 140l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M560 140l6 6-6 6-6-6z" style="fill:var(--warm)"/>
+<text x="660" y="158" class="t t-s">5 peticiones · 0 vacías</text>
+<text x="660" y="174" class="t t-s">espera ≈ 0 s</text>
+</g>
+<g>
+<text x="20" y="244" class="t t-s t-b">SSE</text>
+<path d="M160 244H640" style="stroke:var(--accent);stroke-width:3"/>
+<path d="M216 220l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M312 220l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M496 220l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M560 220l6 6-6 6-6-6z" style="fill:var(--warm)"/>
+<path d="M216 232V252M312 232V252M496 232V252M560 232V252" style="stroke:var(--accent);stroke-width:1.6;stroke-dasharray:3 3"/>
+<text x="660" y="238" class="t t-s">1 petición · 0 vacías · ≈ 0 s</text>
+<text x="660" y="254" class="t t-s t-m">solo servidor → navegador</text>
+</g>
+<g>
+<text x="20" y="324" class="t t-s t-b">WebSocket</text>
+<path d="M160 318H640M160 330H640" style="stroke:var(--accent);stroke-width:3"/>
+<path d="M216 296l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M312 296l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M496 296l6 6-6 6-6-6z" style="fill:var(--warm)"/><path d="M560 296l6 6-6 6-6-6z" style="fill:var(--warm)"/>
+<path d="M184 336l6 6-6 6-6-6z" style="fill:var(--good)"/><path d="M360 336l6 6-6 6-6-6z" style="fill:var(--good)"/>
+<text x="660" y="318" class="t t-s">1 conexión · 0 vacías · ≈ 0 s</text>
+<text x="660" y="334" class="t t-s t-m">en ambos sentidos</text>
+</g>
+<path d="M160 376H640" class="ln"/>
+<path d="M160 372V380M240 372V380M320 372V380M400 372V380M480 372V380M560 372V380M640 372V380" class="ln"/>
+<text x="160" y="396" class="t t-xs t-m" text-anchor="middle">0 s</text><text x="240" y="396" class="t t-xs t-m" text-anchor="middle">10</text><text x="320" y="396" class="t t-xs t-m" text-anchor="middle">20</text><text x="400" y="396" class="t t-xs t-m" text-anchor="middle">30</text><text x="480" y="396" class="t t-xs t-m" text-anchor="middle">40</text><text x="560" y="396" class="t t-xs t-m" text-anchor="middle">50</text><text x="640" y="396" class="t t-xs t-m" text-anchor="middle">60</text>
+<text x="20" y="414" class="t t-xs t-m">Rombos naranjas: mensajes del agente · verdes: Renata escribe · azul: peticiones con novedad o conexión abierta · gris: vacías.</text>
+</svg></div><figcaption><b>Un minuto de chat con cuatro técnicas.</b> Cuatro líneas de tiempo de 0 a 60 segundos, una debajo de otra, con los cuatro mensajes del agente marcados en 7, 19, 42 y 50 como rombos. Consultas cada 5 segundos: doce marcas, ocho grises (vacías) y cuatro de color, y una línea corta desde cada rombo hasta la consulta que lo recoge (la espera); a la derecha, «12 peticiones · 8 vacías · espera media 1,75 s». Consulta larga: cinco peticiones largas encadenadas, cada una cerrada por un mensaje; «5 · 0 · ~0 s». SSE: una sola barra larga del servidor al navegador con cuatro eventos; «1 · 0 · ~0 s, solo del servidor al cliente». WebSocket: una barra con flechas en ambos sentidos; «1 · 0 · ~0 s, en ambos sentidos».</figcaption></figure><div class="lab" id="19-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un chat de soporte con WebSockets frente a consultas periódicas</h3></div><p class="hint">Elige la técnica (consultas periódicas, consulta larga, SSE o WebSocket) y, para las periódicas, el intervalo con el deslizador. Mira en la línea de tiempo cuándo pregunta el navegador, cuáles peticiones vuelven vacías y cuánto espera cada mensaje del agente en aparecer. Después marca «Renata también escribe» y mira qué técnicas necesitan peticiones aparte para el otro sentido. Las cifras son las de <code>consultas_periodicas.py</code>.</p><style>
+[id="19-lab-2"] .o19b-svg{width:100%;height:auto;display:block;font-family:var(--f-display)}
+[id="19-lab-2"] .o19b-svg text{fill:var(--ink);font-size:12px}
+[id="19-lab-2"] .o19b-svg .o19b-m{fill:var(--muted);font-size:11px}
+[id="19-lab-2"] .o19b-cas{display:flex;flex-wrap:wrap;gap:6px 18px;font:500 .86rem var(--f-display);margin:8px 0}
+[id="19-lab-2"] .o19b-cas label{display:flex;gap:6px;align-items:center}
+[id="19-lab-2"] .o19b-lienzo{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:6px;margin-top:8px}
+[id="19-lab-2"] .readout.texto{display:block;line-height:1.55;margin-top:10px}
+</style>
+<p class="hint">Simulación de 60 segundos. Arriba, los mensajes del agente; abajo, el navegador; las líneas verticales son sus peticiones.</p>
+<div class="btns" id="o19b-tec" role="group" aria-label="Técnica">
+  <button type="button" data-t="per" aria-pressed="true">consultas periódicas</button>
+  <button type="button" data-t="lar" aria-pressed="false">consulta larga</button>
+  <button type="button" data-t="sse" aria-pressed="false">SSE</button>
+  <button type="button" data-t="ws" aria-pressed="false">WebSocket</button>
+</div>
+<div class="ctls" style="margin-top:8px">
+  <label class="ctl" for="o19b-int">Intervalo de las consultas periódicas <input type="range" id="o19b-int" min="1" max="15" step="1" value="5"><output id="o19b-int-o">5 s</output></label>
+</div>
+<div class="o19b-cas"><label><input type="checkbox" id="o19b-ren"> Renata también escribe (en los segundos 3 y 25)</label></div>
+<div class="legend">
+  <span><i style="background:var(--warm)"></i>mensaje del agente</span>
+  <span><i style="background:var(--accent)"></i>petición con novedad</span>
+  <span><i style="background:var(--line)"></i>petición vacía</span>
+  <span><i style="background:var(--good)"></i>mensaje de Renata</span>
+</div>
+<div class="o19b-lienzo"><svg class="o19b-svg" id="o19b-svg" viewBox="0 0 640 190" style="min-width:520px" role="img" aria-label="Línea de tiempo de un minuto de chat con la técnica elegida"></svg></div>
+<div class="readout texto" id="o19b-out" aria-live="polite"></div></div></section>
+<section><h2>Cómo elegir: REST hacia afuera, gRPC entre servicios, GraphQL para pantallas variadas</h2><div class="prose"><p>Con las cuatro formas sobre la mesa, la pregunta útil no es cuál es mejor, sino <b>quién consume la API y cómo</b>. La regla del título resume lo que hacen muchos equipos, y cada parte tiene una razón.</p><p><b>REST hacia afuera.</b> Una API pública o de socios (la que usan las integraciones de las tiendas que venden en Tienda Ejemplo, o Pasarela Ejemplo al avisar un pago) la consumen programas que el equipo no controla, escritos en cualquier lenguaje, con <code>curl</code> para probar. REST es lo que todos entienden, se documenta con OpenAPI (capítulo 15), se cachea con HTTP y se protege con lo que ya existe: gateways, límites de tasa y claves. Los lineamientos del capítulo 14 son para esta API.</p><p><b>gRPC entre servicios.</b> Entre <code>pedidos</code>, <code>pagos</code>, <code>inventario</code> y <code>envios</code>, del mismo equipo y en la misma red, pesan el rendimiento, los tipos y los plazos que viajan con cada llamada. El <code>.proto</code> es un contrato que se compila: si <code>envios</code> espera un campo que <code>pedidos</code> borró, el error aparece al generar el código, no a las tres de la mañana. Y el streaming sirve para seguir cambios sin inventar nada.</p><p><b>GraphQL para pantallas variadas.</b> Cuando hay muchas pantallas (web, app, la vista de quien atiende el soporte) que cambian cada semana y necesitan combinaciones distintas de los mismos datos, GraphQL deja que cada una pida su forma sin que el backend agregue un endpoint por pantalla. Suele vivir como una capa delante de los servicios, que a su vez hablan REST o gRPC entre ellos. El capítulo 23 vuelve sobre esta idea con el <b>BFF</b> (<i>Backend for Frontend</i>), su pariente más simple.</p><p><b>WebSockets o SSE para lo que pasa en vivo.</b> SSE si el servidor avisa y el cliente solo escucha (el estado de un pedido, una barra de progreso); WebSockets si los dos hablan seguido.</p><div class="tbl"><table><thead><tr><th>Si quien consume es…</th><th>Y necesita…</th><th>Conviene</th></tr></thead><tbody><tr><td>un sistema de terceros</td><td>estabilidad, documentación, caché</td><td>REST con OpenAPI</td></tr><tr><td>otro servicio del equipo</td><td>rendimiento, tipos, plazos, streaming</td><td>gRPC</td></tr><tr><td>varias pantallas que cambian seguido</td><td>pedir la forma exacta en un viaje</td><td>GraphQL (o un BFF)</td></tr><tr><td>un navegador que espera avisos</td><td>que el servidor hable primero</td><td>SSE</td></tr><tr><td>un navegador que conversa</td><td>los dos sentidos, seguido</td><td>WebSockets</td></tr></tbody></table></div><p>Nada obliga a elegir una sola. La misma tienda puede tener una API REST pública, gRPC entre sus servicios, una capa GraphQL para la app y un WebSocket para el chat, todos sobre el mismo servicio de pedidos. Lo que sí conviene es no mezclar sin razón: cada forma suma herramientas, pruebas y personas que la entiendan. Y cuando el cliente es una app en TypeScript del mismo equipo, existe una cuarta vía que comparte los tipos sin esquema aparte, tRPC, que se cuenta en <a href="https://aaramirez.github.io/typescript/12-punta-a-punta.html" target="_blank" rel="noopener">TypeScript, cap. 12 «Una aplicación de punta a punta»</a>.</p></div><div class="caso"><b>Un caso real</b><p>GitHub anunció su API GraphQL en 2016, al lado de su API REST, con un argumento parecido al de Diego: sus integradores hacían muchas llamadas REST para armar una sola vista y recibían más datos de los que usaban. Las dos APIs conviven hasta hoy. La GraphQL no limita por cantidad de peticiones, como la REST, sino por <b>puntos</b>: cada consulta se cuesta según cuántos nodos puede llegar a traer, y una consulta demasiado grande se rechaza antes de ejecutarse. Es la respuesta de producción al riesgo que trae dejar que el cliente elija la forma. Del lado de gRPC, la propia documentación del proyecto cuenta que nació de Stubby, el sistema de RPC con el que los servicios internos de Google se llamaban entre sí desde hacía más de una década antes de abrirlo.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Elegir la forma de API según quién la consume y cómo.</b> La pantalla del pedido 59521 mostró los dos costos de REST para una app: cuatro viajes en cadena y 24 campos de más. GraphQL los resuelve dejando que el cliente pida la forma exacta con un esquema que valida cada consulta, a cambio de perder la caché de HTTP, de vigilar el costo de lo que el cliente pide y de cuidar el N+1, que se esconde en los resolvers y se corrige con un DataLoader. gRPC es la opción entre servicios: un contrato <code>.proto</code> que se compila, mensajes binarios de 98 bytes en lugar de 743, plazos que viajan con la llamada y cuatro formas de streaming sobre HTTP/2. Para que el servidor hable primero, SSE alcanza cuando el aviso va en un solo sentido y los WebSockets abren un canal en ambos sentidos con un saludo <code>101</code>. Las consultas periódicas siguen siendo válidas cuando la espera no importa. En el capítulo siguiente, los servicios dejan de llamarse y empiezan a dejarse mensajes.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué son «traer de más» y «traer de menos», y cuál de los dos causó los cuatro viajes de la pantalla del pedido 59521?</summary><p>Traer de más es recibir campos que no se usan (el correo de la clienta, el SKU de cada producto); traer de menos es que un recurso no alcance y haya que pedir otro. Los cuatro viajes vienen de traer de menos: el pedido trae el <code>productoId</code>, pero no el nombre del producto ni el de la clienta.</p></details><details><summary>¿Por qué un pedido con 10 líneas cuesta 13 consultas con los resolvers ingenuos y 4 con los resolvers por lotes?</summary><p>Porque el resolver de <code>producto</code> se ejecuta una vez por línea y cada vez hace su propia consulta: 3 consultas fijas (pedido, clienta, líneas) más 10. Por lotes, las 10 se juntan en una sola <code>WHERE producto_id IN (…)</code>: 3 más 1.</p></details><details><summary>¿Por qué el mensaje gRPC del pedido pesa 98 bytes y el JSON de GraphQL 270, si traen los mismos 9 campos?</summary><p>Porque Protocol Buffers no envía los nombres de los campos ni comillas ni llaves: envía la etiqueta numérica de cada campo, su tipo y su valor en binario. El JSON repite <code>"estado":</code>, <code>"nombre":</code> y los demás en cada respuesta.</p></details><details><summary>¿Qué pasa si alguien cambia la etiqueta <code>= 2</code> de un campo en un <code>.proto</code> que ya está en producción?</summary><p>Los programas que siguen con el <code>.proto</code> viejo leen la etiqueta 2 con el significado anterior: datos mal interpretados sin ningún error. Por eso una etiqueta no se cambia ni se reutiliza.</p></details><details><summary>¿Qué responde un servidor que acepta un WebSocket, y qué viaja después por esa conexión?</summary><p>Responde <code>101 Switching Protocols</code> con <code>Sec-WebSocket-Accept</code>, calculado a partir de la clave del cliente. Después la conexión deja de hablar HTTP y viajan marcos de texto, binarios, de <i>ping</i>, <i>pong</i> y cierre, en ambos sentidos.</p></details><details><summary>¿Cuándo alcanza SSE y cuándo hace falta un WebSocket?</summary><p>SSE alcanza cuando el servidor avisa y el cliente solo escucha, como el estado de un pedido; viaja sobre HTTP normal y se reconecta solo. Un WebSocket hace falta cuando los dos lados hablan seguido, como en un chat o un juego.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es la federación de GraphQL y qué problema resuelve cuando cada servicio tiene su propio esquema?<small>Pista: busca «GraphQL federation» y «Apollo Federation».</small></li><li>¿Cómo codifica Protocol Buffers un número entero con el formato <i>varint</i>, y por qué los números chicos ocupan menos bytes?<small>Pista: busca «protobuf encoding varint».</small></li><li>¿Qué es la reflexión del servidor en gRPC (<i>server reflection</i>) y cómo la usan herramientas como grpcurl?<small>Pista: busca «gRPC server reflection grpcurl».</small></li><li>¿Cómo se abre un WebSocket sobre HTTP/2 y qué cambia respecto del saludo de HTTP/1.1?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc8441" target="_blank" rel="noopener">RFC 8441</a> extended CONNECT».</small></li><li>¿Qué es WebTransport y en qué se diferencia de un WebSocket?<small>Pista: busca «WebTransport HTTP/3».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://graphql.org/learn/" target="_blank" rel="noopener">Introduction to GraphQL <small>la guía oficial: esquema, consultas, mutaciones, suscripciones e introspección, en inglés</small></a><a class="vid" href="https://github.com/graphql/dataloader" target="_blank" rel="noopener">DataLoader <small>el repositorio de la biblioteca de agrupar y guardar consultas que corrige el N+1, con la explicación de cómo junta las claves, en inglés</small></a><a class="vid" href="https://grpc.io/docs/what-is-grpc/core-concepts/" target="_blank" rel="noopener">Core concepts, architecture and lifecycle <small>la documentación de gRPC sobre los cuatro tipos de llamada, los plazos y la cancelación, en inglés</small></a><a class="vid" href="https://protobuf.dev/programming-guides/proto3/" target="_blank" rel="noopener">Language Guide (proto 3) <small>la guía oficial de Protocol Buffers, con las reglas para cambiar un mensaje sin romper a nadie, en inglés</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc6455" target="_blank" rel="noopener">RFC 6455: The WebSocket Protocol <small>la norma del saludo, los marcos y la máscara, con el ejemplo de la clave que usa el capítulo, en inglés</small></a><a class="vid" href="https://html.spec.whatwg.org/multipage/server-sent-events.html" target="_blank" rel="noopener">Server-sent events <small>la sección del estándar HTML que define <code>EventSource</code> y el formato <code>text/event-stream</code>, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="19-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  // Muestra de Tienda Ejemplo (datos/tienda.json). Las dos primeras líneas son las del pedido 59521.
+  const PRODUCTOS=[
+    {productoId:17,sku:'SKU-00017',nombre:'Reloj de pared modelo C',categoria:'Hogar',precio:1390,cant:1},
+    {productoId:88,sku:'SKU-00088',nombre:'Parlante modelo D',categoria:'Electrónica',precio:7990,cant:2},
+    {productoId:1,sku:'SKU-00001',nombre:'Lámpara de mesa modelo A',categoria:'Hogar',precio:3790,cant:1},
+    {productoId:5,sku:'SKU-00005',nombre:'Reloj de pared modelo A',categoria:'Hogar',precio:4790,cant:1},
+    {productoId:23,sku:'SKU-00023',nombre:'Reloj de pared modelo D',categoria:'Hogar',precio:1790,cant:1},
+    {productoId:40,sku:'SKU-00040',nombre:'Cafetera modelo A',categoria:'Cocina',precio:2290,cant:1},
+    {productoId:61,sku:'SKU-00061',nombre:'Olla modelo E',categoria:'Cocina',precio:6790,cant:1},
+    {productoId:104,sku:'SKU-00104',nombre:'Agenda modelo A',categoria:'Papelería',precio:790,cant:1},
+    {productoId:140,sku:'SKU-00140',nombre:'Mochila modelo A',categoria:'Deportes',precio:1390,cant:1},
+    {productoId:175,sku:'SKU-00175',nombre:'Bloques modelo B',categoria:'Juguetes',precio:4890,cant:1}
+  ];
+  const CLIENTE={clienteId:1042,nombre:'Renata Ortiz',email:'renata.ortiz1042@ejemplo.com',ciudad:'Quito'};
+  const enc=new TextEncoder();
+  const bytes=o=>enc.encode(JSON.stringify(o)).length;
+  const din=c=>({monto:(Math.floor(c/100))+'.'+String(c%100).padStart(2,'0'),moneda:'USD'});
+  function hojas(v){if(Array.isArray(v))return v.reduce((a,x)=>a+hojas(x),0);if(v&&typeof v==='object')return Object.values(v).reduce((a,x)=>a+hojas(x),0);return 1;}
+  function vlen(n){let k=1;while(n>=128){n=Math.floor(n/128);k++;}return k;}
+  function campoLen(n){return 1+vlen(n)+n;} // etiqueta + largo + contenido
+  function calcular(){
+    const n=+$('#o19a-n').value, cli=$('#o19a-cli').checked, lin=$('#o19a-lin').checked;
+    const lineas=PRODUCTOS.slice(0,n);
+    const totalC=lineas.reduce((a,p)=>a+p.precio*p.cant,0);
+    const usados=4+(cli?1:0)+(lin?2*n:0);
+    // REST
+    const pedido={data:{pedidoId:59521,clienteId:1042,creadoEn:'2026-10-14T19:32:05-05:00',estado:'entregado',canal:'web',total:din(totalC),
+      lineas:lineas.map((p,i)=>({linea:i+1,productoId:p.productoId,cantidad:p.cant,precioUnitario:din(p.precio)}))}};
+    const rest=[{r:'GET /api/v1/pedidos/59521',o:pedido}];
+    if(cli)rest.push({r:'GET /api/v1/clientes/1042',o:{data:CLIENTE}});
+    if(lin)lineas.forEach(p=>rest.push({r:'GET /api/v1/productos/'+p.productoId,o:{data:{productoId:p.productoId,sku:p.sku,nombre:p.nombre,categoria:p.categoria,precio:din(p.precio)}}}));
+    const R={viajes:rest.map(x=>x.r),bytes:rest.reduce((a,x)=>a+bytes(x.o),0),campos:rest.reduce((a,x)=>a+hojas(x.o),0),
+      sql:2+(cli?1:0)+(lin?n:0)};
+    R.rondas=$('#o19a-par').checked?(rest.length>1?2:1):rest.length;
+    // GraphQL
+    const ped={pedidoId:'59521',estado:'entregado',total:din(totalC)};
+    if(cli)ped.cliente={nombre:CLIENTE.nombre};
+    if(lin)ped.lineas=lineas.map(p=>({cantidad:p.cant,producto:{nombre:p.nombre}}));
+    const consulta='query DetallePedido($id: ID!) { pedido(id: $id) { pedidoId estado total { monto moneda }'+(cli?' cliente { nombre }':'')+(lin?' lineas { cantidad producto { nombre } }':'')+' } }';
+    const lot=$('#o19a-lot').checked;
+    const G={viajes:['POST /graphql'],bytes:bytes({data:{pedido:ped}}),subida:bytes({query:consulta,variables:{id:'59521'}}),campos:hojas(ped),rondas:1,
+      sql:2+(cli?1:0)+(lin?(lot?1:n):0)};
+    // gRPC: el mensaje Pedido de pedidos.proto lleva siempre todos sus campos
+    let tam=1+vlen(59521)+campoLen(9)+campoLen(campoLen(din(totalC).monto.length)+campoLen(3))+campoLen(campoLen(CLIENTE.nombre.length));
+    lineas.forEach(p=>{tam+=campoLen(campoLen(enc.encode(p.nombre).length)+1+vlen(p.cant));});
+    const P={viajes:['Pedidos/ObtenerPedido'],bytes:tam,campos:5+2*n,rondas:1,sql:4};
+    return {n,usados,R,G,P,cli,lin};
+  }
+  function columna(id,x,usados,extra){
+    $('#o19a-v-'+id).innerHTML=x.viajes.map(v=>'<span class="o19a-viaje">'+v+'</span>').join('');
+    const max=900, sobran=Math.max(0,x.campos-usados);
+    const pu=100*Math.min(usados,x.campos)/x.campos;
+    $('#o19a-f-'+id).innerHTML=
+      '<span>viajes</span><b>'+x.viajes.length+'</b>'+
+      '<span>bytes recibidos</span><b>'+x.bytes+'</b>'+
+      '<span class="o19a-barra"><i style="width:'+Math.min(100,100*x.bytes/max)+'%"></i></span>'+
+      (extra||'')+
+      '<span>campos recibidos</span><b>'+x.campos+'</b>'+
+      '<span class="o19a-campos"><i style="width:'+pu+'%;background:var(--accent)"></i><i style="width:'+(100-pu)+'%;background:var(--warm)"></i></span>'+
+      '<span>campos de más</span><b>'+sobran+'</b>'+
+      '<span>consultas SQL</span><b>'+x.sql+'</b>'+
+      '<span>tiempo de red</span><b>'+(x.rondas*rtt())+' ms</b>';
+  }
+  const rtt=()=>+$('#o19a-rtt').value;
+  function pintar(){
+    const c=calcular();
+    $('#o19a-n-o').textContent=c.n;
+    $('#o19a-rtt-o').textContent=rtt()+' ms';
+    columna('rest',c.R,c.usados);
+    columna('gql',c.G,c.usados,'<span>bytes que suben</span><b>'+c.G.subida+'</b>');
+    columna('grpc',c.P,c.usados);
+    let t='La pantalla usa <b>'+c.usados+'</b> campos. ';
+    t+='REST: '+c.R.viajes.length+' viajes en '+c.R.rondas+' ronda'+(c.R.rondas>1?'s':'')+' ('+c.R.rondas*rtt()+' ms) y '+(c.R.campos-c.usados)+' campos de más. ';
+    t+='GraphQL: 1 viaje y exactamente los campos pedidos, con '+c.G.sql+' consultas SQL'+(c.lin&&!$('#o19a-lot').checked&&c.n>1?' (N+1: una por línea; activa los resolvers por lotes)':'')+'. ';
+    t+='gRPC: 1 llamada de '+c.P.bytes+' bytes';
+    if(!c.cli||!c.lin)t+=', pero el mensaje Pedido trae siempre la clienta y las líneas: gRPC no elige campos, el contrato los fija ('+Math.max(0,c.P.campos-c.usados)+' de más)';
+    t+='.';
+    if(c.n===2&&c.cli&&c.lin)t+=' Son las cifras de <code>comparar.py</code> para el pedido 59521: 743, 270 y 98 bytes.';
+    $('#o19a-out').innerHTML=t;
+  }
+  ['#o19a-n','#o19a-rtt'].forEach(s=>$(s).addEventListener('input',pintar));
+  ['#o19a-cli','#o19a-lin','#o19a-par','#o19a-lot'].forEach(s=>$(s).addEventListener('change',pintar));
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="19-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const DUR=60, MSG=[7,19,42,50], REN=[3,25];
+  let tec='per';
+  const X=t=>40+t*9.5;
+  function periodicas(i){
+    const c=[];for(let k=1;k*i<=DUR;k++)c.push(k*i);
+    const esperas=[],con=new Set();
+    MSG.forEach(t=>{let s=c.find(x=>x>=t);if(s===undefined)s=(c.length?c[c.length-1]:0)+i;esperas.push(s-t);con.add(s);});
+    return {c,peticiones:c.length,vacias:c.filter(x=>!con.has(x)).length,espera:esperas.reduce((a,b)=>a+b,0)/esperas.length,esperas,con};
+  }
+  function linea(x1,y1,x2,y2,col,w,dash){return '<line x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" style="stroke:'+col+';stroke-width:'+(w||1.5)+(dash?';stroke-dasharray:4 3':'')+'"/>';}
+  function rombo(x,y,col){return '<path d="M'+x+' '+(y-7)+'L'+(x+7)+' '+y+'L'+x+' '+(y+7)+'L'+(x-7)+' '+y+'Z" style="fill:'+col+'"/>';}
+  function pintar(){
+    const i=+$('#o19b-int').value, ren=$('#o19b-ren').checked;
+    $('#o19b-int-o').textContent=i+' s';
+    $('#o19b-int').disabled=tec!=='per';
+    let h='';
+    // eje
+    h+=linea(X(0),150,X(60),150,'var(--muted)',1.2);
+    for(let t=0;t<=60;t+=10){h+=linea(X(t),146,X(t),154,'var(--muted)',1.2)+'<text class="o19b-m" x="'+X(t)+'" y="170" text-anchor="middle">'+t+' s</text>';}
+    h+='<text class="o19b-m" x="'+X(0)+'" y="22">servidor</text><text class="o19b-m" x="'+X(0)+'" y="138">navegador</text>';
+    MSG.forEach(t=>{h+=rombo(X(t),40,'var(--warm)')+'<text class="o19b-m" x="'+X(t)+'" y="62" text-anchor="middle">'+t+'</text>';});
+    let r={peticiones:0,vacias:0,espera:0}, nota='';
+    if(tec==='per'){
+      const p=periodicas(i); r=p;
+      p.c.forEach(c=>{const ok=p.con.has(c);h+=linea(X(c),128,X(c),76,ok?'var(--accent)':'var(--line)',ok?2.2:1.6);});
+      MSG.forEach((t,k)=>{const s=t+p.esperas[k];if(p.esperas[k]>0)h+=linea(X(t),88,Math.min(X(s),X(62)),88,'var(--warm)',3);});
+      nota='El navegador pregunta cada '+i+' s: '+p.peticiones+' peticiones, '+p.vacias+' vacías. Un mensaje espera hasta la siguiente consulta (las rayas naranjas). Bajar el intervalo baja la espera y sube las peticiones vacías.';
+    }else if(tec==='lar'){
+      const cortes=[0,...MSG];
+      cortes.forEach((a,k)=>{const b=k<MSG.length?MSG[k]:60;const y=100+(k%2)*14;h+=linea(X(a),y,X(b),y,'var(--accent)',3)+linea(X(b),y,X(b),76,'var(--accent)',1.6);});
+      r={peticiones:MSG.length+1,vacias:0,espera:0};
+      nota='Cada petición queda retenida en el servidor hasta que hay algo que contar; al recibir, el navegador vuelve a preguntar. Una petición por mensaje, más la que queda esperando al final.';
+    }else if(tec==='sse'){
+      h+=linea(X(0),100,X(60),100,'var(--accent)',3);
+      MSG.forEach(t=>{h+=linea(X(t),48,X(t),100,'var(--accent)',1.6,true);});
+      r={peticiones:1,vacias:0,espera:0};
+      nota='Una sola petición GET que el servidor deja abierta (text/event-stream) y en la que escribe cada evento cuando ocurre. Solo va del servidor al navegador; si se corta, EventSource se reconecta con Last-Event-ID.';
+    }else{
+      h+=linea(X(0),94,X(60),94,'var(--accent)',3)+linea(X(0),106,X(60),106,'var(--accent)',3);
+      MSG.forEach(t=>{h+=linea(X(t),48,X(t),94,'var(--accent)',1.6,true);});
+      r={peticiones:1,vacias:0,espera:0};
+      nota='Un saludo HTTP (101 Switching Protocols) y después marcos en ambos sentidos por la misma conexión: ninguna petición por mensaje.';
+    }
+    let extra=0;
+    if(ren){
+      REN.forEach(t=>{h+=rombo(X(t),128,'var(--good)');
+        if(tec!=='ws'){extra++;h+=linea(X(t),121,X(t),30,'var(--good)',1.4,true);}});
+      nota+=tec==='ws'?' Lo que escribe Renata viaja como marcos por la misma conexión.':' Lo que escribe Renata necesita '+extra+' peticiones POST aparte: esta técnica solo trae avisos hacia el navegador.';
+    }
+    $('#o19b-svg').innerHTML=h;
+    const esp=(Math.round(r.espera*100)/100).toFixed(2).replace('.',',');
+    $('#o19b-out').innerHTML='<b>'+(r.peticiones+extra)+'</b> peticiones HTTP'+(extra?' ('+r.peticiones+' para recibir y '+extra+' POST para enviar)':'')+' · <b>'+r.vacias+'</b> vacías · espera media <b>'+esp+' s</b>'+(tec==='per'?'':' (la de la red, que aquí vale cero)')+'. '+nota;
+  }
+  $('#o19b-tec').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;tec=b.dataset.t;
+    $('#o19b-tec').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));pintar();});
+  $('#o19b-int').addEventListener('input',pintar);
+  $('#o19b-ren').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+</body>
+</html>

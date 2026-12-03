@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Idempotencia y reintentos · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="idempotencia">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 16 DE 25</span><h1>Idempotencia y reintentos</h1><p class="lede">Renata toca «Pagar» en la app de Tienda Ejemplo, la pantalla se queda girando y al final dice «Error de conexión». ¿Se cobró o no? Si la app reintenta, puede cobrar dos veces; si no reintenta, puede dejar un pedido sin pagar. Este capítulo resuelve ese dilema con una pieza pequeña: una clave que el cliente genera una vez y manda en la cabecera Idempotency-Key. Verás qué guarda el servidor por cada clave, qué responde cuando la misma clave llega dos veces a la vez o con otro cuerpo, cuánto tiempo conviene recordarla y cómo reintenta un cliente sin miedo, con el pago de Renata contra la Pasarela Ejemplo, una pasarela simulada que pierde respuestas a voluntad.</p></header>
+<section><h2>El problema: la respuesta se perdió, ¿se cobró o no?</h2><div class="prose"><p>Diego Paz ya tiene la API de pedidos con los lineamientos del <a href="14-lineamientos.html">capítulo 14</a> y su contrato en OpenAPI del <a href="15-openapi.html">capítulo 15</a>. Ahora le toca la ruta que más le quita el sueño: <code>POST /api/v1/pedidos/{pedidoId}/pagos</code>, la que cobra. El caso de prueba es un pedido nuevo de Renata Ortiz, el <b>60234</b>: una «Cafetera modelo A» y una «Olla modelo E», 90,80 USD, todavía en estado <code>creado</code>. El cobro lo hace la <b>Pasarela Ejemplo</b>, una pasarela de pagos ficticia que en el proyecto del curso está simulada y que, a pedido, pierde respuestas.</p></div><div class="analogia"><b>Imagínalo así</b><p>Mandas una carta certificada con un cheque y esperas el acuse de recibo. Pasan dos semanas y el acuse no llega. ¿La carta se perdió en el camino, o llegó, cobraron el cheque y el que se perdió fue el acuse? Desde tu casa no hay forma de saberlo. Si mandas otro cheque «por si acaso», puedes pagar dos veces. Si no lo mandas, puedes quedar como moroso. La única salida limpia es que el cheque lleve un número que el banco reconozca: «este cheque ya lo cobré; no lo cobro otra vez».</p></div><div class="prose"><p>En una red, la carta es la petición y el acuse es la respuesta. Entre la app de Renata, el servicio de pagos de Diego y la Pasarela Ejemplo hay dos tramos de red, y en cada uno la petición puede perderse a la ida o la respuesta a la vuelta. Si se pierde la petición, nadie hizo nada y reintentar es seguro. Si se pierde la respuesta, el trabajo <b>ya se hizo</b>, y quien preguntó no lo sabe. Lo único que ve el que espera es un <b>tiempo de espera agotado</b> (<i>timeout</i>): pasó el plazo y no llegó nada. Con un timeout no se puede distinguir un caso del otro. Por qué las redes pierden paquetes y cómo se recuperan está en <a href="https://aaramirez.github.io/telco/07-transporte.html" target="_blank" rel="noopener">Cómo funciona un telco, cap. 7 «Transporte»</a>; aquí basta con aceptar que pasa, y que pasa todos los días.</p></div><figure class="fig fig-flujo" id="16-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="La respuesta que se pierde. Tres participantes: la app de Renata, el servicio de pagos y la Pasarela Ejemplo. Uno, la app manda POST /api/v1/pedidos/60234/pagos. Dos, el servicio le pide a la pasarela que cobre 90.80. Tres, la pasarela cobra, aparece el cobro PE-7F3A21, y responde, pero la respuesta se pierde. Cuatro, al servicio se le agota la espera y responde 504 pasarela-sin-respuesta. Cinco, la app reintenta y el servicio vuelve a pedir el cobro: aparece PE-7F3A22. Nota: el timeout no dice si el cobro se hizo. Abajo, la pregunta que nadie puede contestar desde la app: se perdió la petición o la respuesta.">
+<defs>
+<marker id="f16d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f16d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f16d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="15" y="14" width="170" height="40" rx="8" class="caja" />
+<text x="100" y="39" class="t t-s t-b" text-anchor="middle">app de Renata</text>
+<path d="M100 54V420" class="vida"/>
+<rect x="275" y="14" width="170" height="40" rx="8" class="d-sis" />
+<text x="360" y="39" class="t t-s t-b k-sis" text-anchor="middle">servicio de pagos</text>
+<path d="M360 54V420" class="vida"/>
+<rect x="535" y="14" width="170" height="40" rx="8" class="c-tra" />
+<text x="620" y="39" class="t t-s t-b k-tra" text-anchor="middle">Pasarela Ejemplo</text>
+<path d="M620 54V420" class="vida"/>
+<path d="M100 90H356" class="ln" marker-end="url(#f16d1-a)"/>
+<text x="110" y="84" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">①</tspan> POST /api/v1/pedidos/60234/pagos</text>
+<path d="M360 130H616" class="ln" marker-end="url(#f16d1-a)"/>
+<text x="370" y="124" class="t t-s">② cobrar 90.80</text>
+<rect x="612" y="140" width="16" height="30" rx="3" class="c-tra" />
+<text x="636" y="160" class="t t-s t-b k-tra">③ cobra: PE-7F3A21</text>
+<path d="M620 186H500" class="ln ln-d" style="stroke:var(--warm)"/>
+<path d="M483 179L497 193M497 179L483 193" class="ln" style="stroke:var(--warm);stroke-width:2.5"/>
+<text x="420" y="210" class="t t-s" style="fill:var(--warm)">la respuesta se pierde</text>
+<text x="350" y="240" class="t t-s t-m" text-anchor="end">⌛ se agota la espera</text>
+<path d="M360 262H104" class="ln" style="stroke:var(--warm)" marker-end="url(#f16d1-w)"/>
+<text x="110" y="256" class="t t-s t-mono" style="fill:var(--warm)"><tspan style="font-family:var(--f-display)">④</tspan> 504 pasarela-sin-respuesta</text>
+<path d="M100 302H356" class="ln" marker-end="url(#f16d1-a)"/>
+<text x="110" y="296" class="t t-s">⑤ reintenta: el mismo POST</text>
+<path d="M360 336H616" class="ln" marker-end="url(#f16d1-a)"/>
+<text x="370" y="330" class="t t-s">cobrar 90.80 otra vez</text>
+<rect x="612" y="346" width="16" height="30" rx="3" class="c-tra" />
+<text x="636" y="366" class="t t-s t-b" style="fill:var(--warm)">cobra: PE-7F3A22</text>
+<rect x="712" y="220" width="176" height="92" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="724" y="244" class="t t-s t-b" style="fill:var(--warm)">El timeout no dice</text>
+<text x="724" y="262" class="t t-s t-b" style="fill:var(--warm)">si el cobro se hizo.</text>
+<text x="724" y="284" class="t t-s">Dos cobros por un</text>
+<text x="724" y="300" class="t t-s">solo pedido.</text>
+<text x="450" y="452" class="t t-s t-m" text-anchor="middle">Desde la app no se puede saber: ¿se perdió la petición o se perdió la respuesta?</text>
+</svg></div><figcaption><b>La respuesta que se pierde.</b> Tres participantes de izquierda a derecha: la app de Renata, el servicio de pagos y la Pasarela Ejemplo, con sus líneas de vida. ① La app manda <code>POST /api/v1/pedidos/60234/pagos</code>. ② El servicio le pide a la pasarela que cobre 90.80. ③ La pasarela cobra (aparece el cobro <code>PE-7F3A21</code>) y responde, pero la flecha de vuelta se corta con una cruz naranja: la respuesta se perdió. ④ Al servicio se le agota la espera y responde <code>504 pasarela-sin-respuesta</code>. ⑤ La app reintenta y el servicio vuelve a pedir el cobro: aparece <code>PE-7F3A22</code>. A la derecha, una nota en naranja: «el timeout no dice si el cobro se hizo». Abajo, las dos preguntas que nadie puede contestar desde la app: «¿se perdió la petición o la respuesta?».</figcaption></figure><div class="prose"><p>Un sistema distribuido puede dar, como mucho, una de tres garantías sobre un mensaje. <b>Como mucho una vez</b> (<i>at most once</i>): se manda una sola vez y, si se pierde, se pierde. <b>Al menos una vez</b> (<i>at least once</i>): se reintenta hasta tener respuesta, aunque eso signifique que llegue repetido. <b>Exactamente una vez</b> (<i>exactly once</i>): lo que todos quieren y la red, sola, no puede dar. Los sistemas serios hacen la tercera con las otras dos: el cliente reintenta (al menos una vez) y el servidor reconoce los repetidos y no repite el efecto. A esa segunda mitad se le llama <b>idempotencia</b> (<i>idempotency</i>), y es el tema del capítulo.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El pago de Renata contra una pasarela que pierde respuestas</h3></div><p>Vas a levantar la versión ingenua del servicio de pagos, sin clave de idempotencia, con la Pasarela Ejemplo configurada para perder sus dos primeras respuestas, y vas a mandar el mismo pago tres veces, como haría una app que reintenta. Si ya tienes <code>pedidos-ejemplo</code> con su entorno virtual de un capítulo anterior, actívalo y empieza por la línea que levanta el servidor.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>$env:IDEMPOTENCIA = "no"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>$env:PERDER_RESPUESTAS_PASARELA = "2"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap16_idempotencia.servidor</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>IDEMPOTENCIA=no PERDER_RESPUESTAS_PASARELA=2 python -m cap16_idempotencia.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Abre una segunda terminal en la carpeta <code>pedidos-ejemplo</code> y manda el pago tres veces (el cuerpo está en <code>cap16_idempotencia/pago.json</code>). Al final, pregúntale a la pasarela simulada cuánto cobró:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s http://localhost:8000/simulador/pasarela/cobros</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s http://localhost:8000/simulador/pasarela/cobros</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee las tres respuestas: las dos primeras son errores; la tercera, un éxito.</span></li><li><span>Lee la última: es lo que la pasarela dice que cobró (la ruta <code>/simulador/…</code> no es parte de la API; existe para mirar dentro de la simulación).</span></li><li><span>Deja el servidor levantado si vas a seguir con la práctica de la sección «Qué guarda el servidor»; si no, detenlo con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> las dos primeras respuestas son <code>504</code> con el código <code>pasarela-sin-respuesta</code> y el mensaje «No sabemos si cobró: reintenta». La tercera es <code>201</code> con el pago 61562. La pasarela, en cambio, tiene <b>tres</b> cobros (<code>PE-7F3A21</code>, <code>PE-7F3A22</code> y <code>PE-7F3A23</code>) y un <code>totalCobrado</code> de <code>272.40</code> USD por un pedido de 90,80. La app hizo lo correcto (reintentar cuando no sabe), el servicio también (avisar que no sabe) y aun así Renata pagó tres veces: falta una pieza que una los tres intentos como un solo pago.</p></div></section>
+<section><h2>Métodos idempotentes por naturaleza y <code>POST</code>, que no lo es</h2><div class="prose"><p>La palabra viene de las matemáticas: una operación es idempotente si aplicarla dos veces da lo mismo que aplicarla una. Poner el interruptor en «apagado» es idempotente (la segunda vez no cambia nada); apretar el botón que alterna encendido y apagado, no. En HTTP, la definición está en la <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a> (2022), la norma que define la semántica del protocolo: un método es <b>idempotente</b> si el efecto que se busca en el servidor con varias peticiones idénticas es el mismo que con una sola. Ojo con lo que dice y lo que no: habla del <b>efecto</b> en el servidor, no de la respuesta. Un segundo <code>DELETE</code> del mismo recurso puede responder <code>404</code> en lugar de <code>204</code>, y sigue siendo idempotente, porque el recurso sigue borrado y no se borró nada más.</p><p>La norma clasifica los métodos así (las propiedades de cada uno se vieron en el <a href="02-http-a-fondo.html">capítulo 2</a>):</p><div class="tbl"><table><thead><tr><th>Método</th><th>¿Seguro?</th><th>¿Idempotente?</th><th>En la API de pedidos</th></tr></thead><tbody><tr><td><code>GET</code>, <code>HEAD</code>, <code>OPTIONS</code></td><td>sí</td><td>sí</td><td>leer el pedido 60234 cien veces no cambia nada</td></tr><tr><td><code>PUT</code></td><td>no</td><td>sí</td><td>reemplazar las indicaciones de entrega por «Dejar en portería»: la segunda vez quedan iguales</td></tr><tr><td><code>DELETE</code></td><td>no</td><td>sí</td><td>borrar un borrador de pedido: borrado queda</td></tr><tr><td><code>POST</code></td><td>no</td><td><b>no</b></td><td>crear un pago: cada petición puede crear uno nuevo</td></tr><tr><td><code>PATCH</code></td><td>no</td><td>no, en general</td><td>depende del cambio: «poner estado X» lo es; «sumar 1 a la cantidad», no</td></tr></tbody></table></div><p>Un método <b>seguro</b> (<i>safe</i>) es el que solo lee; todo método seguro es idempotente, pero no al revés. La consecuencia práctica de la tabla es que un cliente HTTP, un proxy o un navegador pueden reintentar por su cuenta un <code>GET</code> o un <code>PUT</code> que se quedó sin respuesta, y la <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a> lo dice así: las peticiones idempotentes se pueden repetir automáticamente si la conexión falla antes de recibir la respuesta. Con un <code>POST</code> no pueden hacerlo, porque no saben qué efecto tendría la repetición. Por eso los navegadores preguntan «¿Confirmar reenvío del formulario?» cuando recargas una página que llegó por <code>POST</code>.</p></div><figure class="fig fig-comparacion" id="16-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Qué métodos se pueden repetir sin miedo. Tabla de cinco filas y tres columnas: seguro, idempotente y qué pasa si se repite. GET: sí, sí, lees otra vez el pedido 60234. PUT: no, sí, las indicaciones quedan iguales. DELETE: no, sí, el borrador sigue borrado, la segunda vez 404. PATCH: no, depende, estado pagado sí, cantidad más 1 no. POST: no, no, un pago nuevo: Renata paga dos veces. Una franja verde abarca las tres primeras filas: el cliente puede reintentar solo. Una naranja bajo POST: necesita una clave de idempotencia.">
+<defs>
+<marker id="f16d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f16d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f16d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<text x="40" y="40" class="t t-xs t-m">MÉTODO</text>
+<text x="170" y="40" class="t t-xs t-m">¿SEGURO?</text>
+<text x="290" y="40" class="t t-xs t-m">¿IDEMPOTENTE?</text>
+<text x="420" y="40" class="t t-xs t-m">QUÉ PASA SI SE REPITE (API DE PEDIDOS)</text>
+<rect x="30" y="56" width="690" height="44" rx="6" class="caja" />
+<text x="40" y="84" class="t t-b t-mono">GET</text>
+<text x="170" y="84" class="t t-s">sí</text>
+<text x="290" y="84" class="t t-s t-b" style="fill:var(--good)">sí</text>
+<text x="420" y="84" class="t t-s">lees otra vez el pedido 60234</text>
+<rect x="30" y="110" width="690" height="44" rx="6" class="caja" />
+<text x="40" y="138" class="t t-b t-mono">PUT</text>
+<text x="170" y="138" class="t t-s">no</text>
+<text x="290" y="138" class="t t-s t-b" style="fill:var(--good)">sí</text>
+<text x="420" y="138" class="t t-s">las indicaciones quedan iguales</text>
+<rect x="30" y="164" width="690" height="44" rx="6" class="caja" />
+<text x="40" y="192" class="t t-b t-mono">DELETE</text>
+<text x="170" y="192" class="t t-s">no</text>
+<text x="290" y="192" class="t t-s t-b" style="fill:var(--good)">sí</text>
+<text x="420" y="192" class="t t-s">el borrador sigue borrado (la segunda vez, 404)</text>
+<rect x="30" y="218" width="690" height="44" rx="6" class="caja" />
+<text x="40" y="246" class="t t-b t-mono">PATCH</text>
+<text x="170" y="246" class="t t-s">no</text>
+<text x="290" y="246" class="t t-s t-b">depende</text>
+<text x="420" y="246" class="t t-s">«estado: pagado» sí; «cantidad + 1», no</text>
+<rect x="30" y="272" width="690" height="44" rx="6" class="caja" />
+<text x="40" y="300" class="t t-b t-mono">POST</text>
+<text x="170" y="300" class="t t-s">no</text>
+<text x="290" y="300" class="t t-s t-b" style="fill:var(--warm)">no</text>
+<text x="420" y="300" class="t t-s" style="fill:var(--warm)">un pago nuevo: Renata paga dos veces</text>
+<rect x="736" y="56" width="140" height="152" rx="8" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="806" y="120" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">el cliente</text>
+<text x="806" y="138" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">puede reintentar</text>
+<text x="806" y="156" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">solo</text>
+<rect x="736" y="272" width="140" height="44" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="806" y="290" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">necesita una clave</text>
+<text x="806" y="306" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">de idempotencia</text>
+<text x="30" y="360" class="t t-s t-m">Idempotente: el efecto en el servidor de N peticiones idénticas es el mismo que el de una (RFC 9110).</text>
+<text x="30" y="380" class="t t-s t-m">Seguro: solo lee. Todo método seguro es idempotente; no al revés.</text>
+</svg></div><figcaption><b>Qué métodos se pueden repetir sin miedo.</b> Una tabla de cinco filas (<code>GET</code>, <code>PUT</code>, <code>DELETE</code>, <code>PATCH</code> y <code>POST</code>) y tres columnas: «seguro», «idempotente» y «qué pasa si se repite» con un ejemplo de la API de pedidos. <code>GET</code>: sí, sí, «lees otra vez el pedido 60234». <code>PUT</code>: no, sí, «las indicaciones quedan iguales». <code>DELETE</code>: no, sí, «el borrador sigue borrado (la segunda vez, 404)». <code>PATCH</code>: no, depende, «"estado: pagado" sí; "cantidad + 1", no». <code>POST</code>: no, no, en naranja, «un pago nuevo: Renata paga dos veces». Debajo, una franja verde que abarca las tres primeras filas, «el cliente puede reintentar solo», y una naranja bajo <code>POST</code>, «necesita una clave de idempotencia».</figcaption></figure><div class="prose"><p>Se podría intentar esquivar el problema con un diseño más astuto. Por ejemplo, que el cliente elija el identificador del pago y haga <code>PUT /api/v1/pedidos/60234/pagos/{pagoId}</code>: como <code>PUT</code> es idempotente, repetirlo no crea otro pago. Funciona, y algunas APIs lo hacen. Pero obliga al cliente a fabricar identificadores del servidor, no sirve para operaciones que no crean un recurso (un reembolso, una transferencia, un «reenviar factura») y choca con el modelo de recursos del <a href="13-rest-de-verdad.html">capítulo 13</a>, donde quien crea los pagos es la colección. También se podría pensar que basta con mirar el estado del pedido: «si ya está <code>pagado</code>, no cobres». Ayuda, y el servicio de Diego lo hace, pero la práctica anterior muestra por qué no alcanza: el servicio nunca se enteró de los dos primeros cobros, así que el pedido seguía <code>creado</code> cuando llegó cada reintento. La sección «Peticiones simultáneas» muestra el otro caso en que esa comprobación falla.</p><p>La salida que usa la industria es más general: hacer idempotente al <code>POST</code> agregándole un dato que identifique <b>la intención</b>, no la petición.</p></div></section>
+<section><h2>La clave de idempotencia: la genera el cliente y viaja en una cabecera</h2><div class="prose"><p>Una <b>clave de idempotencia</b> (<i>idempotency key</i>) es un valor único que el cliente genera <b>una vez por intención</b>, cuando Renata toca «Pagar», y manda en cada intento de esa misma operación. Si la app reintenta tres veces, las tres peticiones llevan la misma clave; si mañana Renata hace otro pago, lleva otra. El servidor usa la clave para reconocer los repetidos: la primera petición con una clave se ejecuta; las siguientes reciben la respuesta guardada de la primera, sin volver a cobrar.</p><p>La clave viaja en una cabecera, <code>Idempotency-Key</code>, la que fijan los lineamientos del curso:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">POST /api/v1/pedidos/60234/pagos HTTP/1.1</span>
+<span class="ln">Host: localhost:8000</span>
+<span class="ln">Content-Type: application/json</span>
+<span class="ln">Idempotency-Key: 8e03978e-40d5-43e8-bc93-6894a57f9324</span>
+<span class="ln"></span>
+<span class="ln">{"metodo": "tarjeta", "importe": {"monto": "90.80", "moneda": "USD"}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La cabecera no es un invento de este curso. La popularizó Stripe, que la usa en su API de pagos desde hace años, y hoy está en camino de ser norma: el grupo de trabajo HTTPAPI del IETF la describe en el borrador <i>The Idempotency-Key HTTP Header Field</i>. Su versión 09 es del 21 de noviembre de 2026 y todavía es un borrador, no una RFC, pero sus reglas ya son las que siguen muchas APIs. El borrador define el valor como una cadena de <i>Structured Fields</i> (por eso, en rigor, va entre comillas: <code>Idempotency-Key: "8e03…"</code>), recomienda que sea un <b>UUID</b> (<i>Universally Unique Identifier</i>, identificador único universal, <a href="https://www.rfc-editor.org/rfc/rfc9562" target="_blank" rel="noopener">RFC 9562</a>) u otro identificador al azar, y fija tres respuestas que verás en este capítulo: <code>400</code> si la operación exige la clave y no vino, <code>422</code> si la clave se reutiliza con otro cuerpo y <code>409</code> si llega mientras la primera petición con esa clave todavía se procesa. El servicio de Diego acepta la clave con comillas y sin ellas.</p><p>¿Por qué la genera el cliente y no el servidor? Porque el que necesita reconocer el repetido es el servidor, pero el único que sabe que dos peticiones son «la misma intención» es el cliente. Si el servidor generara la clave, tendría que entregársela al cliente en una respuesta... que es justamente lo que se puede perder. Un <b>UUID versión 4</b> tiene 122 bits al azar: dos clientes que generan claves por su cuenta, sin coordinarse, prácticamente nunca chocan. En Python es <code>str(uuid.uuid4())</code>; en el navegador, <code>crypto.randomUUID()</code>; en Java, <code>UUID.randomUUID()</code>. Lo que no conviene es armar la clave con datos de la persona (el correo de Renata, su número de tarjeta): Stripe lo desaconseja de forma explícita, porque la clave viaja y se guarda en lugares que no se protegen como un dato personal.</p><p>Falta el otro tramo. Cuando el servicio cobra, se convierte a su vez en cliente de la Pasarela Ejemplo, y la respuesta de la pasarela también se puede perder. Por eso el servicio <b>reenvía</b> una clave a la pasarela, derivada de la que recibió (<code>cliente-1042:</code> seguido de la clave de Renata). Si el servicio tiene que repetir el cobro, la pasarela reconoce la clave y devuelve el cobro anterior. Las pasarelas reales funcionan así: aceptan una clave de idempotencia en cada operación que mueve dinero. La idempotencia, para servir, tiene que ir de punta a punta: un solo tramo sin clave basta para cobrar dos veces.</p></div><figure class="fig fig-flujo" id="16-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 540" style="min-width:780px" role="img" aria-label="La clave de idempotencia, de punta a punta. Cuatro participantes: la app de Renata, el servicio de pagos, la tabla de claves y la Pasarela Ejemplo. Uno, la app genera la clave 8e03...9324 al tocar Pagar y manda el POST con Idempotency-Key. Dos, el servicio inserta la clave en la tabla en estado en-proceso. Tres, el servicio pide el cobro a la pasarela con la clave derivada cliente-1042:8e03...; la pasarela cobra PE-7F3A21. Cuatro, el servicio guarda la respuesta 201 en la tabla, terminada, y responde, pero la respuesta a la app se pierde. Cinco, la app reintenta con la misma clave. Seis, el servicio encuentra la clave terminada con la misma huella y devuelve el 201 guardado con Idempotent-Replayed: true, sin llamar a la pasarela. Saldo: un solo cobro de 90.80.">
+<defs>
+<marker id="f16d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f16d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f16d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="15" y="14" width="150" height="40" rx="8" class="caja" />
+<text x="90" y="39" class="t t-s t-b" text-anchor="middle">app de Renata</text>
+<path d="M90 54V500" class="vida"/>
+<rect x="245" y="14" width="150" height="40" rx="8" class="d-sis" />
+<text x="320" y="39" class="t t-s t-b k-sis" text-anchor="middle">servicio de pagos</text>
+<path d="M320 54V500" class="vida"/>
+<rect x="455" y="14" width="150" height="40" rx="8" class="c-enl" />
+<text x="530" y="39" class="t t-s t-b k-enl" text-anchor="middle">tabla de claves</text>
+<path d="M530 54V500" class="vida"/>
+<rect x="665" y="14" width="150" height="40" rx="8" class="c-tra" />
+<text x="740" y="39" class="t t-s t-b k-tra" text-anchor="middle">Pasarela Ejemplo</text>
+<path d="M740 54V500" class="vida"/>
+<text x="20" y="78" class="t t-xs t-m">genera 8e03…9324</text>
+<path d="M90 100H316" class="ln" marker-end="url(#f16d3-a)"/>
+<text x="98" y="94" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">①</tspan> POST + Idempotency-Key: 8e03…</text>
+<path d="M320 136H526" class="ln" marker-end="url(#f16d3-a)"/>
+<text x="328" y="130" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">②</tspan> INSERT «en-proceso»</text>
+<path d="M320 176H736" class="ln" marker-end="url(#f16d3-a)"/>
+<text x="328" y="170" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">③</tspan> cobrar · clave cliente-1042:8e03…</text>
+<rect x="732" y="184" width="16" height="26" rx="3" class="c-tra" />
+<text x="726" y="202" class="t t-s t-b k-tra" text-anchor="end">PE-7F3A21</text>
+<path d="M740 222H324" class="ln" marker-end="url(#f16d3-a)"/>
+<text x="550" y="216" class="t t-s">cobro aprobado</text>
+<path d="M320 256H526" class="ln" marker-end="url(#f16d3-a)"/>
+<text x="328" y="250" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">④</tspan> guarda 201 → «terminada»</text>
+<path d="M320 290H215" class="ln ln-d" style="stroke:var(--warm)"/>
+<path d="M198 283L212 297M212 283L198 297" class="ln" style="stroke:var(--warm);stroke-width:2.5"/>
+<text x="205" y="314" class="t t-s" text-anchor="middle" style="fill:var(--warm)">201 perdida</text>
+<path d="M90 350H316" class="ln" marker-end="url(#f16d3-a)"/>
+<text x="98" y="344" class="t t-s t-b">⑤ reintento con la MISMA clave</text>
+<path d="M320 384H526" class="ln" marker-end="url(#f16d3-a)"/>
+<text x="328" y="378" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">⑥</tspan> existe · misma huella</text>
+<text x="342" y="398" class="t t-s t-mono">y está «terminada»</text>
+<path d="M320 420H736" class="ln ln-d"/>
+<path d="M722 410L738 430M738 410L722 430" class="ln"/>
+<text x="635" y="414" class="t t-xs t-m" text-anchor="middle">no se llama</text>
+<path d="M320 458H94" class="ln" style="stroke:var(--good)" marker-end="url(#f16d3-g)"/>
+<text x="98" y="452" class="t t-s t-mono" style="fill:var(--good)">201 guardado + Idempotent-Replayed: true</text>
+<rect x="600" y="470" width="288" height="50" rx="8" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="744" y="492" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">Saldo: un solo cobro</text>
+<text x="744" y="510" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">90.80 USD</text>
+</svg></div><figcaption><b>La clave de idempotencia, de punta a punta.</b> Cuatro participantes: la app de Renata, el servicio de pagos, la tabla de claves y la Pasarela Ejemplo. ① La app genera la clave <code>8e03…9324</code> al tocar «Pagar» y manda el <code>POST</code> con <code>Idempotency-Key</code>. ② El servicio inserta la clave en la tabla en estado «en-proceso». ③ El servicio pide el cobro a la pasarela con la clave derivada <code>cliente-1042:8e03…</code>; la pasarela cobra <code>PE-7F3A21</code>. ④ El servicio guarda la respuesta <code>201</code> en la tabla («terminada») y responde, pero la respuesta a la app se pierde (cruz naranja). ⑤ La app reintenta con <b>la misma</b> clave. ⑥ El servicio encuentra la clave terminada, con la misma huella, y devuelve el <code>201</code> guardado con la cabecera <code>Idempotent-Replayed: true</code>, sin llamar a la pasarela (la línea hacia la pasarela aparece tachada). A la derecha, el saldo: un solo cobro de 90.80.</figcaption></figure><div class="lab" id="16-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Simulador: un pago reenviado con clave y sin clave, con la red que pierde respuestas a voluntad</h3></div><p class="hint">Elige en qué tramo se pierden las respuestas (entre la app y el servicio, o entre el servicio y la pasarela), cuántas se pierden o con qué probabilidad, y si la app manda la clave de idempotencia. Presiona «Pagar» y mira el recorrido de cada intento, la tabla de claves del servidor y lo que terminó cobrando la Pasarela Ejemplo. Con los valores iniciales (la pasarela pierde dos respuestas) da las mismas cifras que la demo del proyecto: tres cobros sin clave, uno con clave. Simulado, con semilla fija.</p><style>
+[id="16-lab-1"] .b16l1-ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px 16px;margin:6px 0}
+[id="16-lab-1"] .b16l1-rot{font:700 .7rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);display:block;margin:2px 0 6px}
+[id="16-lab-1"] .b16l1-cas{display:block;font:600 .9rem/1.5 var(--f-body);margin:8px 0}
+[id="16-lab-1"] .b16l1-cas input{vertical-align:-2px;margin-right:6px}
+[id="16-lab-1"] .b16l1-acc{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+[id="16-lab-1"] .b16l1-acc button{font:700 .9rem var(--f-display);padding:7px 16px;border-radius:8px;border:1.5px solid var(--accent);background:var(--accent);color:var(--paper);cursor:pointer}
+[id="16-lab-1"] .b16l1-acc button.b16l1-sec{background:transparent;color:var(--accent)}
+[id="16-lab-1"] .b16l1-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:10px}
+[id="16-lab-1"] .b16l1-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="16-lab-1"] .b16l1-col h4{margin:0 0 8px;font:700 .95rem var(--f-body)}
+[id="16-lab-1"] ol.b16l1-int{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+[id="16-lab-1"] ol.b16l1-int li{border:1px solid var(--line);border-left-width:4px;border-radius:6px;padding:6px 8px;min-width:0}
+[id="16-lab-1"] ol.b16l1-int li.ok{border-left-color:var(--good)}
+[id="16-lab-1"] ol.b16l1-int li.mal{border-left-color:var(--warm);background:var(--warm-soft)}
+[id="16-lab-1"] ol.b16l1-int li.rep{border-left-color:var(--accent);background:var(--accent-soft)}
+[id="16-lab-1"] .b16l1-cab{display:flex;justify-content:space-between;gap:8px;font:700 .82rem var(--f-display)}
+[id="16-lab-1"] .b16l1-res{font:700 .78rem var(--f-mono);white-space:nowrap}
+[id="16-lab-1"] ol.b16l1-int small{display:block;font:400 .74rem/1.45 var(--f-mono);color:var(--muted);overflow-wrap:anywhere;margin-top:3px}
+[id="16-lab-1"] .b16l1-tbl{overflow-x:auto}
+[id="16-lab-1"] .b16l1-tbl table{border-collapse:collapse;width:100%;font:500 .76rem var(--f-mono)}
+[id="16-lab-1"] .b16l1-tbl th,[id="16-lab-1"] .b16l1-tbl td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;white-space:nowrap}
+[id="16-lab-1"] .b16l1-tbl th{font:700 .68rem var(--f-display);letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+[id="16-lab-1"] .b16l1-total{margin-top:8px;font:700 .9rem var(--f-body)}
+[id="16-lab-1"] .b16l1-total.mal{color:var(--warm)} [id="16-lab-1"] .b16l1-total.bien{color:var(--good)}
+[id="16-lab-1"] .b16l1-vacio{font:400 .8rem var(--f-body);color:var(--muted)}
+[id="16-lab-1"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<p class="hint">Renata paga el pedido 60234 (90,80 USD) desde la app. Hasta 5 intentos, con la lógica de <code>cap16_idempotencia</code>: el servicio guarda la clave, la reenvía derivada a la Pasarela Ejemplo y la libera si responde 504. Simulado, con semilla fija.</p>
+<div class="b16l1-ctrls">
+  <div>
+    <span class="b16l1-rot">¿Dónde se pierden las respuestas?</span>
+    <div class="btns" id="b16l1-tramo" role="group" aria-label="Tramo donde se pierden las respuestas">
+      <button type="button" data-v="app" aria-pressed="false">app ↔ servicio</button>
+      <button type="button" data-v="pas" aria-pressed="true">servicio ↔ pasarela</button>
+    </div>
+  </div>
+  <div>
+    <span class="b16l1-rot">¿Cómo se pierden?</span>
+    <div class="btns" id="b16l1-modo" role="group" aria-label="Modo de pérdida">
+      <button type="button" data-v="n" aria-pressed="true">las N primeras</button>
+      <button type="button" data-v="p" aria-pressed="false">con probabilidad</button>
+    </div>
+  </div>
+  <label class="ctl" id="b16l1-cn">Respuestas perdidas (N) <output id="b16l1-on">2</output><input type="range" id="b16l1-n" min="0" max="3" step="1" value="2"></label>
+  <label class="ctl" id="b16l1-cp">Probabilidad de perder cada respuesta <output id="b16l1-op">50 %</output><input type="range" id="b16l1-p" min="0" max="90" step="10" value="50"></label>
+</div>
+<label class="b16l1-cas"><input type="checkbox" id="b16l1-clave"> la app manda <code>Idempotency-Key</code> (la misma en cada intento)</label>
+<div class="b16l1-acc">
+  <button type="button" id="b16l1-pagar">Pagar</button>
+  <button type="button" id="b16l1-reini" class="b16l1-sec">Reiniciar</button>
+</div>
+<div class="b16l1-cols">
+  <div class="b16l1-col">
+    <h4>Los intentos de la app</h4>
+    <ol class="b16l1-int" id="b16l1-ints" aria-label="Intentos"></ol>
+  </div>
+  <div class="b16l1-col">
+    <h4>Tabla de claves del servicio</h4>
+    <div class="b16l1-tbl" id="b16l1-claves"></div>
+    <h4 style="margin-top:12px">Cobros en la Pasarela Ejemplo</h4>
+    <div class="b16l1-tbl" id="b16l1-cobros"></div>
+    <div class="b16l1-total" id="b16l1-total"></div>
+  </div>
+</div>
+<div class="readout texto" id="b16l1-out" aria-live="polite"></div></div></section>
+<section><h2>Qué guarda el servidor: la clave, una huella de la petición y la respuesta</h2><div class="prose"><p>Que el servidor «recuerde la clave» parece poco, pero hay que decidir con cuidado qué recuerda, porque de eso depende qué puede contestar. El servicio de Diego guarda una fila por clave en la tabla <code>claves_idempotencia</code> de SQLite (en producción, la misma base de datos del servicio o un almacén como Redis):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">CREATE TABLE claves_idempotencia (</span>
+<span class="ln">    ambito     TEXT    NOT NULL,   -- de quién es la clave: "cliente-1042"</span>
+<span class="ln">    clave      TEXT    NOT NULL,   -- la Idempotency-Key tal como llegó</span>
+<span class="ln">    huella     TEXT    NOT NULL,   -- SHA-256 de método, ruta y cuerpo canónico</span>
+<span class="ln">    estado     TEXT    NOT NULL,   -- "en-proceso" o "terminada"</span>
+<span class="ln">    codigo     INTEGER,            -- la respuesta: código de estado...</span>
+<span class="ln">    cabeceras  TEXT,               -- ...cabeceras (Location, por ejemplo)...</span>
+<span class="ln">    cuerpo     TEXT,               -- ...y cuerpo, para repetirla idéntica</span>
+<span class="ln">    creada_en  REAL    NOT NULL,   -- para saber cuándo vence</span>
+<span class="ln">    PRIMARY KEY (ambito, clave)</span>
+<span class="ln">)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada columna responde una pregunta. <b>El ámbito</b> evita que la clave de un cliente choque con la de otro: dos clientes que, por mala suerte o por mala programación, usan la misma clave no deben recibir uno la respuesta del otro. Stripe, por ejemplo, separa las claves por cuenta. En el capítulo, el ámbito es el cliente dueño del pedido; en el <a href="18-seguridad-de-apis.html">capítulo 18</a> sale de quién está autenticado. <b>La respuesta completa</b> (código, cabeceras y cuerpo) permite que el reintento reciba exactamente lo mismo que habría recibido la primera vez, incluido el <code>Location</code> del pago creado; así, para la app, un reintento con éxito es indistinguible del primer intento con éxito. Y <b>la huella</b> (<i>fingerprint</i>) permite detectar un error del cliente: usar la misma clave para una petición distinta.</p><p>La huella es un <b>hash</b> (<i>hash</i>, resumen criptográfico) SHA-256 de la petición en forma <b>canónica</b>: el método, la ruta y el cuerpo JSON con las claves ordenadas y sin espacios. Así, <code>{"metodo": "tarjeta", "importe": {…}}</code> y <code>{"importe": {…}, "metodo": "tarjeta"}</code> dan la misma huella, porque significan lo mismo; <code>"billetera"</code> en lugar de <code>"tarjeta"</code> da otra. El corazón del capítulo es la función <code>ejecutar_una_vez</code> de <code>almacen.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def ejecutar_una_vez(almacen, ambito, clave, huella_peticion, operacion) -&gt; Respuesta:</span>
+<span class="ln">    previo = almacen.reservar(ambito, clave, huella_peticion)   # INSERT ... 'en-proceso'</span>
+<span class="ln">    if previo is not None:                                      # la clave ya existía</span>
+<span class="ln">        if previo.huella != huella_peticion:</span>
+<span class="ln">            return error(422, "clave-reutilizada", "Esta clave ... ya se usó con otra petición.")</span>
+<span class="ln">        if previo.estado == "en-proceso":</span>
+<span class="ln">            return error(409, "peticion-en-curso", "...", cabeceras={"Retry-After": "1"})</span>
+<span class="ln">        guardada = previo.respuesta</span>
+<span class="ln">        return Respuesta(guardada.estado, guardada.cuerpo,</span>
+<span class="ln">                         {**guardada.cabeceras, "Idempotent-Replayed": "true"})</span>
+<span class="ln">    respuesta = operacion()                                     # aquí se cobra, una vez</span>
+<span class="ln">    if respuesta.estado &gt;= 500:</span>
+<span class="ln">        almacen.liberar(ambito, clave)    # no terminó: que el reintento la repita</span>
+<span class="ln">    else:</span>
+<span class="ln">        almacen.terminar(ambito, clave, respuesta)   # 2xx y 4xx se guardan</span>
+<span class="ln">    return respuesta</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-esquema" id="16-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 520" style="min-width:780px" role="img" aria-label="Qué hace el servidor con cada clave. Árbol de decisión: llega un POST con Idempotency-Key. ¿La clave existe en la tabla? Si no: reservar, fila en-proceso, ejecutar, guardar la respuesta 2xx o 4xx o liberar la clave con 5xx. Si sí: ¿la huella coincide? Si no: 422 clave-reutilizada. Si sí: ¿estado? en-proceso: 409 peticion-en-curso con Retry-After 1. terminada: devolver la respuesta guardada más Idempotent-Replayed: true. A la derecha, la fila de la tabla para la clave de Renata: ámbito cliente-1042, clave 8e03...9324, huella 3f1c..., estado terminada, código 201, cuerpo data pagoId 61562.">
+<defs>
+<marker id="f16d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f16d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f16d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="170" y="14" width="260" height="40" rx="8" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="300" y="39" class="t t-s t-b" text-anchor="middle">llega un POST con Idempotency-Key</text>
+<path d="M300 54V80" class="ln" marker-end="url(#f16d4-a)"/>
+<rect x="170" y="82" width="260" height="38" rx="8" class="caja" />
+<text x="300" y="106" class="t t-s t-b" text-anchor="middle">¿la clave existe en la tabla?</text>
+<path d="M170 101H90V150" class="ln" marker-end="url(#f16d4-a)"/>
+<text x="130" y="96" class="t t-s t-m" text-anchor="middle">no</text>
+<rect x="14" y="152" width="200" height="112" rx="8" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="26" y="174" class="t t-s">reservar (fila «en-proceso»)</text>
+<text x="26" y="193" class="t t-s">→ ejecutar la operación</text>
+<text x="26" y="212" class="t t-s">→ 2xx o 4xx: guardar</text>
+<text x="26" y="231" class="t t-s">    la respuesta</text>
+<text x="26" y="250" class="t t-s">→ 5xx: liberar la clave</text>
+<path d="M300 120V166" class="ln" marker-end="url(#f16d4-a)"/>
+<text x="310" y="148" class="t t-s t-m">sí</text>
+<rect x="190" y="168" width="220" height="38" rx="8" class="caja" />
+<text x="300" y="192" class="t t-s t-b" text-anchor="middle">¿la huella coincide?</text>
+<path d="M410 187H470V230" class="ln" marker-end="url(#f16d4-a)"/>
+<text x="440" y="182" class="t t-s t-m" text-anchor="middle">no</text>
+<rect x="390" y="232" width="160" height="40" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="470" y="257" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">422 clave-reutilizada</text>
+<path d="M300 206V300" class="ln" marker-end="url(#f16d4-a)"/>
+<text x="310" y="258" class="t t-s t-m">sí</text>
+<rect x="220" y="302" width="160" height="38" rx="8" class="caja" />
+<text x="300" y="326" class="t t-s t-b" text-anchor="middle">¿estado?</text>
+<path d="M220 321H120V376" class="ln" marker-end="url(#f16d4-a)"/>
+<text x="170" y="314" class="t t-s t-m" text-anchor="middle">en-proceso</text>
+<rect x="14" y="378" width="230" height="52" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="129" y="400" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">409 peticion-en-curso</text>
+<text x="129" y="418" class="t t-s t-mono" text-anchor="middle">Retry-After: 1</text>
+<path d="M380 321H470V376" class="ln" marker-end="url(#f16d4-a)"/>
+<text x="425" y="314" class="t t-s t-m" text-anchor="middle">terminada</text>
+<rect x="330" y="378" width="260" height="52" rx="8" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="460" y="400" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">devolver la respuesta guardada</text>
+<text x="460" y="418" class="t t-s t-mono" text-anchor="middle">+ Idempotent-Replayed: true</text>
+<rect x="620" y="14" width="266" height="360" rx="8" class="c-enl" />
+<text x="636" y="40" class="t t-s t-b t-mono k-enl">claves_idempotencia</text>
+<text x="636" y="58" class="t t-xs t-m">LA FILA DE LA CLAVE DE RENATA</text>
+<path d="M632 68H874" class="ln" style="stroke-width:.6"/>
+<text x="636" y="84" class="t t-s t-mono t-m">ambito</text>
+<text x="720" y="84" class="t t-s t-mono">cliente-1042</text>
+<path d="M632 100H874" class="ln" style="stroke-width:.6"/>
+<text x="636" y="116" class="t t-s t-mono t-m">clave</text>
+<text x="720" y="116" class="t t-s t-mono">8e03…9324</text>
+<path d="M632 132H874" class="ln" style="stroke-width:.6"/>
+<text x="636" y="148" class="t t-s t-mono t-m">huella</text>
+<text x="720" y="148" class="t t-s t-mono">3f1c…</text>
+<path d="M632 164H874" class="ln" style="stroke-width:.6"/>
+<text x="636" y="180" class="t t-s t-mono t-m">estado</text>
+<text x="720" y="180" class="t t-s t-mono">terminada</text>
+<path d="M632 196H874" class="ln" style="stroke-width:.6"/>
+<text x="636" y="212" class="t t-s t-mono t-m">codigo</text>
+<text x="720" y="212" class="t t-s t-mono">201</text>
+<path d="M632 228H874" class="ln" style="stroke-width:.6"/>
+<text x="636" y="244" class="t t-s t-mono t-m">cabeceras</text>
+<text x="720" y="244" class="t t-s t-mono">Location: …/61562</text>
+<path d="M632 260H874" class="ln" style="stroke-width:.6"/>
+<text x="636" y="276" class="t t-s t-mono t-m">cuerpo</text>
+<text x="720" y="276" class="t t-s t-mono">{"data": {"pagoId":</text>
+<text x="636" y="308" class="t t-s t-mono t-m"></text>
+<text x="720" y="308" class="t t-s t-mono"> 61562, …}}</text>
+<path d="M632 324H874" class="ln" style="stroke-width:.6"/>
+<text x="636" y="340" class="t t-s t-mono t-m">creada_en</text>
+<text x="720" y="340" class="t t-s t-mono">2026-12-02 10:16</text>
+<text x="30" y="480" class="t t-s t-m">La clave primaria (ámbito, clave) hace que el INSERT de la reserva sea atómico:</text>
+<text x="30" y="498" class="t t-s t-m">de dos peticiones con la misma clave, solo una entra.</text>
+</svg></div><figcaption><b>Qué hace el servidor con cada clave.</b> Un árbol de decisión que empieza arriba con «llega un <code>POST</code> con <code>Idempotency-Key</code>». Primera pregunta: «¿la clave existe en la tabla?». Si no, a la izquierda en verde: «reservar (fila en-proceso) → ejecutar → guardar la respuesta (2xx o 4xx) o liberar la clave (5xx)». Si sí, segunda pregunta: «¿la huella coincide?». Si no, en naranja: <code>422 clave-reutilizada</code>. Si sí, tercera pregunta: «¿estado?». «en-proceso», en naranja: <code>409 peticion-en-curso</code> con <code>Retry-After: 1</code>. «terminada», en verde: «devolver la respuesta guardada + <code>Idempotent-Replayed: true</code>». A la derecha, la fila de la tabla para la clave de Renata, columna por columna: ámbito <code>cliente-1042</code>, clave <code>8e03…9324</code>, huella <code>3f1c…</code>, estado <code>terminada</code>, código <code>201</code>, cuerpo <code>{"data": {"pagoId": 61562, …}}</code>.</figcaption></figure><div class="prose"><p>La decisión más delicada es qué hacer cuando la operación falla. Un <code>4xx</code> dice que la petición está mal (un monto que no coincide con el total, un método de pago que no existe), y repetirla no la arregla: se guarda y se repite igual. Un <code>5xx</code> dice que el servidor no pudo terminar, y ahí hay dos escuelas. Stripe, en su API v1, guarda también los <code>500</code> y los repite; el servicio de Diego, en cambio, <b>libera</b> la clave, para que el reintento vuelva a ejecutar la operación. Es seguro porque el tramo siguiente también tiene clave: si el <code>504</code> fue porque la pasarela no respondió, el reintento llega a la pasarela con la misma clave derivada y ella devuelve el cobro que ya había hecho, en lugar de cobrar otra vez. Sin la clave de la pasarela, liberar sería peligroso. La regla general: <b>se puede volver a ejecutar solo lo que es idempotente hacia abajo</b>.</p></div><div class="lab" id="16-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La misma clave con un cuerpo distinto: qué responde el servidor</h3></div><p class="hint">Primero se manda el pago de Renata con una clave. Después eliges la segunda petición: idéntica, con los campos en otro orden, con otros espacios, con otro método de pago, con otro monto o para otro pedido, y si la primera ya terminó o todavía se procesa. El laboratorio calcula las dos huellas (SHA-256 de verdad, en tu navegador), las compara carácter por carácter y muestra la respuesta del servidor: el <code>201</code> repetido, <code>422 clave-reutilizada</code> o <code>409 peticion-en-curso</code>.</p><style>
+[id="16-lab-2"] .b16l2-rot{font:700 .7rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="16-lab-2"] .b16l2-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:10px}
+[id="16-lab-2"] .b16l2-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="16-lab-2"] .b16l2-col h4{margin:0 0 6px;font:700 .92rem var(--f-body)}
+[id="16-lab-2"] .b16l2-et{font:700 .66rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:block;margin-top:6px}
+[id="16-lab-2"] pre.b16l2-pre{margin:2px 0 0;background:var(--paper);border-radius:6px;padding:6px 8px;font:500 .74rem/1.45 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="16-lab-2"] .b16l2-hash{font:500 .74rem/1.5 var(--f-mono);overflow-wrap:anywhere;word-break:break-all;background:var(--paper);border-radius:6px;padding:6px 8px;margin-top:2px}
+[id="16-lab-2"] .b16l2-hash .d{background:var(--warm);color:var(--paper);border-radius:2px}
+[id="16-lab-2"] .b16l2-resp{margin-top:12px;border-radius:8px;border:1.5px solid var(--line);background:var(--paper);padding:8px 10px;font:500 .76rem/1.5 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="16-lab-2"] .b16l2-resp b{font-size:.92rem}
+[id="16-lab-2"] .b16l2-resp.bien{border-color:var(--good)} [id="16-lab-2"] .b16l2-resp.bien b{color:var(--good)}
+[id="16-lab-2"] .b16l2-resp.malr{border-color:var(--warm)} [id="16-lab-2"] .b16l2-resp.malr b{color:var(--warm)}
+[id="16-lab-2"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<p class="hint">Primero llega el pago de Renata con <code>Idempotency-Key: 8e03978e-…-9324</code>. Después, otra petición con la <b>misma clave</b>. La huella es el SHA-256 de <code>POST ruta</code>, un salto de línea y el JSON canónico (claves ordenadas, sin espacios), como <code>huella()</code> de <code>almacen.py</code>; se calcula de verdad en tu navegador.</p>
+<span class="b16l2-rot">La segunda petición</span>
+<div class="btns" id="b16l2-var" role="group" aria-label="Segunda petición">
+  <button type="button" data-v="igual" aria-pressed="true">idéntica</button>
+  <button type="button" data-v="orden" aria-pressed="false">otro orden de campos</button>
+  <button type="button" data-v="espacios" aria-pressed="false">otros espacios</button>
+  <button type="button" data-v="metodo" aria-pressed="false">otro método (billetera)</button>
+  <button type="button" data-v="monto" aria-pressed="false">otro monto (90.81)</button>
+  <button type="button" data-v="pedido" aria-pressed="false">otro pedido (59521)</button>
+</div>
+<span class="b16l2-rot">La primera petición, cuando llega la segunda</span>
+<div class="btns" id="b16l2-est" role="group" aria-label="Estado de la primera petición">
+  <button type="button" data-v="terminada" aria-pressed="true">ya terminó</button>
+  <button type="button" data-v="en-proceso" aria-pressed="false">todavía se procesa</button>
+</div>
+<div class="b16l2-cols">
+  <div class="b16l2-col">
+    <h4>Primera petición</h4>
+    <span class="b16l2-et">Se envió</span><pre class="b16l2-pre" id="b16l2-c1"></pre>
+    <span class="b16l2-et">JSON canónico</span><pre class="b16l2-pre" id="b16l2-k1"></pre>
+    <span class="b16l2-et">Huella guardada</span><div class="b16l2-hash" id="b16l2-h1"></div>
+  </div>
+  <div class="b16l2-col">
+    <h4>Segunda petición (misma clave)</h4>
+    <span class="b16l2-et">Se envió</span><pre class="b16l2-pre" id="b16l2-c2"></pre>
+    <span class="b16l2-et">JSON canónico</span><pre class="b16l2-pre" id="b16l2-k2"></pre>
+    <span class="b16l2-et">Huella calculada</span><div class="b16l2-hash" id="b16l2-h2"></div>
+  </div>
+</div>
+<div class="b16l2-resp" id="b16l2-resp"></div>
+<div class="readout texto" id="b16l2-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La misma clave tres veces, una cuarta y otra con otro cuerpo</h3></div><p>Vas a levantar ahora la versión con clave, con la misma pasarela que pierde dos respuestas, y a repetir el experimento de la primera práctica, esta vez con una clave. Necesitas el proyecto con el entorno virtual activado. Si el servidor de la práctica anterior sigue levantado, detenlo con Ctrl+C. En la primera terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>Remove-Item Env:IDEMPOTENCIA</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>$env:PERDER_RESPUESTAS_PASARELA = "2"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap16_idempotencia.servidor</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>PERDER_RESPUESTAS_PASARELA=2 python -m cap16_idempotencia.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda terminal, manda el pago tres veces con la misma clave, una cuarta mirando las cabeceras, y una quinta con la misma clave y otro cuerpo (<code>pago_otro.json</code> paga con billetera):</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -i -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago_otro.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s http://localhost:8000/simulador/pasarela/cobros</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -i -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos/60234/pagos -H "Idempotency-Key: renata-60234-pago-1" -H "Content-Type: application/json" -d "@cap16_idempotencia/pago_otro.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s http://localhost:8000/simulador/pasarela/cobros</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara las tres primeras respuestas con las de la primera práctica.</span></li><li><span>En la cuarta, busca las cabeceras <code>Location</code> e <code>Idempotent-Replayed</code>.</span></li><li><span>Lee el código de error de la quinta y el total de la última.</span></li><li><span>Mira la primera terminal: el servidor anota cada petición con su código.</span></li></ol><p><b>Qué observar:</b> las tres primeras dicen lo mismo que antes (<code>504</code>, <code>504</code>, <code>201</code> con el pago 61562), pero la pasarela tiene ahora <b>un solo</b> cobro, <code>PE-7F3A21</code>, y <code>totalCobrado</code> es <code>90.80</code>: los dos reintentos del servicio llegaron a la pasarela con la misma clave derivada y ella devolvió el cobro que ya había hecho. La cuarta es el mismo <code>201</code>, con <code>Location: /api/v1/pedidos/60234/pagos/61562</code> e <code>Idempotent-Replayed: true</code>: el servidor no volvió a cobrar, repitió la respuesta guardada. La quinta es <code>422</code> con <code>clave-reutilizada</code>: la huella de un pago con billetera no coincide con la del pago con tarjeta. En un caso real, ese <code>422</code> casi siempre delata un error de programación del cliente (reutilizar la clave de un pago viejo para uno nuevo), y el servidor hace bien en no adivinar.</p></div></section>
+<section><h2>Peticiones simultáneas con la misma clave</h2><div class="prose"><p>Hasta aquí, los reintentos llegaban de a uno: la app esperaba, se rendía y volvía a mandar. Pero hay un caso en que dos peticiones con la misma clave llegan <b>a la vez</b>: Renata toca dos veces el botón «Pagar» (el famoso doble clic), o la app reintenta porque se cansó de esperar mientras el primer intento todavía se está procesando en el servidor. Un servidor web atiende cada petición en su propio hilo, o en su propia tarea del event loop (los modelos se compararon en el <a href="03-concurrencia.html">capítulo 3</a>), así que las dos corren en paralelo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Dos cajeros de un banco reciben, al mismo tiempo, dos copias del mismo cheque. Si cada uno mira el registro («¿este cheque ya se cobró?»), los dos leen «no», y los dos pagan. Revisar y después anotar no sirve si entre las dos cosas cabe el otro cajero. Lo que sirve es que haya <b>un solo</b> casillero por número de cheque, y que el primero que mete el cheque en el casillero se queda con él: el segundo encuentra el casillero ocupado.</p></div><div class="prose"><p>Ese error tiene nombre: es una <b>condición de carrera</b> (<i>race condition</i>), en la variante «revisar y luego actuar» (<i>check-then-act</i>). La comprobación del estado del pedido la tiene: las dos peticiones leen <code>creado</code>, las dos cobran y las dos marcan <code>pagado</code>. La demo del proyecto lo muestra: sin clave, dos peticiones simultáneas responden <code>201, 201</code> y dejan dos cobros. El remedio es el casillero único, y una base de datos lo da gratis con una <b>restricción de unicidad</b> (<i>unique constraint</i>): la clave primaria <code>(ambito, clave)</code> de la tabla. Por eso <code>reservar</code> no pregunta «¿existe la clave?» antes de insertar; inserta directamente, y deja que la base de datos decida:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def reservar(self, ambito, clave, huella_peticion):</span>
+<span class="ln">    try:</span>
+<span class="ln">        self._con.execute("INSERT INTO claves_idempotencia (...) VALUES (?, ?, ?, 'en-proceso', ?)",</span>
+<span class="ln">                          (ambito, clave, huella_peticion, self.reloj()))</span>
+<span class="ln">        return None                         # la ganó esta petición</span>
+<span class="ln">    except sqlite3.IntegrityError:</span>
+<span class="ln">        return self._leer(ambito, clave)    # otra llegó antes: devuelve su fila</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El <code>INSERT</code> es <b>atómico</b>: la base garantiza que, de dos inserciones con la misma clave primaria, una entra y la otra falla, por más que lleguen en el mismo microsegundo. La que falla lee la fila, encuentra el estado <code>en-proceso</code> y responde <code>409 Conflict</code> con el código <code>peticion-en-curso</code> y <code>Retry-After: 1</code>, como pide el borrador del IETF. El cliente espera y reintenta; para entonces, la primera ya terminó y recibe la respuesta guardada. En PostgreSQL se escribe igual, con <code>INSERT … ON CONFLICT DO NOTHING</code>; en Redis, con <code>SET clave valor NX</code>, que solo escribe si la clave no existe. Cómo garantiza la base esa atomicidad, y qué son las transacciones y sus niveles de aislamiento, está en <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>.</p></div><figure class="fig fig-flujo" id="16-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 520" style="min-width:780px" role="img" aria-label="Dos peticiones con la misma clave, al mismo tiempo. Columnas hilo A e hilo B sobre una línea de tiempo vertical, y la tabla de claves a la derecha. A y B llegan juntos con la clave 8e03. A hace INSERT en-proceso: entra. B hace el mismo INSERT un instante después: choca con la clave primaria, IntegrityError, lee la fila, ve en-proceso y responde 409 peticion-en-curso con Retry-After 1. A cobra en la pasarela, 200 ms, y guarda 201. Un segundo después, B reintenta y recibe el 201 repetido. Abajo, en gris, el mismo par sin clave: los dos leen el pedido creado, los dos cobran, dos cobros.">
+<defs>
+<marker id="f16d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f16d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f16d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="80" y="14" width="160" height="38" rx="8" class="d-sis" />
+<text x="160" y="38" class="t t-s t-b k-sis" text-anchor="middle">hilo A</text>
+<rect x="350" y="14" width="160" height="38" rx="8" class="d-sis" />
+<text x="430" y="38" class="t t-s t-b k-sis" text-anchor="middle">hilo B</text>
+<rect x="630" y="14" width="180" height="38" rx="8" class="c-enl" />
+<text x="720" y="38" class="t t-s t-b k-enl" text-anchor="middle">tabla de claves</text>
+<path d="M160 52V370" class="vida"/>
+<path d="M430 52V370" class="vida"/>
+<path d="M720 52V370" class="vida"/>
+<text x="20" y="80" class="t t-xs t-m">0 ms</text>
+<text x="160" y="80" class="t t-s" text-anchor="middle">llega · clave 8e03…</text>
+<text x="430" y="80" class="t t-s" text-anchor="middle">llega · clave 8e03…</text>
+<path d="M160 104H716" class="ln" style="stroke:var(--good)" marker-end="url(#f16d5-g)"/>
+<text x="170" y="98" class="t t-s t-mono">INSERT «en-proceso»</text>
+<path d="M734 104L739 109L747 98" class="ln" style="stroke:var(--good);stroke-width:2.5;fill:none"/>
+<text x="754" y="108" class="t t-s t-b" style="fill:var(--good)">entra</text>
+<path d="M430 132H716" class="ln" style="stroke:var(--warm)" marker-end="url(#f16d5-w)"/>
+<text x="440" y="126" class="t t-s t-mono">INSERT (mismo)</text>
+<path d="M733 125L747 139M747 125L733 139" class="ln" style="stroke:var(--warm);stroke-width:2.5"/>
+<text x="754" y="136" class="t t-s t-b" style="fill:var(--warm)">IntegrityError</text>
+<path d="M720 160H434" class="ln" marker-end="url(#f16d5-a)"/>
+<text x="440" y="154" class="t t-s t-mono">fila: «en-proceso»</text>
+<rect x="320" y="168" width="220" height="44" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="430" y="188" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">409 peticion-en-curso</text>
+<text x="430" y="204" class="t t-s t-mono" text-anchor="middle">Retry-After: 1</text>
+<text x="20" y="236" class="t t-xs t-m">200 ms</text>
+<rect x="150" y="220" width="20" height="34" rx="3" class="c-tra" />
+<text x="178" y="242" class="t t-s k-tra">cobra en la pasarela</text>
+<path d="M160 270H716" class="ln" marker-end="url(#f16d5-a)"/>
+<text x="170" y="264" class="t t-s t-mono">guarda 201 «terminada»</text>
+<text x="20" y="330" class="t t-xs t-m">1,2 s</text>
+<path d="M430 312H716" class="ln" marker-end="url(#f16d5-a)"/>
+<text x="440" y="306" class="t t-s">reintento</text>
+<path d="M720 340H434" class="ln" style="stroke:var(--good)" marker-end="url(#f16d5-g)"/>
+<text x="440" y="360" class="t t-s t-b" style="fill:var(--good)">201 repetido</text>
+<rect x="30" y="392" width="840" height="110" rx="8" class="caja apagado" />
+<text x="46" y="416" class="t t-xs t-m">SIN CLAVE</text>
+<text x="46" y="440" class="t t-s t-m">A: lee el pedido «creado» → cobra → marca «pagado»</text>
+<text x="46" y="460" class="t t-s t-m">B: lee el pedido «creado» → cobra → marca «pagado»</text>
+<text x="46" y="486" class="t t-s t-m">dos cobros: revisar y después actuar deja una ventana en la que cabe la otra petición</text>
+<text x="820" y="462" class="t t-b" text-anchor="end" style="fill:var(--warm)">2 cobros</text>
+</svg></div><figcaption><b>Dos peticiones con la misma clave, al mismo tiempo.</b> Dos columnas paralelas, «hilo A» y «hilo B», sobre una línea de tiempo vertical, y a la derecha la tabla de claves. A y B llegan juntos con la clave <code>8e03…</code>. A hace <code>INSERT … 'en-proceso'</code>: entra (marca verde). B hace el mismo <code>INSERT</code> un instante después: choca con la clave primaria (<code>IntegrityError</code>, marca naranja), lee la fila, ve «en-proceso» y responde <code>409 peticion-en-curso</code> con <code>Retry-After: 1</code>. A cobra en la pasarela (200 ms) y guarda <code>201</code>. Un segundo después, B reintenta y recibe el <code>201</code> repetido. Abajo, en gris, el mismo par sin clave: los dos leen el pedido «creado», los dos cobran, dos cobros.</figcaption></figure><div class="prose"><p>Hay un detalle más. ¿Qué pasa si el proceso que reservó la clave muere a la mitad (se cae la máquina, se reinicia el contenedor) y la fila queda <code>en-proceso</code> para siempre? Todos los reintentos recibirían <code>409</code> hasta el fin de los tiempos. Por eso la reserva tiene un vencimiento corto: el servicio de Diego da por abandonada una fila <code>en-proceso</code> de más de un minuto y la borra en la purga. El plazo tiene que ser más largo que la operación más lenta que se espera (si no, una petición lenta pero viva perdería su reserva) y lo bastante corto para que el cliente no quede bloqueado mucho tiempo.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Los seis casos de la demo y la prueba que falla a propósito</h3></div><p>Vas a correr la demo del capítulo, que repite sin servidor todos los casos (incluidas las peticiones simultáneas), sus pruebas y la prueba roja de la versión ingenua. Necesitas el proyecto con el entorno virtual activado; detén el servidor si sigue levantado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap16_idempotencia.demo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap16_idempotencia</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap16_idempotencia/rojo_sin_clave.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la demo, compara los pares 1 y 2, 3a y 3b, y 4a y 4b: es el mismo caso sin clave y con clave.</span></li><li><span>Las pruebas deberían terminar con <code>18 passed</code>.</span></li><li><span>Lee el mensaje de error de la prueba roja.</span></li></ol><p><b>Qué observar:</b> con la pasarela perdiendo dos respuestas, sin clave se cobran <code>272.40</code> USD y con clave <code>90.80</code>. En el caso 3a (se pierde la respuesta del servicio a la app, sin clave) hay un solo cobro, pero la app recibe <code>409 pedido-ya-pagado</code> y le muestra un error a Renata, que sí pagó; en el 3b recibe <code>201 (repetida)</code>. En las peticiones simultáneas, sin clave salen <code>201, 201</code> y dos cobros; con la misma clave, <code>201, 409 peticion-en-curso</code> y uno. La prueba roja falla con <code>AssertionError: se cobró 272.40 USD</code>: pide un solo cobro a la versión ingenua y la versión ingenua no puede dárselo.</p></div></section>
+<section><h2>Cuánto tiempo guardar las claves</h2><div class="prose"><p>Una tabla que recuerda cada clave para siempre crece sin fin, y no hace falta: la clave sirve para reconocer <b>reintentos</b>, y los reintentos ocurren en minutos, a lo sumo en horas. Pasado ese tiempo, la misma clave ya no es un reintento sino un error (o un ataque). Así que las claves <b>vencen</b>, y la política de vencimiento es parte del contrato de la API: el borrador del IETF pide que cada API la publique en su documentación.</p><p>Las APIs públicas de pagos eligen plazos distintos, y los publican. Stripe dice que puede borrar una clave cuando tiene al menos 24 horas; si llega después la misma clave, la trata como una petición nueva. Adyen guarda las claves entre 7 y 14 días desde el primer envío y limita su largo a 64 caracteres (Stripe permite hasta 255). El servicio de Diego guarda 24 horas las claves terminadas y un minuto las que quedaron <code>en-proceso</code>; la función <code>purgar</code> las borra, y en producción la correría una tarea periódica como las del <a href="10-caches-y-segundo-plano.html">capítulo 10</a>, o lo haría el propio almacén: en Redis, la clave se guarda con un tiempo de vida y desaparece sola.</p></div><figure class="fig fig-esquema" id="16-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:780px" role="img" aria-label="La vida de una clave de idempotencia. Máquina de estados. No existe; llega el primer POST: en-proceso. De en-proceso: la operación responde 2xx o 4xx: terminada; responde 5xx o lanza una excepción: vuelve a no existe, liberada, el reintento la repite; pasa 1 minuto sin terminar: vuelve a no existe, abandonada, la purga la borra. De terminada, pasan 24 horas: vuelve a no existe, vencida. Qué recibe un reintento: no existe, se ejecuta; en-proceso, 409; terminada, la respuesta guardada. Plazos de dos APIs públicas: Stripe, al menos 24 horas; Adyen, de 7 a 14 días.">
+<defs>
+<marker id="f16d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f16d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f16d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="30" y="160" width="150" height="60" rx="30" class="caja" />
+<text x="105" y="195" class="t t-b" text-anchor="middle">no existe</text>
+<rect x="360" y="160" width="160" height="60" rx="30" style="fill:var(--c-apl-s);stroke:var(--c-apl)"/>
+<text x="440" y="195" class="t t-b k-apl" text-anchor="middle">en-proceso</text>
+<rect x="700" y="160" width="170" height="60" rx="30" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="785" y="195" class="t t-b" text-anchor="middle" style="fill:var(--good)">terminada</text>
+<path d="M180 190H356" class="ln" marker-end="url(#f16d6-a)"/>
+<text x="268" y="182" class="t t-s" text-anchor="middle">llega el primer POST</text>
+<path d="M520 190H696" class="ln" style="stroke:var(--good)" marker-end="url(#f16d6-g)"/>
+<text x="608" y="182" class="t t-s" text-anchor="middle">responde 2xx o 4xx</text>
+<path d="M420 160C400 90 160 90 120 156" class="ln" style="stroke:var(--warm)" marker-end="url(#f16d6-w)"/>
+<text x="270" y="128" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">5xx o excepción</text>
+<text x="270" y="144" class="t t-s" text-anchor="middle">liberada: el reintento la repite</text>
+<path d="M440 220C420 290 170 290 120 224" class="ln" style="stroke:var(--warm)" marker-end="url(#f16d6-w)"/>
+<text x="280" y="292" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">1 minuto sin terminar</text>
+<text x="280" y="310" class="t t-s" text-anchor="middle">abandonada: la purga la borra</text>
+<path d="M785 156C760 -20 140 -30 95 156" class="ln" marker-end="url(#f16d6-a)"/>
+<text x="470" y="44" class="t t-s t-b" text-anchor="middle">pasan 24 horas · vencida</text>
+<text x="30" y="336" class="t t-xs t-m">QUÉ RECIBE UN REINTENTO EN CADA ESTADO</text>
+<text x="105" y="360" class="t t-s" text-anchor="middle">→ se ejecuta</text>
+<text x="440" y="360" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">→ 409</text>
+<text x="785" y="360" class="t t-s" text-anchor="middle" style="fill:var(--good)">→ la respuesta guardada</text>
+<text x="30" y="396" class="t t-s">Servicio de Diego: terminadas 24 h; «en-proceso» 1 minuto.</text>
+<text x="30" y="422" class="t t-s t-m">Plazos publicados por dos APIs de pagos:</text>
+<text x="30" y="442" class="t t-s">Stripe: se pueden borrar a partir de las 24 horas.   Adyen: de 7 a 14 días.</text>
+</svg></div><figcaption><b>La vida de una clave de idempotencia.</b> Una máquina de estados. A la izquierda, «no existe». Una flecha «llega el primer <code>POST</code>» lleva a «en-proceso» (amarillo). De «en-proceso» salen tres flechas: «la operación responde 2xx o 4xx» lleva a «terminada» (verde); «responde 5xx o lanza una excepción» vuelve a «no existe» con el rótulo «liberada: el reintento la repite»; «pasa 1 minuto sin terminar» vuelve a «no existe» con el rótulo «abandonada: la purga la borra». De «terminada» sale una flecha «pasan 24 horas» que vuelve a «no existe» con el rótulo «vencida». Debajo de cada estado, qué recibe un reintento: «no existe» → se ejecuta; «en-proceso» → <code>409</code>; «terminada» → la respuesta guardada. Al pie, los plazos de dos APIs públicas: Stripe, al menos 24 horas; Adyen, de 7 a 14 días.</figcaption></figure><div class="prose"><p>El plazo tiene que cubrir la ventana completa de reintentos del cliente, con margen. Si la app de Renata reintenta durante diez minutos y la clave vence a los cinco, el reintento del minuto ocho cobra otra vez. Por eso los plazos de las APIs de pagos son generosos comparados con lo que dura un reintento normal: cubren también a un cliente que se cayó, se reinició y retoma la cola de pagos pendientes horas después. Y una regla de seguridad del lado del cliente: una clave nunca se reutiliza para otra intención, aunque haya vencido.</p></div></section>
+<section><h2>Reintentos seguros desde el cliente</h2><div class="prose"><p>Con el servidor idempotente, el cliente puede reintentar sin miedo. Pero reintentar bien tiene sus reglas, y la función <code>pagar_con_reintentos</code> de <code>cliente.py</code> las sigue todas:</p><ol class="steps"><li><span><b>La clave se genera una vez, antes del primer intento</b>, y se guarda junto al pago pendiente. Si la app se cierra y se vuelve a abrir, retoma el pago con la misma clave, no con una nueva. Generar la clave dentro del bucle de reintentos es el error más común, y anula todo el mecanismo.</span></li><li><span><b>Se reintenta solo lo que puede cambiar.</b> Un <code>504</code>, un <code>503</code>, una conexión que no respondió o un <code>409 peticion-en-curso</code> pueden salir bien la próxima vez. Un <code>422 pago-invalido</code> o un <code>409 pedido-ya-pagado</code> van a dar lo mismo siempre: repetirlos solo suma carga. Un <code>429 Too Many Requests</code> se reintenta, pero respetando lo que pida el servidor.</span></li><li><span><b>Se espera cada vez más.</b> La espera crece de forma exponencial (0,5 s, 1 s, 2 s, 4 s…, con un tope) y se elige al azar dentro de ese rango, para que mil apps que fallaron al mismo tiempo no vuelvan todas en el mismo instante. Si la respuesta trae <code>Retry-After</code>, se espera al menos eso.</span></li><li><span><b>Hay un límite.</b> Después de cinco intentos, la app deja de insistir y le dice a Renata la verdad: «No pudimos confirmar tu pago; te avisaremos». El pago queda pendiente con su clave, y el servicio lo puede resolver después, por ejemplo con la conciliación del <a href="17-asincronas-y-webhooks.html">capítulo 17</a>.</span></li></ol><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def pagar_con_reintentos(enviar, cuerpo, clave, max_intentos=5, base=0.5, tope=8.0, rng=None,</span>
+<span class="ln">                         dormir=time.sleep) -&gt; Resultado:</span>
+<span class="ln">    cabeceras = {"Content-Type": "application/json", "Idempotency-Key": clave}  # la MISMA siempre</span>
+<span class="ln">    for n in range(max_intentos):</span>
+<span class="ln">        try:</span>
+<span class="ln">            resp = enviar(cabeceras, json.dumps(cuerpo).encode())</span>
+<span class="ln">        except RespuestaPerdida:</span>
+<span class="ln">            resp = None                                  # no sabemos qué pasó: se puede repetir</span>
+<span class="ln">        else:</span>
+<span class="ln">            if not conviene_reintentar(resp):            # 2xx, 422, 409 pedido-ya-pagado...</span>
+<span class="ln">                return Resultado(resp, ...)</span>
+<span class="ln">        espera = rng.uniform(0, min(tope, base * 2 ** n))   # exponencial con variación al azar</span>
+<span class="ln">        if resp is not None and "Retry-After" in resp.cabeceras:</span>
+<span class="ln">            espera = max(espera, float(resp.cabeceras["Retry-After"]))</span>
+<span class="ln">        dormir(espera)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La espera exponencial con variación aleatoria (<i>exponential backoff with jitter</i>), por qué la variación al azar evita las olas de reintentos sincronizados y cómo se combina con los timeouts y el <i>circuit breaker</i> se explica a fondo en el <a href="22-resiliencia.html">capítulo 22</a>. En este capítulo importa la otra mitad: <b>sin idempotencia en el servidor, ninguna estrategia de reintentos es segura para un <code>POST</code></b>; con ella, cualquier estrategia razonable lo es. Los SDK oficiales de las pasarelas de pagos hacen las dos cosas por el programador: generan una clave por operación, la reutilizan en sus reintentos automáticos y esperan con <i>backoff</i>.</p></div><div class="ml"><b>En la práctica</b><p>Stripe contó cómo piensa este problema en un artículo de su blog de ingeniería de 2017, «Designing robust and predictable APIs with idempotency», de Brandur Leach, y sus decisiones se reconocen en todo el capítulo: el cliente genera la clave, el servidor guarda el resultado de la primera ejecución y lo repite, los reintentos esperan cada vez más y con variación al azar, y la idempotencia tiene que existir en cada llamada que el servidor hace hacia afuera. Su documentación pública agrega los detalles operativos que este capítulo copió en pequeño: claves de hasta 255 caracteres, comparación de los parámetros de la petición repetida, y claves que se pueden borrar a partir de las 24 horas. En la tienda de Diego, el resultado se ve en el soporte: los reclamos por «me cobraron dos veces» dejan de depender de la suerte de la red.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Idempotencia con clave del cliente: reintentar siempre es seguro.</b> El problema de fondo es que un timeout no distingue entre la petición perdida y la respuesta perdida, y por eso el cliente que no sabe tiene que reintentar. HTTP ya hace idempotentes a <code>GET</code>, <code>PUT</code> y <code>DELETE</code>; <code>POST</code> no lo es, y para él existe la clave de idempotencia: un UUID que el cliente genera una vez por intención y manda en la cabecera <code>Idempotency-Key</code> en cada intento, como describe el borrador del IETF y como usan las APIs de pagos. El servidor guarda por cada clave un ámbito, una huella de la petición y la respuesta completa; con eso repite la respuesta a los reintentos, responde <code>422</code> cuando la misma clave llega con otro cuerpo y <code>409</code> cuando llega mientras la primera todavía corre, gracias a una restricción de unicidad que resuelve la carrera. Las claves vencen (24 horas en el servicio de Diego), la idempotencia tiene que llegar hasta la pasarela, y el cliente reintenta con la misma clave, solo lo que puede cambiar, esperando cada vez más. En el capítulo siguiente, las operaciones que tardan demasiado para una sola petición se convierten en recursos con estado.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué un timeout no le dice a la app si el cobro se hizo?</summary><p>Porque se ve igual si se perdió la petición (nadie cobró) que si se perdió la respuesta (el cobro ya se hizo). Desde el lado del que espera, en los dos casos simplemente no llega nada.</p></details><details><summary>Un segundo <code>DELETE</code> del mismo pedido responde <code>404</code>. ¿Deja de ser idempotente?</summary><p>No. La idempotencia habla del efecto en el servidor, no de la respuesta: después de uno o de diez <code>DELETE</code>, el recurso está borrado y no se borró nada más.</p></details><details><summary>¿Por qué la clave la genera el cliente y no el servidor?</summary><p>Porque solo el cliente sabe que dos peticiones son la misma intención. Si la generara el servidor, tendría que entregarla en una respuesta, que es justamente lo que se puede perder.</p></details><details><summary>¿Para qué guarda el servidor una huella de la petición, además de la clave?</summary><p>Para detectar que la misma clave se usa con otra petición (otro monto, otro método de pago) y responder <code>422 clave-reutilizada</code> en lugar de devolver la respuesta de una operación distinta.</p></details><details><summary>¿Por qué <code>reservar</code> hace el <code>INSERT</code> directamente en lugar de preguntar antes si la clave existe?</summary><p>Porque «revisar y después insertar» deja una ventana en la que dos peticiones simultáneas leen «no existe» y las dos siguen. La restricción de unicidad hace que la base de datos deje entrar a una sola, de forma atómica.</p></details><details><summary>¿Por qué el servicio de Diego puede liberar la clave cuando la pasarela no responde, y volver a ejecutar el cobro?</summary><p>Porque el cobro a la pasarela también lleva una clave derivada: al repetirlo, la pasarela reconoce la clave y devuelve el cobro anterior. Sin esa clave hacia abajo, liberar sería cobrar otra vez.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué son los <i>Structured Fields</i> de HTTP (<a href="https://www.rfc-editor.org/rfc/rfc9651" target="_blank" rel="noopener">RFC 9651</a>) y por qué el borrador de <code>Idempotency-Key</code> define la clave como una cadena entre comillas?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc9651" target="_blank" rel="noopener">RFC 9651</a> Structured Field Values for HTTP».</small></li><li>¿En qué se diferencian las versiones de UUID 4 y 7, y por qué la versión 7 se recomienda para claves primarias de bases de datos?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc9562" target="_blank" rel="noopener">RFC 9562</a> UUIDv7».</small></li><li>¿Cómo logra Kafka la entrega «exactamente una vez» entre productores y consumidores, y qué tiene que ver con la idempotencia del productor?<small>Pista: busca «Kafka idempotent producer exactly once semantics».</small></li><li>¿Qué es la deduplicación por identificador de mensaje en colas como Amazon SQS FIFO, y durante cuánto tiempo recuerda los identificadores?<small>Pista: busca «SQS FIFO deduplication interval».</small></li><li>¿Por qué el método <code>PATCH</code> con <i>JSON Merge Patch</i> (<a href="https://www.rfc-editor.org/rfc/rfc7396" target="_blank" rel="noopener">RFC 7396</a>) puede ser idempotente y con <i>JSON Patch</i> (<a href="https://www.rfc-editor.org/rfc/rfc6902" target="_blank" rel="noopener">RFC 6902</a>) a veces no?<small>Pista: compara una operación «replace» con una «add» sobre un arreglo.</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/" target="_blank" rel="noopener">The Idempotency-Key HTTP Header Field <small>el borrador del grupo HTTPAPI del IETF, con sus versiones y su estado, en inglés</small></a><a class="vid" href="https://docs.stripe.com/api/idempotent_requests" target="_blank" rel="noopener">Idempotent requests <small>la documentación de Stripe: qué guarda, cuánto tiempo y qué pasa si los parámetros cambian, en inglés</small></a><a class="vid" href="https://docs.adyen.com/development-resources/api-idempotency" target="_blank" rel="noopener">API idempotency <small>cómo lo hace Adyen: la cabecera, el largo máximo y la validez de 7 a 14 días, en inglés</small></a><a class="vid" href="https://stripe.com/blog/idempotency" target="_blank" rel="noopener">Designing robust and predictable APIs with idempotency <small>el artículo de 2017 del blog de ingeniería de Stripe sobre claves, reintentos y espera exponencial, en inglés</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc9110.html#name-idempotent-methods" target="_blank" rel="noopener">RFC 9110, sección 9.2.2: Idempotent Methods <small>la definición normativa de método idempotente en HTTP, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="16-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const CLAVE='8e03978e-40d5-43e8-bc93-6894a57f9324';
+  let tramo='pas', modo='n', corrida=0;
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function simular(){
+    const conClave=$('#b16l1-clave').checked;
+    const n=+$('#b16l1-n').value, p=+$('#b16l1-p').value/100;
+    const rng=mulberry32(16+corrida);
+    let restantes=n;
+    const pierde=t=>{ if(t!==tramo) return false; if(modo==='n'){ if(restantes>0){restantes--;return true;} return false;} return rng()<p; };
+    const pedido={estado:'creado'}, cobros=[], porClave={}, claves={};
+    const intentos=[]; let pagoCreado=null;
+    for(let k=1;k<=5;k++){
+      const pasos=[]; let resp, clase='ok', perdida=false;
+      pasos.push('POST /api/v1/pedidos/60234/pagos'+(conClave?' + Idempotency-Key':''));
+      let ejecutar=true;
+      if(conClave){
+        const fila=claves[CLAVE];
+        if(fila&&fila.estado==='terminada'){ resp={cod:fila.cod,txt:fila.txt,rep:true}; ejecutar=false; pasos.push('clave terminada y misma huella: repite la respuesta guardada, sin llamar a la pasarela'); }
+        else { claves[CLAVE]={estado:'en-proceso',cod:'—',txt:''}; pasos.push('INSERT de la clave: en-proceso'); }
+      }
+      if(ejecutar){
+        if(pedido.estado!=='creado'){ resp={cod:409,txt:'pedido-ya-pagado'}; pasos.push('el pedido ya está «pagado»: 409'); }
+        else{
+          const kp=conClave?'cliente-1042:'+CLAVE:null;
+          let cobro;
+          if(kp&&porClave[kp]){ cobro=porClave[kp]; pasos.push('pasarela: misma clave derivada, devuelve '+cobro+' sin cobrar'); }
+          else { cobro='PE-'+(0x7F3A20+cobros.length+1).toString(16).toUpperCase(); cobros.push(cobro); if(kp) porClave[kp]=cobro; pasos.push('pasarela: cobra 90.80 → '+cobro+(kp?' (clave derivada)':' (sin clave)')); }
+          if(pierde('pas')){ resp={cod:504,txt:'pasarela-sin-respuesta'}; pasos.push('la respuesta de la pasarela se pierde: 504'); }
+          else { pedido.estado='pagado'; pagoCreado=pagoCreado||{pago:61562,cobro}; resp={cod:201,txt:'pago 61562'}; pasos.push('registra el pago 61562 y marca el pedido «pagado»'); }
+        }
+        if(conClave){
+          if(resp.cod>=500){ delete claves[CLAVE]; pasos.push('504: libera la clave para que el reintento la repita'); }
+          else { claves[CLAVE]={estado:'terminada',cod:resp.cod,txt:resp.txt}; pasos.push('guarda la respuesta '+resp.cod+' (terminada)'); }
+        }
+      }
+      if(pierde('app')){ perdida=true; pasos.push('la respuesta al teléfono de Renata se pierde'); }
+      let etiqueta;
+      if(perdida){ etiqueta='respuesta perdida'; clase='mal'; }
+      else if(resp.rep){ etiqueta=resp.cod+' (repetida)'; clase='rep'; pasos.push('cabecera Idempotent-Replayed: true'); }
+      else { etiqueta=resp.cod+(resp.cod===201?'':' '+resp.txt); clase=resp.cod===201?'ok':'mal'; }
+      intentos.push({k,etiqueta,clase,pasos});
+      if(perdida) continue;
+      if(resp.cod===201) break;
+      if(resp.cod===409) break;
+    }
+    return {conClave,intentos,cobros,claves,pedido};
+  }
+  function pintar(){
+    const r=simular();
+    $('#b16l1-cn').style.display=modo==='n'?'':'none';
+    $('#b16l1-cp').style.display=modo==='p'?'':'none';
+    $('#b16l1-ints').innerHTML=r.intentos.map(i=>'<li class="'+i.clase+'"><div class="b16l1-cab"><span>Intento '+i.k+'</span><span class="b16l1-res">'+i.etiqueta+'</span></div><small>'+i.pasos.join('<br>')+'</small></li>').join('');
+    const filas=Object.entries(r.claves);
+    $('#b16l1-claves').innerHTML=!r.conClave?'<p class="b16l1-vacio">Sin clave: el servicio no guarda nada y no reenvía clave a la pasarela.</p>':
+      (filas.length?'<table><thead><tr><th>ámbito</th><th>clave</th><th>estado</th><th>código</th></tr></thead><tbody>'+filas.map(([k,f])=>'<tr><td>cliente-1042</td><td>'+k.slice(0,8)+'…</td><td>'+f.estado+'</td><td>'+f.cod+'</td></tr>').join('')+'</tbody></table>':'<p class="b16l1-vacio">La tabla quedó vacía: la clave se liberó.</p>');
+    $('#b16l1-cobros').innerHTML=r.cobros.length?'<table><thead><tr><th>cobro</th><th>referencia</th><th>monto</th></tr></thead><tbody>'+r.cobros.map(c=>'<tr><td>'+c+'</td><td>pedido-60234</td><td>90.80</td></tr>').join('')+'</tbody></table>':'<p class="b16l1-vacio">Ningún cobro.</p>';
+    const total=(r.cobros.length*90.80).toFixed(2);
+    const t=$('#b16l1-total'); t.textContent='A Renata se le cobró '+total+' USD ('+r.cobros.length+' cobro'+(r.cobros.length===1?'':'s')+').';
+    t.className='b16l1-total '+(r.cobros.length>1?'mal':'bien');
+    const ult=r.intentos[r.intentos.length-1];
+    let txt='<b>'+r.intentos.length+' intento'+(r.intentos.length===1?'':'s')+'</b>: '+r.intentos.map(i=>i.etiqueta).join(', ')+'. ';
+    if(r.cobros.length>1) txt+='Cada reintento sin clave llegó a la pasarela como un cobro nuevo: Renata pagó '+r.cobros.length+' veces un pedido de 90,80.';
+    else if(r.cobros.length===1&&ult.etiqueta.indexOf('409')===0) txt+='La comprobación del estado evitó el segundo cobro, pero la app recibió un error aunque Renata sí pagó.';
+    else if(r.cobros.length===1&&ult.clase==='rep') txt+='El reintento recibió la misma respuesta guardada: para la app, es como si el primer intento hubiera llegado.';
+    else if(r.cobros.length===1&&ult.etiqueta==='201') txt+=r.conClave?'Un solo cobro: los reintentos llegaron a la pasarela con la misma clave derivada.':'Un solo cobro: esta vez la red no hizo daño.';
+    else if(r.cobros.length===1) txt+='Se cobró una vez, pero la app agotó sus 5 intentos sin saberlo: el pago queda por confirmar.';
+    else txt+='No se cobró nada: la app agotó sus intentos.';
+    if(modo==='p') txt+=' (Semilla '+(16+corrida)+'; «Pagar» prueba la siguiente.)';
+    $('#b16l1-out').innerHTML=txt;
+  }
+  function grupo(sel,cb){ $(sel).addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return; $(sel).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false')); cb(b.dataset.v); pintar();}); }
+  grupo('#b16l1-tramo',v=>{tramo=v;});
+  grupo('#b16l1-modo',v=>{modo=v;});
+  $('#b16l1-n').addEventListener('input',()=>{$('#b16l1-on').textContent=$('#b16l1-n').value;pintar();});
+  $('#b16l1-p').addEventListener('input',()=>{$('#b16l1-op').textContent=$('#b16l1-p').value+' %';pintar();});
+  $('#b16l1-clave').addEventListener('change',pintar);
+  $('#b16l1-pagar').addEventListener('click',()=>{ if(modo==='p') corrida++; pintar(); });
+  $('#b16l1-reini').addEventListener('click',()=>{ corrida=0; pintar(); });
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="16-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  // SHA-256 en JavaScript puro (FIPS 180-4), sobre UTF-8
+  const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  function sha256(texto){
+    const b=Array.from(new TextEncoder().encode(texto));
+    const largo=b.length*8; b.push(0x80); while(b.length%64!==56) b.push(0);
+    for(let i=7;i>=0;i--) b.push(Math.floor(largo/Math.pow(2,i*8))&255);
+    const H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const W=new Array(64); const r=(x,n)=>(x>>>n)|(x<<(32-n));
+    for(let o=0;o<b.length;o+=64){
+      for(let t=0;t<16;t++) W[t]=(b[o+4*t]<<24)|(b[o+4*t+1]<<16)|(b[o+4*t+2]<<8)|b[o+4*t+3];
+      for(let t=16;t<64;t++){const s0=r(W[t-15],7)^r(W[t-15],18)^(W[t-15]>>>3), s1=r(W[t-2],17)^r(W[t-2],19)^(W[t-2]>>>10); W[t]=(W[t-16]+s0+W[t-7]+s1)|0;}
+      let [a,bb,c,d,e,f,g,h]=H;
+      for(let t=0;t<64;t++){
+        const S1=r(e,6)^r(e,11)^r(e,25), ch=(e&f)^(~e&g), t1=(h+S1+ch+K[t]+W[t])|0;
+        const S0=r(a,2)^r(a,13)^r(a,22), mj=(a&bb)^(a&c)^(bb&c), t2=(S0+mj)|0;
+        h=g;g=f;f=e;e=(d+t1)|0;d=c;c=bb;bb=a;a=(t1+t2)|0;
+      }
+      H[0]=(H[0]+a)|0;H[1]=(H[1]+bb)|0;H[2]=(H[2]+c)|0;H[3]=(H[3]+d)|0;H[4]=(H[4]+e)|0;H[5]=(H[5]+f)|0;H[6]=(H[6]+g)|0;H[7]=(H[7]+h)|0;
+    }
+    return H.map(x=>(x>>>0).toString(16).padStart(8,'0')).join('');
+  }
+  function canonico(v){
+    if(Array.isArray(v)) return '['+v.map(canonico).join(',')+']';
+    if(v&&typeof v==='object') return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonico(v[k])).join(',')+'}';
+    return JSON.stringify(v);
+  }
+  const R1='/api/v1/pedidos/60234/pagos';
+  const PRIMERA='{"metodo": "tarjeta", "importe": {"monto": "90.80", "moneda": "USD"}}';
+  const VAR={
+    igual:{ruta:R1,cuerpo:PRIMERA},
+    orden:{ruta:R1,cuerpo:'{"importe": {"moneda": "USD", "monto": "90.80"}, "metodo": "tarjeta"}'},
+    espacios:{ruta:R1,cuerpo:'{\n  "metodo" :"tarjeta",\n  "importe":{ "monto":"90.80","moneda":"USD" }\n}'},
+    metodo:{ruta:R1,cuerpo:'{"metodo": "billetera", "importe": {"monto": "90.80", "moneda": "USD"}}'},
+    monto:{ruta:R1,cuerpo:'{"metodo": "tarjeta", "importe": {"monto": "90.81", "moneda": "USD"}}'},
+    pedido:{ruta:'/api/v1/pedidos/59521/pagos',cuerpo:PRIMERA}
+  };
+  let variante='igual', estado='terminada';
+  const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  function marcar(h,otra){ let o=''; for(let i=0;i<h.length;i++) o+=h[i]===otra[i]?h[i]:'<span class="d">'+h[i]+'</span>'; return o; }
+  function pintar(){
+    const v=VAR[variante];
+    const k1=canonico(JSON.parse(PRIMERA)), k2=canonico(JSON.parse(v.cuerpo));
+    const h1=sha256('POST '+R1+'\n'+k1), h2=sha256('POST '+v.ruta+'\n'+k2);
+    $('#b16l2-c1').textContent='POST '+R1+'\n'+PRIMERA;
+    $('#b16l2-c2').textContent='POST '+v.ruta+'\n'+v.cuerpo;
+    $('#b16l2-k1').textContent=k1; $('#b16l2-k2').textContent=k2;
+    $('#b16l2-h1').innerHTML=marcar(h1,h2); $('#b16l2-h2').innerHTML=marcar(h2,h1);
+    let dif=0; for(let i=0;i<64;i++) if(h1[i]!==h2[i]) dif++;
+    const resp=$('#b16l2-resp'); let txt;
+    if(h1!==h2){
+      resp.className='b16l2-resp malr';
+      resp.innerHTML='<b>422 Unprocessable Content</b>\n{"error": {"codigo": "clave-reutilizada", "mensaje": "Esta clave de idempotencia ya se usó con otra petición."}, "traceId": "3b7c19e2a40d5f68"}';
+      txt='Las huellas difieren en '+dif+' de 64 caracteres: un cambio mínimo en '+(variante==='pedido'?'la ruta':'el cuerpo')+' cambia todo el hash. El servidor no adivina: la misma clave con otra petición es un error del cliente, y responde 422'+(estado==='en-proceso'?', aunque la primera todavía se esté procesando.':'.');
+    } else if(estado==='en-proceso'){
+      resp.className='b16l2-resp malr';
+      resp.innerHTML='<b>409 Conflict</b>\nRetry-After: 1\n{"error": {"codigo": "peticion-en-curso", "mensaje": "Hay otra petición con esta clave en curso. Reintenta en un momento."}, "traceId": "c51e08a97d2f3b46"}';
+      txt='Las huellas coinciden, pero la primera petición sigue en proceso: el servidor no puede repetir una respuesta que todavía no tiene, ni ejecutar la operación otra vez. Responde 409 con Retry-After, y el cliente vuelve a probar en un segundo.';
+    } else {
+      resp.className='b16l2-resp bien';
+      resp.innerHTML='<b>201 Created</b>\nLocation: /api/v1/pedidos/60234/pagos/61562\nIdempotent-Replayed: true\n{"data": {"pagoId": 61562, "pedidoId": 60234, "metodo": "tarjeta", "importe": {"monto": "90.80", "moneda": "USD"}, "estado": "aprobado", …}}';
+      txt='Las huellas coinciden'+(variante==='igual'?'':(variante==='orden'?', aunque los campos llegaron en otro orden':', aunque el texto tenía otros espacios y saltos de línea'))+': el JSON canónico es el mismo. El servidor repite la respuesta guardada, sin cobrar otra vez.';
+    }
+    $('#b16l2-out').innerHTML=txt;
+  }
+  function grupo(sel,cb){ $(sel).addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return; $(sel).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false')); cb(b.dataset.v); pintar();}); }
+  grupo('#b16l2-var',v=>{variante=v;});
+  grupo('#b16l2-est',v=>{estado=v;});
+  pintar();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arquitecturas del dominio · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="centradas-en-el-dominio">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 05 DE 25</span><h1>Arquitecturas centradas en el dominio</h1><p class="lede">Tienda Ejemplo quiere que sus clientas puedan cancelar un pedido. La regla es corta: se cancela un pedido creado o pagado, y si estaba pagado se devuelve el dinero. Lo difícil es dónde ponerla para que no quede enterrada entre las rutas y el SQL. Este capítulo agrega «cancelar pedido» al servicio de Diego Paz cuatro veces: todo junto en el manejador, con arquitectura limpia, con arquitectura hexagonal y con Vertical Slice, y cuenta los archivos que toca cada una. Después, el diseño guiado por el dominio (DDD) le pone nombre a lo que hay en el centro: lenguaje ubicuo, contextos delimitados, entidades, objetos de valor, agregados y repositorios.</p></header>
+<section><h2>El problema: el negocio enterrado entre el framework y la base de datos</h2><div class="prose"><p>Renata Ortiz hizo un pedido nuevo por la app el 3 de noviembre de 2026: el 60234, una «Cafetera modelo A» (22,90) y una «Olla modelo E» (67,90), 90,80 USD en total. La tarjeta fue rechazada, pagó con la billetera y, siete minutos después, se arrepintió. Tienda Ejemplo no tenía cómo cancelar un pedido desde la API, y Diego Paz recibe el pedido de agregarlo. La regla de negocio cabe en dos líneas: <b>se cancela un pedido <code>creado</code> o <code>pagado</code>; si estaba pagado, se reembolsa el total</b>. Un pedido <code>enviado</code> o <code>entregado</code>, como el 59521, ya no se cancela: corresponde una devolución.</p><p>La forma más rápida de escribirlo es la que sale primero: un manejador que lee la ruta, consulta la base, revisa el estado, actualiza y responde. En el proyecto está en <code>cap05_centradas_en_el_dominio/acoplado.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def manejar(con, metodo, ruta, ahora):</span>
+<span class="ln">    m = re.match(r"^/api/v1/pedidos/(\d+)/cancelaciones$", ruta)</span>
+<span class="ln">    ...</span>
+<span class="ln">    fila = con.execute("SELECT estado FROM pedidos WHERE pedido_id = ?", (int(m.group(1)),)).fetchone()</span>
+<span class="ln">    ...</span>
+<span class="ln">    if fila["estado"] not in ("creado", "pagado"):    # &lt;- la regla de negocio, entre el SQL y el JSON</span>
+<span class="ln">        return 409, {"error": {"codigo": "pedido-no-cancelable", ...}, "traceId": "-"}</span>
+<span class="ln">    con.execute("UPDATE pedidos SET estado = 'cancelado', cancelado_en = ? WHERE pedido_id = ?", ...)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Funciona, y las pruebas con base de datos pasan. Pero la regla, que es lo único que le importa a la tienda, está <b>enterrada</b>: rodeada de la expresión regular de la ruta, del SQL y del JSON.</p></div><div class="analogia"><b>Imagínalo así</b><p>Imagina una receta de cocina escrita en los márgenes de la factura del proveedor de harina, mezclada con el número de pedido, la dirección de entrega y el precio por kilo. La receta está ahí, pero para leerla hay que esquivar todo lo demás; si cambias de proveedor, tiras la factura y la receta se va con ella; y si otro cocinero la necesita, la copia a mano con los errores incluidos. Las arquitecturas de este capítulo pasan la receta a su propia tarjeta.</p></div><div class="prose"><p>Las consecuencias son concretas. <b>Para probar la regla hace falta una base de datos</b>: no hay forma de preguntarle al código «¿un pedido entregado se puede cancelar?» sin crear tablas y filas. <b>Cambiar de base obliga a tocar la regla</b>, porque viven en la misma función. Y si mañana la cancelación llega por otro camino (una tarea programada que cancela los pedidos sin pagar después de una hora, o un empleado desde la línea de comandos), la regla se <b>copia</b>, y dos copias de una regla terminan diciendo cosas distintas.</p></div><figure class="fig fig-esquema" id="05-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="La regla enterrada y la regla en el centro. A la izquierda, una sola caja manejar() con cuatro franjas apiladas: la ruta con su expresión regular, el SQL con SELECT y UPDATE, la regla creado o pagado en color, y el JSON. Tres flechas de afuera apuntan a la caja entera: HTTP, SQLite y una tarea programada que copia la regla. A la derecha, la misma regla sola en un círculo central, Pedido.cancelar(), rodeada por un anillo con HTTP, la terminal, SQLite y la memoria, con flechas que apuntan hacia el centro. Debajo, cómo se prueba la regla en cada lado: con una base de datos, o con un objeto en milisegundos.">
+<defs><marker id="f05d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f05d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f05d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f05d1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f05d1-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f05d1-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f05d1-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="10" y="10" width="430" height="400" rx="12" class="caja" style="fill-opacity:.4"/>
+<text x="225" y="36" class="t t-b" text-anchor="middle">Antes: acoplado.py</text>
+<rect x="460" y="10" width="430" height="400" rx="12" class="caja" style="fill-opacity:.4"/>
+<text x="675" y="36" class="t t-b" text-anchor="middle">Después: la regla en el centro</text>
+<rect x="150" y="70" width="190" height="236" rx="10" class="caja"/>
+<text x="245" y="92" class="t t-b t-mono" text-anchor="middle">manejar()</text>
+<rect x="164" y="104" width="162" height="32" rx="6" class="caja" style="fill:var(--paper)"/>
+<text x="245" y="125" class="t t-s t-mono" text-anchor="middle">ruta: re.match(…)</text>
+<rect x="164" y="143" width="162" height="32" rx="6" class="c-red"/>
+<text x="245" y="164" class="t t-s t-mono" text-anchor="middle">SQL: SELECT estado</text>
+<rect x="164" y="182" width="162" height="32" rx="6" class="c-apl"/>
+<text x="245" y="203" class="t t-s t-mono" text-anchor="middle">regla: creado o pagado</text>
+<rect x="164" y="221" width="162" height="32" rx="6" class="c-red"/>
+<text x="245" y="242" class="t t-s t-mono" text-anchor="middle">SQL: UPDATE pedidos</text>
+<rect x="164" y="260" width="162" height="32" rx="6" class="caja" style="fill:var(--paper)"/>
+<text x="245" y="281" class="t t-s t-mono" text-anchor="middle">JSON: {&quot;data&quot;: …}</text>
+<path d="M74 120H146" class="ln" marker-end="url(#f05d1-a)"/>
+<text x="22" y="114" class="t t-s t-b" text-anchor="start">HTTP</text>
+<path d="M74 200H146" class="ln" marker-end="url(#f05d1-a)"/>
+<text x="22" y="194" class="t t-s t-b" text-anchor="start">SQLite</text>
+<path d="M74 280H146" class="ln" marker-end="url(#f05d1-a)"/>
+<text x="22" y="274" class="t t-s t-b" text-anchor="start">tarea programada</text>
+<text x="22" y="296" class="t t-xs k-warm" text-anchor="start">(copia la regla)</text>
+<text x="225" y="344" class="t t-s k-warm" text-anchor="middle">para probar la regla:</text>
+<text x="225" y="362" class="t t-s k-warm" text-anchor="middle">una base de datos con tablas y filas</text>
+<circle cx="675" cy="190" r="120" class="caja" style="fill:var(--paper)"/>
+<circle cx="675" cy="190" r="58" class="c-apl"/>
+<text x="675" y="186" class="t t-b" text-anchor="middle">Pedido</text>
+<text x="675" y="204" class="t t-s t-mono" text-anchor="middle">.cancelar()</text>
+<text x="675.0" y="98.0" class="t t-s t-b" text-anchor="middle">HTTP</text>
+<path d="M675 110L675 126" class="ln s-apl" marker-end="url(#f05d1-p)"/>
+<text x="767.0" y="194.0" class="t t-s t-b" text-anchor="middle">SQLite</text>
+<path d="M755 212L739 212" class="ln s-apl" marker-end="url(#f05d1-p)"/>
+<text x="675.0" y="292.0" class="t t-s t-b" text-anchor="middle">memoria</text>
+<path d="M675 270L675 254" class="ln s-apl" marker-end="url(#f05d1-p)"/>
+<text x="583.0" y="194.0" class="t t-s t-b" text-anchor="middle">terminal</text>
+<path d="M595 212L611 212" class="ln s-apl" marker-end="url(#f05d1-p)"/>
+<text x="675" y="344" class="t t-s k-enl" text-anchor="middle">para probar la regla:</text>
+<text x="675" y="362" class="t t-s k-enl" text-anchor="middle">un objeto, en milisegundos</text>
+</svg></div><figcaption><b>La regla enterrada y la regla en el centro.</b> A la izquierda, una sola caja larga, «manejar()», con cuatro franjas apiladas: la ruta (expresión regular), el SQL (<code>SELECT</code>, <code>UPDATE</code>), la regla (en color: «creado o pagado») y el JSON; tres flechas de afuera apuntan a la caja entera: «HTTP», «SQLite» y «una tarea programada (copia la regla)». A la derecha, la misma regla sola en un círculo central, «Pedido.cancelar()», rodeada por un anillo con HTTP, la terminal, SQLite y la memoria, todos con flechas que apuntan hacia el centro. Debajo de cada lado, cómo se prueba la regla: «con una base de datos» y «con un objeto, en milisegundos».</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Intenta probar la regla sin base de datos</h3></div><p>Vas a correr una prueba que falla a propósito y ver por qué. Necesitas <code>pedidos-ejemplo</code> con su entorno virtual, como en el capítulo 1. Desde la raíz del proyecto:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>.venv\Scripts\activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap05_centradas_en_el_dominio/rojo_regla_sin_base.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap05_centradas_en_el_dominio/rojo_regla_sin_base.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee el nombre de la prueba que falla y la última línea del error.</span></li><li><span>Abre <code>rojo_regla_sin_base.py</code> y compara las dos pruebas: qué le pasa cada una al código que prueba.</span></li></ol><p><b>Qué observar:</b> el resultado es <code>1 failed, 1 passed</code>. Falla <code>test_la_regla_acoplada_sin_base</code> con <code>AttributeError: 'NoneType' object has no attribute 'execute'</code>: para llegar a la regla de <code>acoplado.py</code> hay que pasar por el SQL. Pasa <code>test_la_regla_del_dominio_sin_base</code>, que crea un <code>Pedido</code> entregado y le pide <code>cancelar()</code>: la misma regla, en el centro, se prueba sin base, sin HTTP y en milisegundos. Es la diferencia que el resto del capítulo construye.</p></div></section>
+<section><h2>Arquitectura limpia y la regla de dependencia</h2><div class="prose"><p>En las capas del capítulo 4, el negocio dependía de los datos: <code>negocio.py</code> importaba <code>datos.py</code>. Parece natural (para decidir hay que leer), pero tiene una consecuencia: lo más importante del sistema depende de lo más cambiante. Robert C. Martin juntó en agosto de 2012, en el artículo «The Clean Architecture», varias propuestas de la década anterior que daban vuelta esa flecha (entre ellas la arquitectura hexagonal de Alistair Cockburn y la <b>arquitectura cebolla</b>, <i>onion architecture</i>, que Jeffrey Palermo publicó en 2008), y en 2017 lo desarrolló en un libro.</p><p>La <b>arquitectura limpia</b> (<i>clean architecture</i>) dibuja el sistema como círculos concéntricos:</p><ul><li><b>Entidades</b> (<i>entities</i>), en el centro: las reglas de negocio más generales. Aquí, el <code>Pedido</code> y su método <code>cancelar()</code>.</li><li><b>Casos de uso</b> (<i>use cases</i>): lo que la aplicación hace, paso a paso. <code>CancelarPedido</code>: buscar el pedido, cancelarlo, guardarlo.</li><li><b>Adaptadores de interfaz</b> (<i>interface adapters</i>): traducen entre los casos de uso y el mundo. El controlador HTTP, el presentador que arma el JSON, el repositorio que habla SQL.</li><li><b>Frameworks y controladores</b> (<i>frameworks and drivers</i>), afuera: el servidor web, la base de datos, las bibliotecas.</li></ul><p>Y una sola ley, la <b>regla de dependencia</b> (<i>dependency rule</i>): <b>las dependencias del código fuente solo apuntan hacia adentro</b>. Un círculo interior no nombra nada de uno exterior: ni una clase, ni una función, ni una tabla.</p></div><figure class="fig fig-capas" id="05-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:760px" role="img" aria-label="Los círculos de la arquitectura limpia con los archivos del proyecto. Cuatro círculos concéntricos. En el centro, Entidades: entidades.py, Pedido.cancelar(). Luego Casos de uso: casos_de_uso.py, CancelarPedido y la interfaz RepositorioPedidos. Luego Adaptadores: adaptadores.py, el controlador, el presentador y RepositorioSQLite. Afuera, la raíz y los frameworks: principal.py, SQLite y HTTP. Las flechas de importación cruzan los anillos de afuera hacia adentro. Una flecha punteada sale de RepositorioSQLite hacia la interfaz del caso de uso con el rótulo implementa.">
+<defs><marker id="f05d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f05d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f05d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f05d2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f05d2-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f05d2-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f05d2-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<circle cx="300" cy="220" r="205" class="d-inet"/>
+<circle cx="300" cy="220" r="155" class="c-red"/>
+<circle cx="300" cy="220" r="105" class="c-tra"/>
+<circle cx="300" cy="220" r="55" class="c-apl"/>
+<text x="300" y="216" class="t t-b" text-anchor="middle">Entidades</text>
+<text x="300" y="232" class="t t-xs t-mono" text-anchor="middle">Pedido.cancelar()</text>
+<text x="300" y="144" class="t t-s t-b" text-anchor="middle">Casos de uso</text>
+<text x="300" y="158" class="t t-xs t-mono" text-anchor="middle">CancelarPedido</text>
+<text x="300" y="94" class="t t-s t-b" text-anchor="middle">Adaptadores</text>
+<text x="300" y="108" class="t t-xs t-mono" text-anchor="middle">Controlador · RepositorioSQLite</text>
+<text x="300" y="42" class="t t-s t-b" text-anchor="middle">Raíz y frameworks</text>
+<text x="300" y="56" class="t t-xs t-mono" text-anchor="middle">principal.py · SQLite · HTTP</text>
+<path d="M300 416V380" class="ln" marker-end="url(#f05d2-a)"/>
+<text x="308" y="402.0" class="t t-xs t-m" text-anchor="start">importa</text>
+<path d="M300 366V330" class="ln" marker-end="url(#f05d2-a)"/>
+<text x="308" y="352.0" class="t t-xs t-m" text-anchor="start">importa</text>
+<path d="M300 316V280" class="ln" marker-end="url(#f05d2-a)"/>
+<text x="308" y="302.0" class="t t-xs t-m" text-anchor="start">importa</text>
+<rect x="140" y="284" width="130" height="26" rx="6" class="caja"/>
+<text x="205" y="301" class="t t-xs t-mono" text-anchor="middle">RepositorioPedidos</text>
+<text x="205" y="278" class="t t-xs t-m" text-anchor="middle">interfaz (Protocol)</text>
+<path d="M150 370Q150 340 175 312" class="ln s-tra ln-d" marker-end="url(#f05d2-v)"/>
+<text x="84" y="386" class="t t-xs t-b" text-anchor="start">RepositorioSQLite implementa</text>
+<rect x="560" y="40" width="320" height="360" rx="12" class="caja" style="fill-opacity:.4"/>
+<text x="720" y="66" class="t t-s t-b" text-anchor="middle">En cap05_centradas_en_el_dominio/limpia/</text>
+<rect x="576" y="82" width="12" height="12" rx="2" class="c-apl"/>
+<text x="596" y="93" class="t t-s t-b t-mono" text-anchor="start">entidades.py</text>
+<text x="596" y="111" class="t t-s t-m" text-anchor="start">Pedido, Linea, la regla</text>
+<rect x="576" y="126" width="12" height="12" rx="2" class="c-tra"/>
+<text x="596" y="137" class="t t-s t-b t-mono" text-anchor="start">casos_de_uso.py</text>
+<text x="596" y="155" class="t t-s t-m" text-anchor="start">ConsultarPedido, CancelarPedido,</text>
+<text x="596" y="181" class="t t-s t-m" text-anchor="start">interfaz RepositorioPedidos</text>
+<rect x="576" y="196" width="12" height="12" rx="2" class="c-red"/>
+<text x="596" y="207" class="t t-s t-b t-mono" text-anchor="start">adaptadores.py</text>
+<text x="596" y="225" class="t t-s t-m" text-anchor="start">Controlador, presentador,</text>
+<text x="596" y="251" class="t t-s t-m" text-anchor="start">RepositorioSQLite</text>
+<rect x="576" y="266" width="12" height="12" rx="2" class="d-inet"/>
+<text x="596" y="277" class="t t-s t-b t-mono" text-anchor="start">principal.py</text>
+<text x="596" y="295" class="t t-s t-m" text-anchor="start">arma todo: la raíz</text>
+<text x="720" y="330" class="t t-s t-b" text-anchor="middle">Regla de dependencia:</text>
+<text x="720" y="348" class="t t-s t-b" text-anchor="middle">las flechas solo apuntan hacia adentro</text>
+<text x="720" y="374" class="t t-xs t-mono" text-anchor="middle">python -m cap05_centradas_en_el_dominio.regla</text>
+</svg></div><figcaption><b>Los círculos de la arquitectura limpia, con los archivos del proyecto.</b> Cuatro círculos concéntricos. En el centro, en color, «Entidades: <code>entidades.py</code> · Pedido.cancelar()». Luego «Casos de uso: <code>casos_de_uso.py</code> · CancelarPedido, y la interfaz RepositorioPedidos». Luego «Adaptadores: <code>adaptadores.py</code> · Controlador, presentador, RepositorioSQLite». Afuera, «Raíz y frameworks: <code>principal.py</code>, SQLite, HTTP». Cuatro flechas gruesas cruzan los anillos de afuera hacia adentro, rotuladas «importa». Una flecha punteada sale del repositorio SQLite hacia la interfaz del caso de uso con el rótulo «implementa»: así el caso de uso usa la base sin depender de ella.</figcaption></figure><div class="prose"><p>El truco para respetar la regla es el que Ingeniería de software llama <b>principio de inversión de dependencias</b>, la D de SOLID (<a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/04-codigo-limpio.html" target="_blank" rel="noopener">cap. 4</a>): el caso de uso necesita guardar, pero no importa el repositorio SQLite; <b>declara la interfaz que necesita</b> y un adaptador de afuera la implementa:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class RepositorioPedidos(Protocol):            # la declara el caso de uso, adentro</span>
+<span class="ln">    def buscar(self, pedido_id: int) -&gt; Pedido | None: ...</span>
+<span class="ln">    def guardar(self, pedido: Pedido) -&gt; None: ...</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class CancelarPedido:</span>
+<span class="ln">    def __init__(self, repositorio: RepositorioPedidos, ahora: Callable[[], datetime]) -&gt; None:</span>
+<span class="ln">        self.repositorio = repositorio</span>
+<span class="ln">        self.ahora = ahora</span>
+<span class="ln"></span>
+<span class="ln">    def ejecutar(self, pedido_id: int) -&gt; tuple[Pedido, Decimal | None]:</span>
+<span class="ln">        pedido = ConsultarPedido(self.repositorio).ejecutar(pedido_id)</span>
+<span class="ln">        reembolso = pedido.cancelar(self.ahora())     # la regla vive en la entidad</span>
+<span class="ln">        self.repositorio.guardar(pedido)</span>
+<span class="ln">        return pedido, reembolso</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>¿Quién le entrega al caso de uso el repositorio de verdad? La <b>raíz de composición</b> (<i>composition root</i>), el único lugar que conoce todas las piezas: en el proyecto, <code>limpia/principal.py</code>, de cuatro líneas. Es la inyección de dependencias por el constructor de <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/06-patrones-de-comportamiento.html" target="_blank" rel="noopener">Ingeniería de software, cap. 6</a>, usada como herramienta de arquitectura. Con un <code>Protocol</code> de Python la interfaz no obliga a heredar de nada: cualquier objeto con <code>buscar</code> y <code>guardar</code> sirve, lo que en Python se llama tipado estructural.</p><p>La versión del proyecto es deliberadamente <b>básica</b>: cuatro archivos, uno por círculo, con el controlador, el presentador y el repositorio juntos en <code>adaptadores.py</code>. En un proyecto que crece, cada anillo se vuelve una carpeta; la regla es la misma. Y la regla se puede revisar con un programa, como las fronteras del capítulo 4: <code>python -m cap05_centradas_en_el_dominio.regla</code> asigna cada archivo a su anillo y falla si una flecha apunta hacia afuera.</p></div></section>
+<section><h2>Hexagonal: puertos y adaptadores</h2><div class="prose"><p>Alistair Cockburn publicó en 2005 «Hexagonal architecture», con un nombre alternativo que explica mejor la idea: <b>puertos y adaptadores</b> (<i>ports and adapters</i>). Su punto de partida fue una asimetría que le molestaba en los dibujos de capas: la interfaz de usuario arriba y la base abajo, como si fueran cosas distintas. Para Cockburn son lo mismo: <b>cosas de afuera que hablan con la aplicación</b>. Unas la manejan (una persona en el navegador, una prueba automática, un programa de la línea de comandos) y otras son manejadas por ella (la base de datos, el reloj, la pasarela de pagos).</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un cargador de viaje. El aparato (tu teléfono) tiene un solo enchufe, siempre el mismo: ese es el puerto. En cada país cambias el adaptador para la pared, y el teléfono ni se entera de si está en Quito o en Madrid. Si mañana inventan otro tipo de pared, se fabrica otro adaptador; el teléfono no se rediseña.</p></div><div class="prose"><p>En la <b>arquitectura hexagonal</b> (<i>hexagonal architecture</i>), la aplicación es el hexágono. Sus bordes son <b>puertos</b> (<i>ports</i>): interfaces que define el propio hexágono, en su idioma. Hay dos clases:</p><ul><li><b>Puertos de entrada</b> o <b>primarios</b> (<i>driving ports</i>): lo que la aplicación ofrece. En el proyecto, <code>ConsultarPedido</code> y <code>CancelarPedido</code>.</li><li><b>Puertos de salida</b> o <b>secundarios</b> (<i>driven ports</i>): lo que la aplicación necesita del mundo. <code>RepositorioPedidos</code> y <code>Reloj</code>.</li></ul><p>Afuera están los <b>adaptadores</b> (<i>adapters</i>), que traducen entre una tecnología y un puerto. El proyecto tiene dos adaptadores de entrada (<code>http.py</code>, que entiende rutas y JSON, y <code>cli.py</code>, que entiende argumentos de la terminal) y tres de salida (<code>sqlite.py</code>, <code>memoria.py</code> y <code>reloj.py</code>). La forma de hexágono no significa nada en especial: Cockburn quería una figura con lados suficientes para dibujar varios puertos sin que pareciera un diagrama de capas.</p></div><figure class="fig fig-arquitectura" id="05-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 460" style="min-width:780px" role="img" aria-label="El servicio de pedidos como hexágono. En el centro, un hexágono con el dominio adentro (Pedido, Dinero, PedidoCancelado) y la aplicación alrededor (ServicioPedidos). En el borde izquierdo, dos puertos de entrada: ConsultarPedido y CancelarPedido. En el borde derecho, dos puertos de salida: RepositorioPedidos y Reloj. A la izquierda, afuera, los adaptadores que manejan la aplicación: HTTP con POST /api/v1/pedidos/{pedidoId}/cancelaciones y la línea de comandos. A la derecha, los adaptadores manejados: SQLite y memoria enchufados por turno en RepositorioPedidos, y el reloj del sistema y el reloj fijo en Reloj; sus flechas de dependencia apuntan hacia el hexágono. Abajo, la raíz de composición elige qué adaptador va en cada puerto.">
+<defs><marker id="f05d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f05d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f05d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f05d3-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f05d3-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f05d3-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f05d3-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<polygon points="615,210 532,353 368,353 285,210 367,67 532,67" class="c-tra"/>
+<polygon points="532,210 491,281 409,281 368,210 409,139 491,139" class="c-apl"/>
+<text x="450" y="186" class="t t-xs t-m" text-anchor="middle">DOMINIO</text>
+<text x="450" y="204" class="t t-s t-b" text-anchor="middle">Pedido · Dinero</text>
+<text x="450" y="222" class="t t-s t-b" text-anchor="middle">PedidoCancelado</text>
+<text x="450" y="106" class="t t-xs t-m" text-anchor="middle">APLICACIÓN</text>
+<text x="450" y="122" class="t t-s t-b t-mono" text-anchor="middle">ServicioPedidos</text>
+<text x="450" y="322" class="t t-xs t-mono" text-anchor="middle">puertos/  ·  aplicacion/  ·  dominio/</text>
+<rect x="292" y="147" width="112" height="26" rx="5" class="c-enl"/>
+<text x="348" y="164" class="t t-xs t-mono" text-anchor="middle">ConsultarPedido</text>
+<rect x="292" y="237" width="112" height="26" rx="5" class="c-enl"/>
+<text x="348" y="254" class="t t-xs t-mono" text-anchor="middle">CancelarPedido</text>
+<rect x="496" y="147" width="118" height="26" rx="5" class="c-enl"/>
+<text x="555" y="164" class="t t-xs t-mono" text-anchor="middle">RepositorioPedidos</text>
+<rect x="496" y="237" width="118" height="26" rx="5" class="c-enl"/>
+<text x="555" y="254" class="t t-xs t-mono" text-anchor="middle">Reloj</text>
+<text x="348" y="288" class="t t-xs k-enl" text-anchor="middle">PUERTOS DE ENTRADA</text>
+<text x="555" y="288" class="t t-xs k-enl" text-anchor="middle">PUERTOS DE SALIDA</text>
+<rect x="14" y="120" width="200" height="58" rx="8" class="c-apl"/>
+<text x="114" y="142" class="t t-b" text-anchor="middle">HTTP</text>
+<text x="114" y="160" class="t t-xs t-mono" text-anchor="middle">POST …/cancelaciones</text>
+<rect x="14" y="220" width="200" height="58" rx="8" class="c-apl"/>
+<text x="114" y="242" class="t t-b" text-anchor="middle">Línea de comandos</text>
+<text x="114" y="260" class="t t-xs t-mono" text-anchor="middle">cli.py</text>
+<path d="M214 150L288 160" class="ln" marker-end="url(#f05d3-a)"/>
+<path d="M214 248L288 250" class="ln" marker-end="url(#f05d3-a)"/>
+<text x="60" y="104" class="t t-xs t-m" text-anchor="start">ADAPTADORES QUE MANEJAN</text>
+<rect x="690" y="92" width="196" height="40" rx="8" class="c-red"/>
+<text x="788" y="117" class="t t-s t-b" text-anchor="middle">SQLite  (sqlite.py)</text>
+<rect x="690" y="140" width="196" height="40" rx="8" class="c-red" style="stroke-dasharray:5 4"/>
+<text x="788" y="165" class="t t-s t-b" text-anchor="middle">memoria  (memoria.py)</text>
+<rect x="690" y="232" width="196" height="40" rx="8" class="c-red"/>
+<text x="788" y="257" class="t t-s t-b" text-anchor="middle">reloj del sistema</text>
+<rect x="690" y="280" width="196" height="40" rx="8" class="c-red" style="stroke-dasharray:5 4"/>
+<text x="788" y="305" class="t t-s t-b" text-anchor="middle">reloj fijo (pruebas)</text>
+<path d="M688 120L618 160" class="ln s-red" marker-end="url(#f05d3-b)"/>
+<path d="M688 160L618 164" class="ln s-red ln-d" marker-end="url(#f05d3-b)"/>
+<path d="M688 252L618 250" class="ln s-red" marker-end="url(#f05d3-b)"/>
+<path d="M688 300L618 254" class="ln s-red ln-d" marker-end="url(#f05d3-b)"/>
+<text x="700" y="82" class="t t-xs t-m" text-anchor="start">ADAPTADORES MANEJADOS</text>
+<rect x="250" y="404" width="400" height="42" rx="8" class="d-inet"/>
+<text x="450" y="422" class="t t-s t-mono" text-anchor="middle">composicion.py: armar(&quot;sqlite&quot;) o armar(&quot;memoria&quot;)</text>
+<text x="450" y="438" class="t t-xs t-m" text-anchor="middle">la raíz elige qué adaptador va en cada puerto</text>
+</svg></div><figcaption><b>El servicio de pedidos como hexágono.</b> En el centro, un hexágono con dos zonas: adentro, «dominio» (Pedido, Dinero, PedidoCancelado) y alrededor «aplicación» (ServicioPedidos). En el borde izquierdo, dos puertos de entrada como ranuras: ConsultarPedido y CancelarPedido. En el borde derecho, dos puertos de salida: RepositorioPedidos y Reloj. A la izquierda, afuera, los adaptadores que manejan: HTTP (<code>POST /api/v1/pedidos/{pedidoId}/cancelaciones</code>) y la línea de comandos, con flechas hacia los puertos de entrada. A la derecha, los adaptadores manejados: SQLite y memoria, enchufados por turno en RepositorioPedidos, y el reloj del sistema y el reloj fijo en Reloj; sus flechas de dependencia apuntan hacia el hexágono, rotuladas «implementa». Abajo, la raíz de composición elige qué adaptador va en cada puerto.</figcaption></figure><div class="prose"><p>El puerto de salida del repositorio, en <code>hexagonal/puertos/salida.py</code>, y la raíz de composición que elige el adaptador:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class RepositorioPedidos(Protocol):</span>
+<span class="ln">    def buscar(self, pedido_id: int) -&gt; Pedido | None: ...</span>
+<span class="ln">    def guardar(self, pedido: Pedido) -&gt; None: ...</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def armar(repositorio: str = "sqlite", ahora: str = semilla.AHORA) -&gt; ServicioPedidos:</span>
+<span class="ln">    sqlite = RepositorioSQLite(semilla.conectar())</span>
+<span class="ln">    if repositorio == "sqlite":</span>
+<span class="ln">        elegido = sqlite</span>
+<span class="ln">    elif repositorio == "memoria":</span>
+<span class="ln">        elegido = RepositorioEnMemoria([sqlite.buscar(i) for i in (59521, semilla.PEDIDO_NUEVO)])</span>
+<span class="ln">    ...</span>
+<span class="ln">    return ServicioPedidos(elegido, RelojFijo(ahora))</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cambiar de base es cambiar una palabra en la raíz. Ni el dominio ni el servicio se enteran, y las pruebas lo demuestran: <code>test_dominio.py</code> corre las mismas pruebas con los dos adaptadores (un <i>fixture</i> de pytest con <code>params</code>), y las dos dan lo mismo. En el mundo real, el segundo adaptador sería PostgreSQL en lugar de SQLite, o una API de otra empresa en lugar de una tabla; lo que cambia es el adaptador.</p><p>La regla de dependencia de la arquitectura limpia vale igual aquí, y el revisor del proyecto encontró una violación real mientras se escribía este capítulo: la primera versión del adaptador de la línea de comandos importaba la raíz de composición para armarse el servicio, es decir, un adaptador dependía del anillo de más afuera. La corrección fue la de siempre: <code>cli.main()</code> recibe la función <code>armar</code> como parámetro, y es <code>__main__.py</code>, la raíz, quien se la pasa.</p><p>Limpia y hexagonal son, en el fondo, la misma idea con dos dibujos: el negocio en el centro, sin dependencias, y todo lo demás enchufado desde afuera. La limpia insiste en los anillos y en separar casos de uso de entidades; la hexagonal, en la simetría entre lo que maneja y lo que es manejado, y en tener varios adaptadores para un mismo puerto.</p></div><div class="lab" id="05-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Cambia el adaptador de la base de datos sin tocar el dominio</h3></div><p class="hint">Enchufa en el puerto RepositorioPedidos el adaptador de SQLite o el de memoria y cancela el pedido 60234, o intenta cancelar el 59521. El laboratorio muestra qué archivos cambiaron al pasar de un adaptador a otro y qué respondió el servicio. Activa la versión acoplada (el dominio importa <code>sqlite3</code>) y repite el cambio: mira cuántos archivos del dominio hay que tocar ahora y qué dice la revisión de la regla de dependencia.</p><style>
+[id="05-lab-2"] .ad-lienzo{border:1px solid var(--line);border-radius:10px;background:var(--card);overflow-x:auto}
+[id="05-lab-2"] .ad-lienzo svg{display:block;width:100%;min-width:540px;height:auto;font-family:var(--f-display)}
+[id="05-lab-2"] .ad-hex{fill:var(--c-tra-s);stroke:var(--c-tra);stroke-width:1.6}
+[id="05-lab-2"] .ad-dom{fill:var(--c-apl-s);stroke:var(--c-apl);stroke-width:1.6}
+[id="05-lab-2"] .ad-puerto{fill:var(--good-soft);stroke:var(--good);stroke-width:1.4}
+[id="05-lab-2"] .ad-adap{fill:var(--c-red-s);stroke:var(--c-red);stroke-width:1.4}
+[id="05-lab-2"] .ad-apag{fill:var(--paper);stroke:var(--line);stroke-width:1.2;stroke-dasharray:4 4}
+[id="05-lab-2"] .ad-t{fill:var(--ink);font-size:13px;font-weight:600}
+[id="05-lab-2"] .ad-ts{fill:var(--muted);font-size:11px;font-family:var(--f-mono)}
+[id="05-lab-2"] .ad-ln{stroke:var(--c-red);stroke-width:2;fill:none}
+[id="05-lab-2"] .ad-mal{stroke:var(--warm);stroke-width:2.6;fill:none;stroke-dasharray:6 4}
+[id="05-lab-2"] .ad-mal-t{fill:var(--warm);font-size:11px;font-weight:700}
+[id="05-lab-2"] .ad-salida{font-family:var(--f-mono);font-size:.84rem;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);border-radius:8px;padding:8px 10px;margin:0}
+</style>
+<p class="hint">Simulado con los mismos mensajes que imprime <code>python -m cap05_centradas_en_el_dominio.hexagonal</code>. Cada cambio de adaptador arranca una ejecución nueva, con la base recién cargada.</p>
+<div class="btns" id="ad-adaps" role="group" aria-label="Adaptador del puerto RepositorioPedidos">
+  <button type="button" data-r="sqlite" aria-pressed="true">Adaptador SQLite</button>
+  <button type="button" data-r="memoria" aria-pressed="false">Adaptador en memoria</button>
+</div>
+<div class="opciones"><label style="display:flex;gap:8px;align-items:center;grid-column:1/-1"><input type="checkbox" id="ad-acoplado"> Versión acoplada: el dominio importa sqlite3 y consulta la base él mismo</label></div>
+<div class="btns">
+  <button type="button" class="primary" id="ad-c60234">Cancelar el pedido 60234</button>
+  <button type="button" id="ad-c59521">Cancelar el pedido 59521</button>
+</div>
+<div class="ad-lienzo"><svg id="ad-svg" viewBox="0 0 600 250" role="img" aria-label="El hexágono con el dominio en el centro, el puerto RepositorioPedidos y el adaptador enchufado"></svg></div>
+<pre class="ad-salida" id="ad-salida" aria-live="polite"></pre>
+<div class="readout texto" id="ad-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Cancela un pedido con dos adaptadores distintos</h3></div><p>Vas a manejar el hexágono desde la terminal con dos bases distintas y a revisar la regla de dependencia. Desde la raíz de <code>pedidos-ejemplo</code>, con el entorno virtual activado:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap05_centradas_en_el_dominio.hexagonal cancelar 60234 60234 59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap05_centradas_en_el_dominio.hexagonal cancelar 60234 60234 59521 --repositorio memoria</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap05_centradas_en_el_dominio.regla</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara las dos primeras salidas línea por línea.</span></li><li><span>Fíjate en lo que pasa la segunda vez que se cancela el 60234 en la misma ejecución.</span></li><li><span>Abre <code>hexagonal/dominio/pedido.py</code>, agrega <code>import sqlite3</code> en la primera línea y vuelve a correr el tercer comando. Al terminar, borra esa línea.</span></li></ol><p><b>Qué observar:</b> las dos salidas son iguales salvo la primera línea, <code>Repositorio: sqlite (RepositorioSQLite)</code> contra <code>Repositorio: memoria (RepositorioEnMemoria)</code>: <code>Pedido 60234 cancelado el 2026-11-03T18:30:00-05:00</code> con <code>reembolso: 90.80 USD</code>, y después dos errores <code>pedido-no-cancelable</code>: el 60234 «está cancelado» (el adaptador guardó el cambio) y el 59521 «está entregado y ya no se puede cancelar; corresponde una devolución». La revisión dice <code>5 flechas revisadas, 0 problemas</code> para limpia y <code>22 flechas revisadas, 0 problemas</code> para hexagonal; con el <code>import sqlite3</code> en el dominio, aparece <code>PROBLEMA dominio/pedido.py (dominio) importa sqlite3: infraestructura en el centro</code> y el comando sale con código 1.</p></div></section>
+<section><h2>Vertical Slice (VSA): organizar por funcionalidad y no por capa</h2><div class="prose"><p>Las dos arquitecturas anteriores protegen muy bien el centro, y cobran por eso: una funcionalidad nueva atraviesa todos los anillos. Jimmy Bogard, que había trabajado años con capas y con arquitectura limpia, publicó en abril de 2018 «Vertical Slice Architecture» con la propuesta opuesta: en lugar de cortar el sistema en capas horizontales, cortarlo en <b>rebanadas verticales</b>, una por cada cosa que el sistema hace.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una torta de varios pisos se puede servir de dos maneras: piso por piso (todos reciben bizcocho, después todos reciben crema, después todos fruta) o por porciones, cada una con un poco de cada piso. Nadie pide «el piso de crema»; cada invitado quiere su porción completa. Las rebanadas de VSA son porciones: cada una trae su ruta, su regla, su consulta y su respuesta.</p></div><div class="prose"><p>En la <b>arquitectura de rebanadas verticales</b> (<i>Vertical Slice Architecture</i>, VSA), cada petición que el sistema atiende es una rebanada con todo lo que necesita, de la ruta a la base. La frase de Bogard lo resume: <b>minimizar el acoplamiento entre rebanadas y maximizarlo dentro de cada rebanada</b>. Cada rebanada decide cuánta estructura necesita: una consulta simple puede ser una función con SQL directo; una con muchas reglas puede tener adentro su pequeño modelo de dominio. En el proyecto, «cancelar pedido» es un archivo nuevo, <code>vsa/funcionalidades/cancelar_pedido.py</code>, y una línea en el registro de rutas:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">METODO, RUTA = "POST", r"/api/v1/pedidos/(\d+)/cancelaciones"</span>
+<span class="ln">CANCELABLES = ("creado", "pagado")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def manejar(con: sqlite3.Connection, pedido_id: int, ahora: str) -&gt; tuple[int, dict]:</span>
+<span class="ln">    fila = con.execute("SELECT estado FROM pedidos WHERE pedido_id = ?", (pedido_id,)).fetchone()</span>
+<span class="ln">    if fila is None:</span>
+<span class="ln">        return error(404, "pedido-no-encontrado", f"No existe el pedido {pedido_id}.")</span>
+<span class="ln">    if fila["estado"] not in CANCELABLES:</span>
+<span class="ln">        return error(409, "pedido-no-cancelable", ...)</span>
+<span class="ln">    ...</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>¿No es esto el <code>acoplado.py</code> del principio? Se parece, y la diferencia está en los bordes: la rebanada vive sola en su archivo, con su nombre, no comparte código con las demás salvo lo mínimo (<code>compartido.py</code> arma las respuestas), y se prueba como una unidad, de la ruta a la base. Lo que VSA deja abierto a propósito es la duplicación: si «devolver pedido» necesitara saber qué estados se cancelan, habría que decidir si se copia <code>CANCELABLES</code> o si se sube a un modelo compartido. VSA dice: que la decisión llegue cuando duela, no antes.</p></div><figure class="fig fig-esquema" id="05-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Capas contra rebanadas. Una cuadrícula con filas ruta, regla y acceso a datos, y columnas listar pedidos, ver un pedido y cancelar un pedido. A la izquierda, organizada por capas: cada fila es una carpeta y cancelar pinta una celda en cada fila, un cambio horizontal que toca tres carpetas. A la derecha, la misma cuadrícula cortada en columnas: cada columna es un archivo de vsa/funcionalidades, y cancelar es una columna nueva entera en color, más un punto en rutas.py. Debajo, la frase de Bogard: mínimo acoplamiento entre rebanadas, máximo dentro de cada una.">
+<defs><marker id="f05d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f05d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f05d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f05d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f05d4-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f05d4-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f05d4-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="225" y="30" class="t t-b" text-anchor="middle">Por capas: una carpeta por fila</text>
+<text x="160" y="60" class="t t-s t-b" text-anchor="middle">listar</text>
+<text x="260" y="60" class="t t-s t-b" text-anchor="middle">ver</text>
+<text x="360" y="60" class="t t-s t-b" text-anchor="middle">cancelar</text>
+<text x="90" y="98" class="t t-s t-b" text-anchor="end">ruta</text>
+<rect x="116" y="72" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="216" y="72" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="316" y="72" width="88" height="48" rx="6" class="c-apl"/>
+<text x="360" y="100" class="t t-xs t-b" text-anchor="middle">nuevo</text>
+<text x="90" y="162" class="t t-s t-b" text-anchor="end">regla</text>
+<rect x="116" y="136" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="216" y="136" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="316" y="136" width="88" height="48" rx="6" class="c-apl"/>
+<text x="360" y="164" class="t t-xs t-b" text-anchor="middle">nuevo</text>
+<text x="90" y="226" class="t t-s t-b" text-anchor="end">datos</text>
+<rect x="116" y="200" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="216" y="200" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="316" y="200" width="88" height="48" rx="6" class="c-apl"/>
+<text x="360" y="228" class="t t-xs t-b" text-anchor="middle">nuevo</text>
+<text x="675" y="30" class="t t-b" text-anchor="middle">Por rebanadas: un archivo por columna</text>
+<text x="610" y="60" class="t t-s t-b" text-anchor="middle">listar</text>
+<text x="710" y="60" class="t t-s t-b" text-anchor="middle">ver</text>
+<text x="810" y="60" class="t t-s t-b" text-anchor="middle">cancelar</text>
+<text x="540" y="98" class="t t-s t-b" text-anchor="end">ruta</text>
+<rect x="566" y="72" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="666" y="72" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="766" y="72" width="88" height="48" rx="6" class="c-apl"/>
+<text x="810" y="100" class="t t-xs t-b" text-anchor="middle">nuevo</text>
+<text x="540" y="162" class="t t-s t-b" text-anchor="end">regla</text>
+<rect x="566" y="136" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="666" y="136" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="766" y="136" width="88" height="48" rx="6" class="c-apl"/>
+<text x="810" y="164" class="t t-xs t-b" text-anchor="middle">nuevo</text>
+<text x="540" y="226" class="t t-s t-b" text-anchor="end">datos</text>
+<rect x="566" y="200" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="666" y="200" width="88" height="48" rx="6" class="caja" style="fill:var(--paper)"/>
+<rect x="766" y="200" width="88" height="48" rx="6" class="c-apl"/>
+<text x="810" y="228" class="t t-xs t-b" text-anchor="middle">nuevo</text>
+<rect x="108" y="66" width="312" height="60" rx="10" class="caja" style="fill:none;stroke-dasharray:5 4"/>
+<rect x="108" y="130" width="312" height="60" rx="10" class="caja" style="fill:none;stroke-dasharray:5 4"/>
+<rect x="108" y="194" width="312" height="60" rx="10" class="caja" style="fill:none;stroke-dasharray:5 4"/>
+<text x="225" y="284" class="t t-s k-warm" text-anchor="middle">«cancelar» toca una celda en cada carpeta:</text>
+<text x="225" y="302" class="t t-s k-warm" text-anchor="middle">3 carpetas, un cambio horizontal</text>
+<rect x="558" y="66" width="100" height="188" rx="10" class="caja" style="fill:none;stroke-dasharray:5 4"/>
+<rect x="658" y="66" width="100" height="188" rx="10" class="caja" style="fill:none;stroke-dasharray:5 4"/>
+<rect x="758" y="66" width="100" height="188" rx="10" class="caja" style="fill:none;stroke-dasharray:5 4"/>
+<rect x="758" y="66" width="100" height="188" rx="10" class="c-apl" style="fill:none;stroke-width:2.5"/>
+<text x="675" y="284" class="t t-s k-enl" text-anchor="middle">«cancelar» es una columna nueva:</text>
+<text x="675" y="302" class="t t-s k-enl" text-anchor="middle">cancelar_pedido.py + 1 línea en rutas.py</text>
+<rect x="150" y="340" width="600" height="40" rx="8" class="c-tra"/>
+<text x="450" y="365" class="t t-s" text-anchor="middle">«Minimizar el acoplamiento entre rebanadas y maximizarlo dentro de cada una» (Bogard, 2018)</text>
+</svg></div><figcaption><b>Capas contra rebanadas, con las funcionalidades del servicio.</b> Una cuadrícula. Las filas son las capas: ruta, regla, acceso a datos. Las columnas son las funcionalidades: listar pedidos, ver un pedido, cancelar un pedido. A la izquierda, en la organización por capas, cada fila es una carpeta y «cancelar» pinta una celda en cada fila: un cambio horizontal que toca tres carpetas. A la derecha, la misma cuadrícula cortada en columnas: cada columna es un archivo de <code>vsa/funcionalidades/</code>, y «cancelar» es una columna nueva entera, en color, más un punto en <code>rutas.py</code>. Debajo, la frase de Bogard: «mínimo acoplamiento entre rebanadas, máximo dentro de cada una».</figcaption></figure><div class="prose"><p>En el ecosistema de .NET, VSA suele armarse con un mediador: cada rebanada es un mensaje con su manejador, y el controlador solo envía el mensaje. En Python, una carpeta por funcionalidad con un registro de rutas alcanza, como en el proyecto. Muchos frameworks empujan en esa dirección sin llamarlo así: los <i>routers</i> de FastAPI, los <i>blueprints</i> de Flask y las rutas por archivo de Next.js agrupan por funcionalidad.</p></div><div class="lab" id="05-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Agregar «cancelar pedido» en las tres arquitecturas y contar los archivos que toca</h3></div><p class="hint">Elige una arquitectura (limpia, hexagonal o Vertical Slice) y toca «Agregar cancelar pedido». El árbol de archivos marca en verde los archivos nuevos y en ámbar los modificados, con lo que cambió en cada uno, y la lectura cuenta archivos nuevos, modificados y anillos o rebanadas que se cruzaron. Las listas son las mismas que imprime <code>python -m cap05_centradas_en_el_dominio.cambios</code>, y una prueba del proyecto comprueba que dicen la verdad. Compara después qué protege cada arquitectura a cambio de lo que cobra.</p><style>
+[id="05-lab-1"] .ca-arbol{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;font-family:var(--f-mono);font-size:.84rem;display:grid;gap:3px}
+[id="05-lab-1"] .ca-fila{display:grid;grid-template-columns:minmax(0,20em) minmax(0,1fr);gap:4px 12px;align-items:baseline;padding:3px 6px;border-radius:6px;border-left:4px solid transparent}
+[id="05-lab-1"] .ca-fila small{font-family:var(--f-body);color:var(--muted);font-size:.8rem}
+[id="05-lab-1"] .ca-fila.ca-n{background:var(--good-soft);border-left-color:var(--good)}
+[id="05-lab-1"] .ca-fila.ca-m{background:var(--warm-soft);border-left-color:var(--c-fis)}
+[id="05-lab-1"] .ca-fila.ca-oculta{display:none}
+[id="05-lab-1"] .ca-marca{font-weight:700;margin-right:6px}
+[id="05-lab-1"] .ca-barras{display:grid;gap:6px}
+[id="05-lab-1"] .ca-barra{display:grid;grid-template-columns:7.5em minmax(0,1fr) 2.5em;gap:8px;align-items:center;font:500 .85rem var(--f-display)}
+[id="05-lab-1"] .ca-barra i{display:block;height:14px;border-radius:5px;background:var(--line)}
+[id="05-lab-1"] .ca-barra.ca-sel i{background:var(--accent)}
+@media (max-width:520px){[id="05-lab-1"] .ca-fila{grid-template-columns:minmax(0,1fr)}}
+</style>
+<p class="hint">Las listas son las del proyecto: <code>python -m cap05_centradas_en_el_dominio.cambios</code>. Verde: archivo nuevo. Ámbar: archivo modificado.</p>
+<div class="btns" id="ca-arqs" role="group" aria-label="Arquitectura">
+  <button type="button" data-a="limpia" aria-pressed="true">Limpia básica</button>
+  <button type="button" data-a="hexagonal" aria-pressed="false">Hexagonal</button>
+  <button type="button" data-a="vsa" aria-pressed="false">Vertical Slice</button>
+</div>
+<div class="btns">
+  <button type="button" class="primary" id="ca-agregar">Agregar «cancelar pedido»</button>
+  <button type="button" id="ca-deshacer">Deshacer</button>
+</div>
+<div class="ca-arbol" id="ca-arbol" aria-live="polite"></div>
+<div class="ca-barras" id="ca-barras" aria-hidden="true"></div>
+<div class="readout texto" id="ca-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Cuenta los archivos que tocó «cancelar pedido»</h3></div><p>Vas a ver la lista de cambios de cada arquitectura y a comprobar que coincide con el código. Desde la raíz de <code>pedidos-ejemplo</code>, con el entorno virtual activado:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap05_centradas_en_el_dominio.cambios</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap05_centradas_en_el_dominio -k "cambios or conteos" -v</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap05_centradas_en_el_dominio</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota cuántos archivos nuevos y modificados tiene cada arquitectura.</span></li><li><span>Abre <code>vsa/funcionalidades/cancelar_pedido.py</code> y <code>hexagonal/dominio/pedido.py</code> y compara dónde está la regla en cada uno.</span></li><li><span>Lee en la salida de la segunda línea qué prueba compara la lista con el código.</span></li></ol><p><b>Qué observar:</b> limpia toca 4 archivos (0 nuevos, 4 modificados), hexagonal 9 (1 nuevo, 8 modificados) y VSA 2 (1 nuevo, 1 modificado). Las tres partían de un servicio que solo consultaba, así que en todas aparece <code>guardar()</code>. En VSA la regla está junto al SQL, en la rebanada; en hexagonal, en el agregado, sin SQL a la vista. <code>test_la_lista_de_cambios_dice_la_verdad</code> pasa en las tres arquitecturas: busca los archivos que nombran la cancelación y los compara con la lista. La última línea imprime <code>22 passed</code>.</p></div></section>
+<section><h2>DDD estratégico: lenguaje ubicuo y contextos delimitados</h2><div class="prose"><p>Las arquitecturas anteriores dicen dónde va el negocio. El <b>diseño guiado por el dominio</b> (<i>Domain-Driven Design</i>, DDD) dice cómo pensarlo. Lo propuso Eric Evans en su libro de 2003, <i>Domain-Driven Design: Tackling Complexity in the Heart of Software</i>, y tiene dos mitades: la <b>estratégica</b>, sobre cómo repartir un sistema grande en partes con sentido, y la <b>táctica</b>, sobre cómo modelar el código adentro de cada parte.</p><p>La primera herramienta estratégica es el <b>lenguaje ubicuo</b> (<i>ubiquitous language</i>): las mismas palabras, con el mismo significado, en la conversación con el negocio, en los documentos y en el código. Si en la tienda se dice «cancelar» para lo que pasa antes del envío y «devolver» para lo que pasa después, el código tiene <code>cancelar()</code> y una devolución aparte, y el error dice «corresponde una devolución». Si la gente del negocio dice «pedido» y el código dice <code>Order</code>, <code>Compra</code> y <code>Transaccion</code> según el archivo, alguien está traduciendo todo el tiempo, y en cada traducción se pierde algo.</p><p>La segunda es más sutil. En una empresa de cierto tamaño, una misma palabra significa cosas distintas según quién la diga:</p><ul><li>Para <b>ventas</b>, un pedido es lo que Renata eligió: líneas, precios, total y estado.</li><li>Para <b>pagos</b>, lo que importa es el cobro: monto, método, intentos rechazados y aprobados, reembolsos. El pedido es apenas un número de referencia.</li><li>Para <b>envíos</b>, un pedido es un paquete: dirección en Quito, peso, transportista, fecha de entrega.</li></ul><p>Forzar un único <code>Pedido</code> que sirva a los tres produce una clase gigante que nadie entiende y que todos tocan. DDD propone lo contrario: un <b>contexto delimitado</b> (<i>bounded context</i>) por cada uno, una frontera dentro de la cual cada palabra tiene un solo significado y su propio modelo. Entre contextos se habla con traducciones explícitas: ventas publica «el pedido 60234 se canceló», y pagos lo traduce a «hay que reembolsar 90,80 USD del pago 61563». El dibujo de los contextos y de cómo se relacionan se llama <b>mapa de contextos</b> (<i>context map</i>).</p></div><figure class="fig fig-mapa" id="05-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Tres contextos delimitados de Tienda Ejemplo y su mapa. Tres regiones con borde de color: Ventas, Pagos y Envíos. En Ventas, Pedido: líneas, total y estado. En Pagos, Pago: monto, método e intentos; el pedido es solo un número. En Envíos, Envío: dirección, paquete y transportista. Entre Ventas y Pagos, una flecha: PedidoCancelado, reembolsar 90,80 USD. Entre Ventas y Envíos: PedidoPagado, preparar paquete. Al pie, el lenguaje ubicuo de Ventas: cancelar antes del envío, devolver después, con el código Pedido.cancelar() y pedido-no-cancelable.">
+<defs><marker id="f05d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f05d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f05d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f05d5-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f05d5-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f05d5-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f05d5-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="40" y="60" width="300" height="150" rx="16" class="c-apl"/>
+<text x="56" y="86" class="t t-xs t-m" text-anchor="start">CONTEXTO</text>
+<text x="56" y="106" class="t t-b" text-anchor="start">Ventas</text>
+<text x="190" y="132" class="t t-b t-mono" text-anchor="middle">Pedido</text>
+<text x="190" y="154" class="t t-s" text-anchor="middle">líneas · total · estado</text>
+<text x="190" y="171" class="t t-s" text-anchor="middle">creado → pagado → enviado</text>
+<text x="190" y="188" class="t t-s" text-anchor="middle">→ entregado | cancelado</text>
+<rect x="560" y="30" width="300" height="150" rx="16" class="c-tra"/>
+<text x="576" y="56" class="t t-xs t-m" text-anchor="start">CONTEXTO</text>
+<text x="576" y="76" class="t t-b" text-anchor="start">Pagos</text>
+<text x="710" y="102" class="t t-b t-mono" text-anchor="middle">Pago</text>
+<text x="710" y="124" class="t t-s" text-anchor="middle">monto · método · intentos</text>
+<text x="710" y="141" class="t t-s" text-anchor="middle">reembolsos</text>
+<text x="710" y="158" class="t t-s" text-anchor="middle">el pedido: solo un número</text>
+<rect x="560" y="210" width="300" height="150" rx="16" class="c-red"/>
+<text x="576" y="236" class="t t-xs t-m" text-anchor="start">CONTEXTO</text>
+<text x="576" y="256" class="t t-b" text-anchor="start">Envíos</text>
+<text x="710" y="282" class="t t-b t-mono" text-anchor="middle">Envío</text>
+<text x="710" y="304" class="t t-s" text-anchor="middle">dirección en Quito</text>
+<text x="710" y="321" class="t t-s" text-anchor="middle">paquete · transportista</text>
+<text x="710" y="338" class="t t-s" text-anchor="middle">fecha de entrega</text>
+<path d="M340 110C440 90 470 90 556 100" class="ln s-tra" marker-end="url(#f05d5-v)"/>
+<text x="450" y="76" class="t t-s t-b t-mono" text-anchor="middle">PedidoCancelado</text>
+<text x="450" y="92" class="t t-xs t-m" text-anchor="middle">→ reembolsar 90,80 USD</text>
+<path d="M340 170C440 220 470 260 556 280" class="ln s-red" marker-end="url(#f05d5-b)"/>
+<text x="430" y="300" class="t t-s t-b t-mono" text-anchor="middle">PedidoPagado</text>
+<text x="430" y="316" class="t t-xs t-m" text-anchor="middle">→ preparar paquete</text>
+<rect x="40" y="240" width="300" height="150" rx="12" class="caja" style="fill:var(--paper)"/>
+<text x="190" y="264" class="t t-s t-b" text-anchor="middle">Lenguaje ubicuo de Ventas</text>
+<text x="56" y="292" class="t t-s" text-anchor="start">cancelar: antes del envío</text>
+<text x="56" y="310" class="t t-xs t-mono" text-anchor="start">→ Pedido.cancelar()</text>
+<text x="56" y="336" class="t t-s" text-anchor="start">devolver: después del envío</text>
+<text x="56" y="354" class="t t-xs t-mono" text-anchor="start">→ error pedido-no-cancelable</text>
+<text x="56" y="376" class="t t-xs t-m" text-anchor="start">  «corresponde una devolución»</text>
+<text x="710" y="400" class="t t-s t-m" text-anchor="middle">Cada contexto, su modelo: una palabra, un significado</text>
+</svg></div><figcaption><b>Tres contextos delimitados de Tienda Ejemplo y su mapa.</b> Tres regiones con borde de color: Ventas, Pagos y Envíos. En cada una, la misma palabra con su significado propio: en Ventas, «Pedido: líneas, total, estado»; en Pagos, «Pago: monto, método, intentos; el pedido es solo un número»; en Envíos, «Envío: dirección, paquete, transportista». Entre Ventas y Pagos, una flecha rotulada «PedidoCancelado → reembolsar 90,80 USD»; entre Ventas y Envíos, «PedidoPagado → preparar paquete». Al pie, el lenguaje ubicuo de Ventas: cancelar (antes del envío), devolver (después), con el código del proyecto al lado: <code>Pedido.cancelar()</code>, <code>pedido-no-cancelable</code>.</figcaption></figure><div class="prose"><p>Los contextos delimitados son, además, la mejor pista que existe para el corte del capítulo 4 y del 6: los módulos de un monolito modular y los servicios de un sistema distribuido salen mejor cuando siguen contextos del negocio que cuando siguen capas técnicas. En el capítulo 6, los servicios <code>pedidos</code>, <code>pagos</code> y <code>envios</code> son esos tres contextos.</p></div></section>
+<section><h2>DDD táctico: entidades, objetos de valor, agregados y repositorios</h2><div class="prose"><p>Dentro de un contexto, la mitad táctica de DDD da los bloques para escribir el modelo. Todos están en <code>cap05_centradas_en_el_dominio/hexagonal/dominio/</code>:</p><ul><li>Una <b>entidad</b> (<i>entity</i>) es un objeto que se reconoce por su <b>identidad</b>, aunque cambien sus datos. El pedido 60234 sigue siendo el 60234 cuando pasa de <code>pagado</code> a <code>cancelado</code>. Dos pedidos con las mismas líneas y el mismo total son dos pedidos distintos.</li><li>Un <b>objeto de valor</b> (<i>value object</i>) se reconoce por lo que vale, no tiene identidad y no cambia. Dos <code>Dinero("90.80")</code> son iguales e intercambiables, como dos billetes de diez. Por eso <code>Dinero</code> es una <code>dataclass(frozen=True)</code>: sumar no modifica, devuelve un <code>Dinero</code> nuevo.</li><li>Un <b>agregado</b> (<i>aggregate</i>) es un grupo de entidades y objetos de valor que se tratan como una unidad para los cambios, con una <b>raíz</b> (<i>aggregate root</i>) que es la única puerta de entrada. <code>Pedido</code> es la raíz; sus <code>LineaPedido</code> solo se tocan a través de él. Así el agregado protege sus <b>invariantes</b>: reglas que tienen que cumplirse siempre, como «después de pagar, el pedido ya no cambia de contenido» o «el total es la suma de las líneas».</li><li>Un <b>repositorio</b> (<i>repository</i>) es la colección que guarda y devuelve agregados enteros, uno por agregado: <code>RepositorioPedidos</code> devuelve un <code>Pedido</code> con sus líneas, nunca una línea suelta. El patrón a fondo, con su compañero Unit of Work, está en el <a href="07-patrones-del-backend.html">capítulo 7</a>.</li></ul><p>El objeto de valor <code>Dinero</code> muestra también por qué el dinero no va en <code>float</code>: se niega a nacer de uno.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">@dataclass(frozen=True)</span>
+<span class="ln">class Dinero:</span>
+<span class="ln">    monto: Decimal</span>
+<span class="ln">    moneda: str = "USD"</span>
+<span class="ln"></span>
+<span class="ln">    def __post_init__(self) -&gt; None:</span>
+<span class="ln">        if isinstance(self.monto, float):</span>
+<span class="ln">            raise TypeError("El dinero no se crea desde un float: usa texto o Decimal, como Dinero('13.90').")</span>
+<span class="ln">        object.__setattr__(self, "monto", Decimal(self.monto).quantize(CENTAVO))</span>
+<span class="ln"></span>
+<span class="ln">    def __add__(self, otro: "Dinero") -&gt; "Dinero":</span>
+<span class="ln">        if otro.moneda != self.moneda:</span>
+<span class="ln">            raise MonedasDistintas(f"No se suman {self.moneda} y {otro.moneda}.")</span>
+<span class="ln">        return Dinero(self.monto + otro.monto, self.moneda)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y el agregado, con la regla de cancelar y el <b>evento de dominio</b> (<i>domain event</i>) que produce, un hecho del negocio escrito en pasado:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def cancelar(self, ahora: datetime) -&gt; PedidoCancelado:</span>
+<span class="ln">    if self.estado not in CANCELABLES:</span>
+<span class="ln">        raise PedidoNoCancelable(f"El pedido {self.pedido_id} está {self.estado} y ya no se puede cancelar; …")</span>
+<span class="ln">    reembolso = self.total if self.estado == "pagado" else None</span>
+<span class="ln">    self.estado = "cancelado"</span>
+<span class="ln">    self.cancelado_en = ahora</span>
+<span class="ln">    return PedidoCancelado(self.pedido_id, ahora, reembolso)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-esquema" id="05-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:780px" role="img" aria-label="El agregado Pedido y sus piezas. Un borde grueso rodea al agregado. Adentro, la raíz Pedido, entidad con identidad pedidoId 60234, con los métodos agregar_linea() y cancelar(), y clienteId 1042 como referencia por identificador. Debajo, una LineaPedido, entidad interna: línea 1, Cafetera modelo A, cantidad 1, alcanzable solo a través de la raíz, y dos objetos de valor Dinero, 22,90 USD como precio unitario y 90,80 USD como total. Afuera, a la izquierda, RepositorioPedidos guarda y devuelve el agregado entero. A la derecha, cancelar() emite el evento PedidoCancelado(60234, 18:30, reembolso 90,80), que sale hacia otros contextos.">
+<defs><marker id="f05d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f05d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f05d6-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="f05d6-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f05d6-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f05d6-v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f05d6-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<rect x="210" y="20" width="440" height="390" rx="18" class="c-apl" style="stroke-width:3;fill-opacity:.35"/>
+<text x="230" y="44" class="t t-xs k-apl" text-anchor="start">AGREGADO PEDIDO · una unidad para los cambios</text>
+<rect x="260" y="60" width="340" height="120" rx="10" class="caja"/>
+<text x="430" y="84" class="t t-b" text-anchor="middle">Pedido  (raíz, entidad)</text>
+<text x="280" y="108" class="t t-s t-mono" text-anchor="start">pedidoId: 60234   ← su identidad</text>
+<text x="280" y="128" class="t t-s t-mono" text-anchor="start">clienteId: 1042   ← otro agregado, por id</text>
+<text x="280" y="148" class="t t-s t-mono" text-anchor="start">estado: pagado</text>
+<text x="280" y="168" class="t t-s t-mono k-apl" text-anchor="start">agregar_linea()  ·  cancelar()</text>
+<path d="M430 180V214" class="ln" marker-end="url(#f05d6-a)"/>
+<rect x="250" y="216" width="200" height="90" rx="10" class="caja"/>
+<text x="350" y="238" class="t t-s t-b" text-anchor="middle">LineaPedido (entidad)</text>
+<text x="262" y="260" class="t t-xs t-mono" text-anchor="start">línea 1 de 2 · cantidad 1</text>
+<text x="262" y="278" class="t t-xs" text-anchor="start">Cafetera modelo A · SKU-00040</text>
+<text x="262" y="296" class="t t-xs t-m" text-anchor="start">solo a través de la raíz</text>
+<rect x="470" y="222" width="160" height="44" rx="22" class="c-enl"/>
+<text x="550" y="242" class="t t-s t-b" text-anchor="middle">Dinero 22,90 USD</text>
+<text x="550" y="258" class="t t-xs t-m" text-anchor="middle">objeto de valor</text>
+<rect x="470" y="290" width="160" height="44" rx="22" class="c-enl"/>
+<text x="550" y="310" class="t t-s t-b" text-anchor="middle">Dinero 90,80 USD</text>
+<text x="550" y="326" class="t t-xs t-m" text-anchor="middle">objeto de valor</text>
+<text x="550" y="214" class="t t-xs t-m" text-anchor="middle">precio unitario</text>
+<text x="550" y="350" class="t t-xs t-m" text-anchor="middle">total = suma de líneas</text>
+<text x="430" y="384" class="t t-s k-warm" text-anchor="middle">invariante: después de pagar, no se agregan líneas</text>
+<rect x="14" y="150" width="172" height="60" rx="8" class="c-red"/>
+<text x="100" y="174" class="t t-s t-b t-mono" text-anchor="middle">RepositorioPedidos</text>
+<text x="100" y="192" class="t t-xs t-m" text-anchor="middle">uno por agregado</text>
+<path d="M186 172H256" class="ln s-red" marker-end="url(#f05d6-b)" marker-start="url(#f05d6-b)"/>
+<text x="100" y="234" class="t t-xs t-m" text-anchor="middle">guarda y devuelve</text>
+<text x="100" y="248" class="t t-xs t-m" text-anchor="middle">el agregado entero</text>
+<rect x="690" y="110" width="196" height="92" rx="8" class="c-tra"/>
+<text x="788" y="134" class="t t-s t-b t-mono" text-anchor="middle">PedidoCancelado</text>
+<text x="788" y="154" class="t t-xs t-mono" text-anchor="middle">pedido 60234</text>
+<text x="788" y="169" class="t t-xs t-mono" text-anchor="middle">18:30 · reembolso 90,80</text>
+<text x="788" y="196" class="t t-xs t-m" text-anchor="middle">EVENTO DE DOMINIO</text>
+<path d="M600 168H686" class="ln s-tra" marker-end="url(#f05d6-v)"/>
+<text x="788" y="226" class="t t-xs t-m" text-anchor="middle">→ otros contextos (cap. 6)</text>
+</svg></div><figcaption><b>El agregado Pedido y sus piezas.</b> Un borde grueso rodea al agregado. Adentro, la raíz <code>Pedido</code> (entidad, identidad: <code>pedidoId</code> 60234) con sus métodos <code>agregar_linea()</code> y <code>cancelar()</code>; debajo, una <code>LineaPedido</code> (entidad interna: la línea 1 de 2, «Cafetera modelo A», cantidad 1) que solo se alcanza a través de la raíz, y dos objetos de valor <code>Dinero</code>: 22,90 USD como precio unitario de esa línea y 90,80 USD como total. Afuera del borde, a la izquierda, el <code>RepositorioPedidos</code> con una flecha «guarda y devuelve el agregado entero»; a la derecha, <code>cancelar()</code> emite el evento <code>PedidoCancelado(60234, 18:30, reembolso 90,80)</code>, que sale del borde hacia «otros contextos (capítulo 6)». Arriba, <code>clienteId 1042</code> dentro del pedido: los otros agregados se nombran por su identificador, no se contienen.</figcaption></figure><div class="prose"><p>Dos reglas prácticas de Vaughn Vernon, en <i>Implementing Domain-Driven Design</i> (2013), ayudan a dibujar los agregados: <b>agregados pequeños</b>, y <b>los otros agregados se referencian por su identificador</b>. El pedido guarda <code>cliente_id = 1042</code>, no un objeto <code>Cliente</code> con todo adentro: así cambiar el correo de Renata no obliga a cargar ni a bloquear sus pedidos. Y una transacción cambia un solo agregado; si cancelar el pedido tiene que producir un reembolso en pagos, eso viaja como evento, no dentro de la misma transacción. Cuando falta un lugar natural para una regla que involucra a varios agregados, DDD propone un <b>servicio de dominio</b> (<i>domain service</i>), que también trata el capítulo 7.</p></div></section>
+<section><h2>Cuándo conviene cada una, según los lineamientos de referencia: VSA para servicios nuevos, hexagonal para núcleos transaccionales complejos y limpia básica para proyectos medianos</h2><div class="prose"><p>Con «cancelar pedido» escrito tres veces, la comparación tiene números: limpia básica tocó 4 archivos, hexagonal 9 y VSA 2. Ninguna cifra es buena o mala por sí misma; dice qué cobra cada arquitectura y qué entrega a cambio.</p><div class="tbl"><table><thead><tr><th></th><th>Limpia básica</th><th>Hexagonal</th><th>Vertical Slice</th></tr></thead><tbody><tr><td>Organiza por</td><td>anillos (entidades, casos de uso, adaptadores)</td><td>puertos y adaptadores alrededor del dominio</td><td>funcionalidad, de la ruta a la base</td></tr><tr><td>«Cancelar pedido» tocó</td><td>4 archivos (0 nuevos)</td><td>9 archivos (1 nuevo)</td><td>2 archivos (1 nuevo)</td></tr><tr><td>La regla vive en</td><td>la entidad</td><td>el agregado</td><td>la rebanada, junto al SQL</td></tr><tr><td>Cambiar de base</td><td>un adaptador</td><td>un adaptador, sin tocar el dominio</td><td>cada rebanada que use la base</td></tr><tr><td>Lo que cobra</td><td>algo de ceremonia en cada caso de uso</td><td>más archivos e interfaces por funcionalidad</td><td>duplicación entre rebanadas, decisiones caso a caso</td></tr><tr><td>Brilla cuando</td><td>el dominio tiene algunas reglas y el equipo es mediano</td><td>las reglas son muchas, críticas y duran años</td><td>las funcionalidades son muchas e independientes</td></tr></tbody></table></div><p>Algunos lineamientos de referencia del área resumen esa tabla en una recomendación de partida:</p><ul><li><b>VSA para servicios nuevos.</b> Al empezar, todavía no se sabe qué reglas se repiten ni dónde estarán las abstracciones buenas. Las rebanadas permiten avanzar rápido sin inventarlas antes de tiempo, y cada una puede crecer por dentro cuando lo necesite.</li><li><b>Hexagonal para núcleos transaccionales complejos.</b> Donde las reglas son muchas, el dinero está en juego y el código vive años (cobros, reembolsos, conciliaciones con la pasarela), el costo de los puertos se paga solo: el dominio se prueba sin infraestructura, la Pasarela Ejemplo se reemplaza por un doble en las pruebas y, el día que cambie de proveedor, se escribe un adaptador nuevo.</li><li><b>Limpia básica para proyectos medianos.</b> Entre los dos extremos, cuatro archivos por anillo dan la regla de dependencia y las pruebas sin infraestructura sin multiplicar las carpetas.</li></ul><p>No son excluyentes. Un servicio organizado en rebanadas puede tener una rebanada cuyo interior sea hexagonal (por ejemplo, «cobrar pedido», con el puerto hacia la pasarela), y un monolito modular del capítulo 4 puede usar una arquitectura distinta en cada módulo. Y la elección, con sus razones y sus consecuencias, merece quedar escrita en un ADR, como enseña <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/09-arquitectura-como-decision.html" target="_blank" rel="noopener">Ingeniería de software, cap. 9</a>.</p></div><div class="ml"><b>En la práctica</b><p>En los equipos, estas arquitecturas casi nunca se ven puras. Lo que se ve son sus huellas: una carpeta <code>domain</code> o <code>dominio</code> que no importa nada del framework (y una prueba de arquitectura con import-linter o ArchUnit que lo hace cumplir), interfaces de repositorio declaradas junto a los casos de uso, una raíz de composición en el arranque de la aplicación o el contenedor de inyección del framework haciendo ese papel, adaptadores en memoria para las pruebas, y carpetas por funcionalidad en los servicios nuevos. El error más común es el opuesto al del capítulo 4: aplicar hexagonal con todas sus capas a un servicio de tres consultas, donde cada funcionalidad cuesta nueve archivos y no protege nada que valga la pena. La pregunta útil antes de elegir es la del capítulo: ¿dónde está la regla que más le importa al negocio, y qué tan fácil es probarla sola?</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>El dominio no depende de nada; todo lo demás depende del dominio.</b> El problema era la regla de negocio enterrada entre la ruta, el SQL y el JSON: imposible de probar sin una base, atada a una tecnología y condenada a copiarse. La arquitectura limpia la saca al centro y fija la regla de dependencia: las flechas solo apuntan hacia adentro, y el caso de uso declara las interfaces que un adaptador de afuera implementa. La hexagonal dice lo mismo con puertos y adaptadores, y muestra su valor al cambiar SQLite por memoria sin tocar el dominio. Vertical Slice corta en sentido contrario, por funcionalidad, y por eso «cancelar pedido» le costó 2 archivos contra 4 y 9, a cambio de decidir caso a caso qué se comparte. DDD le pone nombre al centro: un lenguaje ubicuo, contextos delimitados donde cada palabra significa una sola cosa, y entidades, objetos de valor, agregados con sus invariantes, repositorios y eventos. En el capítulo siguiente, esos contextos se vuelven servicios separados que se hablan por la red.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué dice la regla de dependencia de la arquitectura limpia?</summary><p>Que las dependencias del código fuente solo apuntan hacia adentro: un anillo interior (entidades, casos de uso) no nombra nada de uno exterior (adaptadores, frameworks, base de datos).</p></details><details><summary>Si el caso de uso necesita guardar y no puede importar el repositorio SQLite, ¿cómo lo hace?</summary><p>Declara la interfaz que necesita (un <code>Protocol</code> con <code>buscar</code> y <code>guardar</code>) y la raíz de composición le entrega por el constructor un adaptador que la implementa. Es la inversión de dependencias.</p></details><details><summary>¿Qué diferencia hay entre un puerto de entrada y uno de salida?</summary><p>El de entrada es lo que la aplicación ofrece y lo llaman los adaptadores que la manejan (HTTP, la línea de comandos); el de salida es lo que la aplicación necesita y lo implementan los adaptadores manejados (la base, el reloj).</p></details><details><summary>¿Por qué «cancelar pedido» tocó 2 archivos en VSA y 9 en hexagonal?</summary><p>Porque VSA agrupa todo lo de una funcionalidad en su rebanada (un archivo nuevo y el registro de rutas), mientras hexagonal reparte la funcionalidad en dominio, puertos, servicio y cada adaptador. Hexagonal cobra más archivos y entrega un dominio que se prueba solo y adaptadores intercambiables.</p></details><details><summary>¿Qué distingue a una entidad de un objeto de valor?</summary><p>La entidad se reconoce por su identidad aunque cambien sus datos (el pedido 60234); el objeto de valor, por lo que vale, sin identidad y sin cambiar (dos <code>Dinero("90.80")</code> son iguales).</p></details><details><summary>¿Para qué sirve que el agregado tenga una raíz?</summary><p>Para que sea la única puerta de entrada y pueda proteger las invariantes: las líneas de un pedido solo se agregan a través de <code>Pedido</code>, que se niega si el pedido ya fue pagado.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es una capa anticorrupción (<i>anticorruption layer</i>) en DDD y cuándo se pone entre dos contextos?<small>Pista: busca «anticorruption layer Evans context map».</small></li><li>¿Qué relaciones entre contextos nombra el mapa de contextos de DDD, como cliente-proveedor, conformista o núcleo compartido?<small>Pista: busca «context mapping patterns DDD».</small></li><li>¿Qué propone el <i>event storming</i> de Alberto Brandolini para descubrir los eventos y los contextos de un dominio?<small>Pista: busca «EventStorming Brandolini».</small></li><li>¿Qué es un modelo de dominio anémico (<i>anemic domain model</i>) y por qué Fowler lo considera un antipatrón?<small>Pista: busca «AnemicDomainModel Fowler 2003».</small></li><li>¿Cómo funciona un mediador como el de las rebanadas en .NET y qué críticas recibe?<small>Pista: busca «mediator pattern vertical slice MediatR».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html" target="_blank" rel="noopener">The Clean Architecture <small>Robert C. Martin (2012): los círculos y la regla de dependencia, en inglés</small></a><a class="vid" href="https://alistair.cockburn.us/hexagonal-architecture/" target="_blank" rel="noopener">Hexagonal architecture <small>el artículo original de Alistair Cockburn (2005) sobre puertos y adaptadores, en inglés</small></a><a class="vid" href="https://www.jimmybogard.com/vertical-slice-architecture/" target="_blank" rel="noopener">Vertical Slice Architecture <small>Jimmy Bogard (2018), en inglés</small></a><a class="vid" href="https://jeffreypalermo.com/2008/07/the-onion-architecture-part-1/" target="_blank" rel="noopener">The Onion Architecture <small>Jeffrey Palermo (2008), la primera parte de la serie, en inglés</small></a><a class="vid" href="https://martinfowler.com/bliki/BoundedContext.html" target="_blank" rel="noopener">Bounded Context <small>Martin Fowler sobre los contextos delimitados de DDD, en inglés</small></a><a class="vid" href="https://martinfowler.com/bliki/DDD_Aggregate.html" target="_blank" rel="noopener">DDD Aggregate <small>Martin Fowler sobre los agregados y sus raíces, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="05-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  let repo='sqlite', acoplado=false, estado={}, salida=[], cambio=null;
+  const CLASE={sqlite:'RepositorioSQLite',memoria:'RepositorioEnMemoria'};
+  function nueva(){estado={59521:'entregado',60234:'pagado'};salida=['Repositorio: '+repo+' ('+CLASE[repo]+')'];}
+  function el(tag,a,p){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e;}
+  function texto(p,x,y,s,cls){const t=el('text',{x:x,y:y,'text-anchor':'middle',class:cls},p);t.textContent=s;}
+  function dibujar(){
+    const svg=$('#ad-svg');svg.textContent='';
+    const pts=[];for(let a=0;a<360;a+=60){pts.push((210+120*Math.cos(a*Math.PI/180)).toFixed(0)+','+(125+105*Math.sin(a*Math.PI/180)).toFixed(0));}
+    el('polygon',{points:pts.join(' '),class:'ad-hex'},svg);
+    el('rect',{x:140,y:92,width:140,height:66,rx:10,class:'ad-dom'},svg);
+    texto(svg,210,118,'Dominio','ad-t');texto(svg,210,136,'Pedido.cancelar()','ad-ts');
+    texto(svg,210,50,'ServicioPedidos','ad-ts');
+    el('rect',{x:300,y:110,width:56,height:30,rx:5,class:'ad-puerto'},svg);
+    texto(svg,328,130,'puerto','ad-ts');
+    texto(svg,328,166,'RepositorioPedidos','ad-ts');
+    [['sqlite','SQLite','sqlite.py',62],['memoria','memoria','memoria.py',158]].forEach(([k,n,arch,y])=>{
+      const activo=repo===k;
+      el('rect',{x:440,y:y-26,width:150,height:52,rx:8,class:activo?'ad-adap':'ad-apag'},svg);
+      texto(svg,515,y-4,n,'ad-t');texto(svg,515,y+14,arch,'ad-ts');
+      if(activo)el('path',{d:'M438 '+y+'C400 '+y+' 390 125 358 125',class:'ad-ln'},svg);
+    });
+    if(acoplado){
+      el('path',{d:'M282 104C360 30 400 36 438 46',class:'ad-mal'},svg);
+      texto(svg,360,30,'import sqlite3','ad-mal-t');
+    }
+  }
+  function leer(){
+    $('#ad-salida').textContent=salida.join('\n');
+    const l=[];
+    if(cambio){
+      if(!acoplado){l.push('<b>Cambiaste de '+cambio[0]+' a '+cambio[1]+': 1 archivo, 1 palabra</b>');
+        l.push('Solo cambió <code>composicion.py</code>: <code>armar("'+cambio[1]+'")</code>. Archivos del dominio tocados: <span class="ok">0</span>.');}
+      else{l.push('<b>Cambiaste de '+cambio[0]+' a '+cambio[1]+' con el dominio acoplado</b>');
+        l.push('Hay que tocar <code>dominio/pedido.py</code> (consulta la base con sqlite3), <code>aplicacion/servicio.py</code> y <code>composicion.py</code>. Archivos del dominio tocados: <span class="warn">1</span>, y con el adaptador en memoria el dominio sigue intentando abrir SQLite.');}
+    }else l.push('<b>Adaptador enchufado: '+CLASE[repo]+'</b>');
+    l.push(acoplado?'Revisión de la regla de dependencia: <span class="warn">PROBLEMA dominio/pedido.py (dominio) importa sqlite3: infraestructura en el centro</span> (código 1).':'Revisión de la regla de dependencia: <span class="ok">22 flechas revisadas, 0 problemas</span>.');
+    $('#ad-out').innerHTML=l.map(x=>'<div>'+x+'</div>').join('');
+  }
+  function cancelar(id){
+    const e=estado[id];
+    if(acoplado&&repo==='memoria'){salida.push('Error: el dominio abrió sqlite3 por su cuenta; el adaptador en memoria no se usó');}
+    else if(e==='creado'||e==='pagado'){estado[id]='cancelado';salida.push('Pedido '+id+' cancelado el 2026-11-03T18:30:00-05:00');if(e==='pagado')salida.push('  reembolso: 90.80 USD');}
+    else salida.push('Error pedido-no-cancelable: El pedido '+id+' está '+e+' y ya no se puede cancelar'+(e==='enviado'||e==='entregado'?'; corresponde una devolución.':'.'));
+    cambio=null;dibujar();leer();
+  }
+  $('#ad-adaps').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+    if(b.dataset.r===repo)return;
+    $('#ad-adaps').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    cambio=[repo,b.dataset.r];repo=b.dataset.r;nueva();dibujar();leer();
+  }));
+  $('#ad-acoplado').addEventListener('change',e=>{acoplado=e.target.checked;cambio=null;nueva();dibujar();leer();});
+  $('#ad-c60234').addEventListener('click',()=>cancelar(60234));
+  $('#ad-c59521').addEventListener('click',()=>cancelar(59521));
+  nueva();dibujar();leer();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="05-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const N='n',M='m';
+  const ARQ={
+    limpia:{nombre:'Limpia básica',zonas:'4 de 4 anillos',archivos:[
+      ['entidades.py','entidades',M,'Pedido.cancelar(): la regla de qué estados se cancelan'],
+      ['casos_de_uso.py','casos de uso',M,'el caso de uso CancelarPedido y guardar() en la interfaz del repositorio'],
+      ['adaptadores.py','adaptadores',M,'la ruta POST, el presentador y guardar() en el repositorio SQLite'],
+      ['principal.py','raíz',M,'arma CancelarPedido con el repositorio y el reloj']],
+      protege:'la regla vive en la entidad y se prueba sin base; los anillos tienen pocos archivos.',
+      cobra:'cada funcionalidad cruza todos los anillos, aunque en pocos archivos.'},
+    hexagonal:{nombre:'Hexagonal',zonas:'4 de 5 anillos (la raíz no cambió)',archivos:[
+      ['dominio/dinero.py','dominio',null,''],
+      ['dominio/pedido.py','dominio',M,'Pedido.cancelar() y el error PedidoNoCancelable'],
+      ['dominio/eventos.py','dominio',N,'el evento de dominio PedidoCancelado'],
+      ['puertos/entrada.py','puertos',M,'el puerto de entrada CancelarPedido'],
+      ['puertos/salida.py','puertos',M,'guardar() en el puerto RepositorioPedidos'],
+      ['aplicacion/servicio.py','aplicación',M,'ServicioPedidos.cancelar(): busca, cancela y guarda'],
+      ['adaptadores/entrada/http.py','adaptadores',M,'la ruta POST /api/v1/pedidos/{pedidoId}/cancelaciones'],
+      ['adaptadores/entrada/cli.py','adaptadores',M,'la acción «cancelar» de la línea de comandos'],
+      ['adaptadores/salida/sqlite.py','adaptadores',M,'guardar() y la columna cancelado_en'],
+      ['adaptadores/salida/memoria.py','adaptadores',M,'guardar() en el diccionario'],
+      ['adaptadores/salida/reloj.py','adaptadores',null,''],
+      ['composicion.py','raíz',null,''],
+      ['__main__.py','raíz',null,'']],
+      protege:'el dominio no sabe de HTTP ni de SQL; hay dos adaptadores de entrada y dos de base, y cambiar uno no toca el centro.',
+      cobra:'más archivos e interfaces por funcionalidad: cada adaptador que guarda tuvo que aprender guardar().'},
+    vsa:{nombre:'Vertical Slice',zonas:'1 rebanada nueva y el registro',archivos:[
+      ['compartido.py','compartido',null,''],
+      ['funcionalidades/listar_pedidos.py','rebanada',null,''],
+      ['funcionalidades/ver_pedido.py','rebanada',null,''],
+      ['funcionalidades/cancelar_pedido.py','rebanada',N,'la rebanada completa: ruta, regla, SQL y respuesta'],
+      ['rutas.py','registro',M,'registra la rebanada nueva']],
+      protege:'cada funcionalidad se lee entera en un archivo y no rompe a las demás.',
+      cobra:'la regla convive con el SQL, y si otra rebanada la necesita, hay que decidir si se copia o se comparte.'}
+  };
+  let actual='limpia', agregado=false;
+  function contar(a){const ar=ARQ[a].archivos.filter(x=>x[2]);return {total:ar.length,nuevos:ar.filter(x=>x[2]===N).length};}
+  function pintar(){
+    const a=ARQ[actual];
+    $('#ca-arbol').innerHTML=a.archivos.map(f=>{
+      const cls=agregado&&f[2]?(f[2]===N?' ca-n':' ca-m'):(f[2]===N?' ca-oculta':'');
+      const marca=agregado&&f[2]?'<span class="ca-marca">'+(f[2]===N?'N':'M')+'</span>':'<span class="ca-marca">&nbsp;</span>';
+      return '<div class="ca-fila'+cls+'"><span>'+marca+f[0]+'</span><small>'+(agregado&&f[2]?f[3]:f[1])+'</small></div>';
+    }).join('');
+    $('#ca-barras').innerHTML=!agregado?'':Object.keys(ARQ).map(k=>{const c=contar(k);
+      return '<div class="ca-barra'+(k===actual?' ca-sel':'')+'"><span>'+ARQ[k].nombre+'</span><i style="width:'+(c.total/9*100).toFixed(0)+'%"></i><b>'+c.total+'</b></div>';}).join('');
+    const c=contar(actual);
+    const l=[];
+    if(!agregado){l.push('<b>'+a.nombre+': el servicio solo consulta pedidos</b>');l.push('Toca «Agregar cancelar pedido» para ver qué archivos cambian.');}
+    else{
+      l.push('<b>'+a.nombre+': '+c.total+' archivos ('+c.nuevos+' '+(c.nuevos===1?'nuevo':'nuevos')+', '+(c.total-c.nuevos)+' '+((c.total-c.nuevos)===1?'modificado':'modificados')+')</b>');
+      l.push('Zonas que cruzó el cambio: '+a.zonas+'.');
+      l.push('Lo que protege: '+a.protege);
+      l.push('Lo que cobra: '+a.cobra);
+    }
+    $('#ca-out').innerHTML=l.map(x=>'<div>'+x+'</div>').join('');
+  }
+  $('#ca-arqs').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+    $('#ca-arqs').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    actual=b.dataset.a;pintar();
+  }));
+  $('#ca-agregar').addEventListener('click',()=>{agregado=true;pintar();});
+  $('#ca-deshacer').addEventListener('click',()=>{agregado=false;pintar();});
+  pintar();
+})();
+</script>
+</body>
+</html>

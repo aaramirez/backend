@@ -4,7 +4,7 @@ Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, co
 
 **Ver en línea:** https://aaramirez.github.io/backend/
 
-Este repositorio solo tiene el sitio generado. El curso está en preparación: la tabla de contenido ya está publicada para revisión.
+Este repositorio solo tiene el sitio generado. Curso completo: 25 capítulos con laboratorios interactivos, diagramas, prácticas y el proyecto de ejemplo `pedidos-ejemplo.zip`.
 
 | # | Capítulo |
 |---|---|

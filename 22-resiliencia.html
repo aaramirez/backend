@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Resiliencia y escala · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="resiliencia">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 22 DE 25</span><h1>Resiliencia y escala</h1><p class="lede">Un viernes por la noche la Pasarela Ejemplo empieza a tardar diez segundos en contestar, y en dos minutos la tienda entera deja de responder, aunque solo una pieza estaba enferma. Este capítulo arma, pieza por pieza, las defensas que impiden ese contagio: el timeout que pone un límite a la espera, el reintento con espera exponencial y jitter que no ahoga a quien se está recuperando, el circuit breaker que deja de llamar a quien no contesta y vuelve a probar con cuidado, el bulkhead que encierra el daño en un compartimento, la respuesta degradada que mantiene la tienda abierta, y el escalado horizontal y la limitación de tasa que la protegen de su propio éxito.</p></header>
+<section><h2>Todo falla: dependencias lentas y fallos en cascada</h2><div class="prose"><p>En el capítulo anterior, el servicio de pedidos de Tienda Ejemplo aprendió a coordinarse con <code>pagos</code>, <code>inventario</code> y <code>envios</code> mediante una saga. Diego Paz quedó satisfecho: cada paso tiene su compensación y ningún mensaje se pierde. Un viernes a las 21:10, durante una promoción, la Pasarela Ejemplo empieza a tardar diez segundos en contestar cada cobro. No se cae: tarda. A las 21:12 la tienda entera deja de responder, también las páginas que no tienen nada que ver con pagos, como la lista de pedidos de Renata Ortiz. La saga no tuvo la culpa. El problema fue más simple y más traicionero: una dependencia lenta se contagió hacia arriba.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un peaje con diez casetas en una autopista. Si una caseta se traba porque su lector de tarjetas tarda un minuto, los autos de esa fila esperan. Pero los conductores impacientes cambian de fila, y los que llegan detrás no saben cuál caseta está trabada: se reparten entre todas. En media hora la fila de la caseta lenta llega hasta la autopista y bloquea la entrada a las otras nueve. Una sola pieza lenta paralizó el peaje entero. La solución no es que la caseta nunca falle, que es imposible, sino poner un límite: si el lector tarda más de diez segundos, el auto pasa por el carril de pago en efectivo.</p></div><div class="prose"><p>Lo que ocurrió esa noche tiene nombre: un <b>fallo en cascada</b> (<i>cascading failure</i>), el que empieza en una pieza y se propaga a las que dependen de ella. El mecanismo es casi siempre el mismo. El servicio de pagos atiende cada petición con un hilo de un <b>pool</b> (<i>pool</i>, un conjunto fijo de hilos o conexiones que se reutilizan), por ejemplo de 20 hilos. Mientras la pasarela contesta en 200 milisegundos, cada hilo atiende cinco cobros por segundo y sobra capacidad. Cuando la pasarela pasa a tardar diez segundos, cada hilo queda bloqueado esperando. En pocos segundos los 20 hilos están dormidos, esperando a la pasarela, y la petición número 21 queda en una fila. Esa fila crece, ocupa memoria, y las peticiones de <code>pedidos</code> a <code>pagos</code> también empiezan a esperar, con sus propios hilos. El contagio sube un piso más.</p><p>Hay una fórmula que lo cuenta con precisión, la <b>ley de Little</b> (<i>Little's law</i>), que John Little demostró en 1961: el número de peticiones que hay dentro de un sistema es igual a las que llegan por segundo multiplicadas por el tiempo que cada una pasa adentro. Si llegan 30 cobros por segundo y cada uno tarda 0,2 segundos, hay 6 adentro en promedio: los 20 hilos alcanzan. Si cada uno tarda 10 segundos, harían falta 300 hilos. Nada cambió en la cantidad de clientes; solo cambió la espera, y la espera se convirtió en ocupación.</p></div><figure class="fig fig-esquema" id="22-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:720px" role="img" aria-label="Un fallo en cascada, de abajo hacia arriba. Abajo, la Pasarela Ejemplo contesta en 10 segundos en lugar de 0,2. Encima, el servicio pagos tiene sus 20 hilos ocupados esperando a la pasarela y una fila de peticiones que crece. Encima, el servicio pedidos tiene sus hilos esperando a pagos. Arriba, la web de la tienda: la página de pagar y también la lista de pedidos, que no usa la pasarela, quedan esperando. Flechas rojas suben de piso en piso: la espera se convierte en ocupación. A la derecha, la ley de Little: peticiones adentro igual a llegadas por segundo por tiempo adentro; 30 por 0,2 da 6 y 30 por 10 da 300.">
+<defs>
+<marker id="f22d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker>
+</defs>
+<rect x="20" y="20" width="560" height="74" rx="10" class="d-casa"/>
+<text x="36" y="44" class="t t-b k-casa">Web de Tienda Ejemplo</text>
+<rect x="36" y="56" width="170" height="28" rx="6" class="caja"/>
+<text x="121" y="75" class="t t-s" text-anchor="middle">«Pagar» … esperando</text>
+<rect x="222" y="56" width="250" height="28" rx="6" class="caja"/>
+<text x="347" y="75" class="t t-s" text-anchor="middle">Mis pedidos (no usa la pasarela) …</text>
+<text x="490" y="75" class="t t-s k-warm t-b">⌛ ⌛</text>
+<rect x="20" y="124" width="560" height="74" rx="10" class="c-red"/>
+<text x="36" y="148" class="t t-b k-red">pedidos</text>
+<text x="36" y="168" class="t t-s">sus hilos esperan a pagos</text>
+<g>
+<rect x="250" y="140" width="14" height="40" rx="2" class="d-sis"/><rect x="268" y="140" width="14" height="40" rx="2" class="d-sis"/><rect x="286" y="140" width="14" height="40" rx="2" class="d-sis"/><rect x="304" y="140" width="14" height="40" rx="2" class="d-sis"/><rect x="322" y="140" width="14" height="40" rx="2" class="d-sis"/><rect x="340" y="140" width="14" height="40" rx="2" class="d-sis"/><rect x="358" y="140" width="14" height="40" rx="2" class="d-sis"/><rect x="376" y="140" width="14" height="40" rx="2" class="caja"/><rect x="394" y="140" width="14" height="40" rx="2" class="caja"/><rect x="412" y="140" width="14" height="40" rx="2" class="caja"/>
+</g>
+<text x="440" y="165" class="t t-s t-m">se llenan…</text>
+<rect x="20" y="228" width="560" height="96" rx="10" class="c-tra"/>
+<text x="36" y="252" class="t t-b k-tra">pagos</text>
+<text x="36" y="272" class="t t-s">pool de 20 hilos,</text>
+<text x="36" y="288" class="t t-s">todos «esperando a la pasarela»</text>
+<g>
+<rect x="250" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="265" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="280" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="295" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="310" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="325" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="340" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="355" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="370" y="244" width="12" height="34" rx="2" class="d-sis"/><rect x="385" y="244" width="12" height="34" rx="2" class="d-sis"/>
+<rect x="250" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="265" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="280" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="295" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="310" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="325" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="340" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="355" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="370" y="282" width="12" height="34" rx="2" class="d-sis"/><rect x="385" y="282" width="12" height="34" rx="2" class="d-sis"/>
+</g>
+<text x="412" y="262" class="t t-s t-b">fila que crece:</text>
+<g class="k-warm"><circle cx="420" cy="290" r="6" class="k-warm"/><circle cx="436" cy="290" r="6" class="k-warm"/><circle cx="452" cy="290" r="6" class="k-warm"/><circle cx="468" cy="290" r="6" class="k-warm"/><circle cx="484" cy="290" r="6" class="k-warm"/><circle cx="500" cy="290" r="6" class="k-warm"/><circle cx="516" cy="290" r="6" class="k-warm"/><circle cx="532" cy="290" r="6" class="k-warm"/></g>
+<text x="550" y="294" class="t t-s">…</text>
+<rect x="20" y="354" width="560" height="56" rx="10" class="d-sis"/>
+<text x="36" y="378" class="t t-b k-sis">Pasarela Ejemplo (simulada)</text>
+<text x="36" y="398" class="t t-s">contesta en 10 s en lugar de 0,2 s: no se cae, tarda</text>
+<path d="M600 380C640 380 640 290 600 286" class="ln s-warm" marker-end="url(#f22d1-a)" style="stroke-width:2"/>
+<path d="M600 262C640 258 640 168 600 162" class="ln s-warm" marker-end="url(#f22d1-a)" style="stroke-width:2"/>
+<path d="M600 150C640 146 640 64 600 58" class="ln s-warm" marker-end="url(#f22d1-a)" style="stroke-width:2"/>
+<text x="648" y="222" class="t t-s k-warm t-b">la espera se</text>
+<text x="648" y="238" class="t t-s k-warm t-b">convierte en ocupación</text>
+<rect x="660" y="300" width="222" height="110" rx="10" class="caja"/>
+<text x="672" y="322" class="t t-xs t-b t-m">LEY DE LITTLE</text>
+<text x="672" y="342" class="t t-s">adentro = llegadas/s × tiempo</text>
+<text x="672" y="366" class="t t-s t-mono">30 × 0,2 s = 6  (hay 20 hilos)</text>
+<text x="672" y="388" class="t t-s t-mono k-warm">30 × 10 s = 300 (no alcanzan)</text>
+</svg></div><figcaption><b>Un fallo en cascada, de abajo hacia arriba.</b> Cuatro pisos apilados. Abajo, la Pasarela Ejemplo: «contesta en 10 s en lugar de 0,2 s». Encima, el servicio <code>pagos</code> con su pool de 20 hilos dibujados como casillas, todas en naranja y rotuladas «esperando a la pasarela», y una fila de peticiones que crece a su lado. Encima, <code>pedidos</code>, con sus hilos esperando a <code>pagos</code>. Arriba, la web de la tienda: la página de pagar, pero también la lista de pedidos, que no usa la pasarela, muestran un reloj de arena. Flechas rojas suben de un piso al siguiente con la leyenda «la espera se convierte en ocupación». A la derecha, la ley de Little: peticiones adentro = llegadas por segundo × tiempo adentro, con 30 × 0,2 = 6 y 30 × 10 = 300.</figcaption></figure><div class="prose"><p>El capítulo 6 nombró las falacias de la computación distribuida, la primera de las cuales dice que la red es confiable. Este capítulo es la respuesta práctica: si la red y las dependencias van a fallar, el servicio tiene que estar preparado para que su falla no se contagie. Esa capacidad se llama <b>resiliencia</b> (<i>resilience</i>): seguir funcionando, aunque sea a medias, cuando algo de lo que dependes falla, y volver a la normalidad solo cuando el problema pasa. Las defensas de las secciones siguientes son las que Michael Nygard reunió en su libro <i>Release It!</i> (2007), que les dio los nombres que hoy usa toda la industria, y el capítulo las escribe a mano en <code>cap22_resiliencia/resiliencia.py</code> para que se vea lo que hacen por dentro.</p></div></section>
+<section><h2>Timeouts: el primer mecanismo de defensa</h2><div class="prose"><p>La primera defensa es la más simple y la que más se olvida. Un <b>timeout</b> (<i>timeout</i>, tiempo de espera máximo) es el tiempo que un cliente acepta esperar una respuesta antes de rendirse. Muchas bibliotecas HTTP, si no se les dice nada, esperan para siempre: <code>urllib</code> de Python, sin el parámetro <code>timeout</code>, usa el valor global del módulo <code>socket</code>, que por defecto es ninguno. Y Requests, la biblioteca HTTP más usada de Python, lo dice en su documentación: casi todo el código de producción debería pasar un timeout en cada petición, porque sin él el programa puede quedar colgado.</p><p>Un timeout no hace que la pasarela conteste más rápido. Lo que hace es convertir una espera indefinida en un error rápido y conocido, y devolver el hilo al pool para que atienda a otro cliente. En la noche del viernes, un timeout de 2 segundos habría limitado la ocupación de cada hilo: con la ley de Little, 30 cobros por segundo por 2 segundos son 60 adentro, todavía demasiados para 20 hilos, pero el contagio habría sido mucho más lento, y las otras defensas del capítulo se encargan del resto.</p><p>¿Cuánto debe durar? No hay un número universal, pero sí un método. Se mira cuánto tarda la dependencia cuando funciona bien (la latencia en su <b>percentil 99</b>, <i>99th percentile</i>: el valor que solo el 1 % de las respuestas supera) y se pone el timeout un poco por encima. Si la pasarela responde en 300 milisegundos el 99 % de las veces, un timeout de 1 o 2 segundos deja pasar casi todo lo normal y corta lo anormal. Un timeout de 30 segundos, en cambio, no protege de nada.</p><p>En un sistema con varios saltos aparece otra regla: el <b>presupuesto de tiempo</b> (<i>deadline</i>, la hora límite de toda la operación). Si el navegador de Renata espera 5 segundos por el botón «Pagar», no tiene sentido que <code>pedidos</code> espere 5 segundos a <code>pagos</code> y que <code>pagos</code> espere otros 5 a la pasarela: cuando la respuesta llegue, nadie la estará esperando. Cada salto debe esperar menos que el anterior, o mejor, recibir la hora límite y descontar lo que ya se gastó. gRPC lo hace de serie con sus <i>deadlines</i>, que viajan con cada llamada.</p></div><figure class="fig fig-flujo" id="22-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:740px" role="img" aria-label="El presupuesto de tiempo que se descuenta en cada salto. Diagrama de secuencia con cinco participantes: el navegador de Renata, el gateway, pedidos, pagos y la Pasarela Ejemplo. El navegador envía POST pagar con un presupuesto de 5 segundos. Al gateway le quedan 4,9 segundos, a pedidos 4,8 y a pagos 4,5. Pagos llama a la pasarela con un timeout de 2 segundos, menor que lo que le queda. La pasarela no contesta; a los 2 segundos pagos corta la espera y responde un error rápido, que vuelve hasta el navegador como pago por confirmar. Abajo, en gris, la versión sin presupuesto: cada salto espera 5 segundos por su cuenta y la respuesta llega cuando el navegador ya se rindió.">
+<defs>
+<marker id="f22d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f22d2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker>
+</defs>
+<rect x="20" y="16" width="130" height="40" rx="8" class="d-casa"/><text x="85" y="41" class="t t-s t-b k-casa" text-anchor="middle">Navegador</text>
+<rect x="200" y="16" width="130" height="40" rx="8" class="caja"/><text x="265" y="41" class="t t-s t-b" text-anchor="middle">gateway</text>
+<rect x="380" y="16" width="130" height="40" rx="8" class="c-red"/><text x="445" y="41" class="t t-s t-b k-red" text-anchor="middle">pedidos</text>
+<rect x="560" y="16" width="130" height="40" rx="8" class="c-tra"/><text x="625" y="41" class="t t-s t-b k-tra" text-anchor="middle">pagos</text>
+<rect x="740" y="16" width="140" height="40" rx="8" class="d-sis"/><text x="810" y="41" class="t t-s t-b k-sis" text-anchor="middle">Pasarela Ejemplo</text>
+<path d="M85 56V300M265 56V300M445 56V300M625 56V300M810 56V300" class="vida"/>
+<path d="M85 84H262" class="ln" marker-end="url(#f22d2-a)"/>
+<text x="92" y="78" class="t t-s">① POST pagar · presupuesto 5 s</text>
+<path d="M265 112H442" class="ln" marker-end="url(#f22d2-a)"/>
+<text x="272" y="106" class="t t-s">② quedan 4,9 s</text>
+<path d="M445 140H622" class="ln" marker-end="url(#f22d2-a)"/>
+<text x="452" y="134" class="t t-s">③ quedan 4,8 s</text>
+<path d="M625 168H807" class="ln" marker-end="url(#f22d2-a)"/>
+<text x="632" y="162" class="t t-s">④ quedan 4,5 s · timeout 2 s</text>
+<rect x="619" y="170" width="12" height="70" rx="3" class="d-sis"/>
+<text x="640" y="200" class="t t-s k-warm t-b">⏱ 2 s sin respuesta:</text>
+<text x="640" y="216" class="t t-s k-warm">corta la espera</text>
+<text x="818" y="210" class="t t-s t-m">…sigue</text>
+<text x="818" y="226" class="t t-s t-m">procesando</text>
+<path d="M622 252H448" class="ln s-warm" marker-end="url(#f22d2-b)"/>
+<text x="452" y="246" class="t t-s k-warm">⑤ «pago por confirmar»</text>
+<path d="M442 272H268" class="ln s-warm" marker-end="url(#f22d2-b)"/>
+<path d="M262 292H88" class="ln s-warm" marker-end="url(#f22d2-b)"/>
+<text x="92" y="286" class="t t-s k-warm">⑥ respuesta en ~2,5 s: llega a tiempo</text>
+<path d="M20 322H880" class="ln ln-d"/>
+<text x="20" y="346" class="t t-xs t-b t-m">SIN PRESUPUESTO: CADA SALTO ESPERA 5 S POR SU CUENTA</text>
+<g>
+<rect x="85" y="362" width="300" height="16" rx="3" class="caja"/>
+<text x="235" y="374" class="t t-xs" text-anchor="middle">navegador: 5 s</text>
+<rect x="265" y="384" width="300" height="16" rx="3" class="caja"/>
+<text x="415" y="396" class="t t-xs" text-anchor="middle">pedidos espera a pagos: 5 s</text>
+<rect x="445" y="406" width="300" height="16" rx="3" class="caja"/>
+<text x="595" y="418" class="t t-xs" text-anchor="middle">pagos espera a la pasarela: 5 s</text>
+</g>
+<text x="760" y="372" class="t t-s k-warm t-b">el navegador ya</text>
+<text x="760" y="388" class="t t-s k-warm t-b">se rindió</text>
+</svg></div><figcaption><b>El presupuesto de tiempo que se descuenta en cada salto.</b> Diagrama de secuencia con cinco participantes: el navegador de Renata, el gateway, <code>pedidos</code>, <code>pagos</code> y la Pasarela Ejemplo. El navegador envía «POST pagar» con un presupuesto de 5 s. Cada flecha hacia la derecha lleva el presupuesto que queda: 4,9 s al llegar al gateway, 4,8 s a <code>pedidos</code>, 4,5 s a <code>pagos</code>, y <code>pagos</code> llama a la pasarela con un timeout de 2 s, menor que lo que le queda. La pasarela no contesta: a los 2 s, <code>pagos</code> corta la espera y responde un error rápido, que vuelve hacia la izquierda como «pago por confirmar». Abajo, en gris, la versión sin presupuesto: cada salto espera 5 s por su cuenta y la respuesta llega cuando el navegador ya se rindió.</figcaption></figure><div class="prose"><p>Un timeout tiene un costo que conviene decir en voz alta, porque es el origen de la mitad de los problemas de pagos: <b>el timeout no cancela el trabajo del otro lado</b>. Cuando <code>pagos</code> se cansa de esperar, la pasarela no se entera; sigue procesando y quizás aprueba el cobro diez segundos después. Por eso <code>cliente.py</code> no dice «el pago falló», sino «el pago queda por confirmar». Lo que sigue (consultar el estado del cobro, o reintentar con la misma clave de idempotencia del capítulo 16) depende de eso.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un cobro sin timeout y con timeout contra la pasarela lenta</h3></div><p>Vas a levantar la Pasarela Ejemplo simulada en modo lento (tarda 5 segundos en contestar) y a cobrarle, con y sin timeout, el pedido nuevo de Renata: el 60234, una «Cafetera modelo A» y una «Olla modelo E» por 90,80 USD. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado, como en el capítulo 1, y dos terminales abiertas en la carpeta del proyecto. En la primera, deja corriendo la pasarela (escucha en el puerto 8000, o en el de la variable <code>PUERTO</code>):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap22_resiliencia.pasarela_http --modo lenta</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap22_resiliencia.cliente --sin-timeout</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap22_resiliencia.cliente --timeout 1</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota el tiempo total de cada comando.</span></li><li><span>Mira la terminal de la pasarela después del segundo comando y espera unos segundos.</span></li><li><span>Detén la pasarela con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> sin timeout, el cobro sale aprobado pero tarda <code>5.0 s</code>: un hilo del servicio estuvo bloqueado todo ese tiempo. Con <code>--timeout 1</code>, el cliente se rinde a <code>1.0 s</code> y dice <code>Sin respuesta: el pago queda «por confirmar»</code>. Pero la pasarela, cuatro segundos después, escribe <code>cobro PE-7F3A22 aprobado por 90.80 USD</code>: el cobro existió aunque el cliente no se enteró. El timeout protegió al servicio, no al pago.</p></div></section>
+<section><h2>Reintentos con espera exponencial y variación aleatoria (<i>jitter</i>)</h2><div class="prose"><p>Muchos fallos son pasajeros: un paquete perdido, un servidor que se reinicia, un pico de un segundo. Para esos, la respuesta natural es probar otra vez. Un <b>reintento</b> (<i>retry</i>) es repetir una operación que falló, con la esperanza de que la causa ya no esté. Bien usado, convierte errores en éxitos sin que el usuario se entere. Mal usado, convierte un tropiezo de medio segundo en un apagón de un minuto.</p><p>La primera regla es decidir <b>qué</b> se reintenta. Un timeout, una conexión rechazada o un <code>503 Service Unavailable</code> pueden ser pasajeros. Un <code>422</code> porque el monto no es válido o un pago rechazado por fondos insuficientes no lo son: repetirlos da el mismo resultado y suma carga. La función <code>reintentar</code> recibe la lista de errores reintentables, y su prueba <code>test_reintentar_no_repite_un_error_que_no_es_pasajero</code> lo comprueba. La segunda regla ya la conoces del capítulo 16: <b>solo se reintenta lo que es idempotente</b>. Un <code>GET</code> lo es por naturaleza; un <code>POST</code> de cobro lo es solo si lleva su <code>Idempotency-Key</code>, la misma en cada reintento.</p><p>La tercera regla es <b>cuánto esperar</b> entre intentos. Reintentar al instante es lo peor: si la pasarela está sobrecargada, el reintento la sobrecarga más. La <b>espera exponencial</b> (<i>exponential backoff</i>) duplica la espera en cada intento: 0,2 segundos, después 0,4, 0,8, 1,6, hasta un tope. Así, un servicio enfermo recibe cada vez menos presión de cada cliente.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def espera_exponencial(intento: int, base: float, tope: float) -&gt; float:</span>
+<span class="ln">    return min(tope, base * 2 ** intento)</span>
+<span class="ln"></span>
+<span class="ln">def espera_con_jitter(intento: int, base: float, tope: float, azar) -&gt; float:</span>
+<span class="ln">    return azar() * espera_exponencial(intento, base, tope)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La espera exponencial sola tiene un defecto, y aparece justo cuando más importa. Si cien clientes fallan en el mismo instante (porque la pasarela tuvo un tropiezo), los cien esperan exactamente 0,2 segundos y reintentan juntos; fallan juntos, esperan 0,4 y vuelven juntos. Es la <b>manada atronadora</b> (<i>thundering herd</i>): una ola de peticiones sincronizadas que golpea al servicio cada vez que intenta levantarse. El remedio es la <b>variación aleatoria</b> (<i>jitter</i>): cada cliente espera un tiempo al azar entre cero y la espera exponencial, el «full jitter» de la segunda función. Marc Brooker comparó en 2015, en el blog de arquitectura de AWS, varias formas de jitter con simulaciones, y mostró que agregar azar reduce mucho el trabajo total y el tiempo hasta que todos terminan.</p></div><figure class="fig fig-comparacion" id="22-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:720px" role="img" aria-label="Reintentos sincronizados frente a reintentos con jitter. Dos líneas de tiempo de 0 a 3 segundos, con una franja gris de 0 a 0,5 segundos, el tropiezo de la pasarela, y una línea punteada de capacidad de 25 peticiones cada 100 milisegundos. Arriba, sin jitter: cinco barras altas y aisladas en 0, 0,2, 0,6, 1,4 y 3,0 segundos, de 100, 100, 100, 75 y 50 peticiones, todas por encima de la capacidad. Abajo, con jitter: muchas barras bajas repartidas entre 0 y 2 segundos, casi todas por debajo de la capacidad después de 0,5 segundos. Al pie, los totales de la simulación: sin jitter, 75 cobros atendidos y 25 clientes que se rinden; con jitter, 94 atendidos y 6 que se rinden.">
+<text x="20" y="22" class="t t-b">Sin jitter: todos esperan 0,2 · 0,4 · 0,8 · 1,6 s</text>
+<rect x="60" y="40" width="133" height="120" class="d-inet"/>
+<text x="126" y="176" class="t t-xs t-m" text-anchor="middle">TROPIEZO 0–0,5 S</text>
+<path d="M60 160H860" class="ln"/>
+<path d="M60 130H860" class="ln ln-d s-red"/>
+<text x="858" y="124" class="t t-xs k-red" text-anchor="end">CAPACIDAD 25</text>
+<rect x="62" y="40" width="22" height="120" class="d-sis"/><text x="73" y="36" class="t t-xs" text-anchor="middle">100</text>
+<rect x="115" y="40" width="22" height="120" class="d-sis"/><text x="126" y="36" class="t t-xs" text-anchor="middle">100</text>
+<rect x="222" y="40" width="22" height="120" class="d-sis"/><text x="233" y="36" class="t t-xs" text-anchor="middle">100</text>
+<rect x="435" y="70" width="22" height="90" class="d-sis"/><text x="446" y="66" class="t t-xs" text-anchor="middle">75</text>
+<rect x="836" y="100" width="22" height="60" class="d-sis"/><text x="847" y="96" class="t t-xs" text-anchor="middle">50</text>
+<text x="60" y="176" class="t t-xs t-m">0 s</text><text x="326" y="176" class="t t-xs t-m" text-anchor="middle">1 s</text><text x="593" y="176" class="t t-xs t-m" text-anchor="middle">2 s</text><text x="858" y="176" class="t t-xs t-m" text-anchor="end">3 s</text>
+<text x="20" y="208" class="t t-b">Con jitter: cada uno espera un tiempo al azar entre 0 y esa espera</text>
+<rect x="60" y="230" width="133" height="120" class="d-inet"/>
+<text x="126" y="366" class="t t-xs t-m" text-anchor="middle">TROPIEZO 0–0,5 S</text>
+<path d="M60 350H860" class="ln"/>
+<path d="M60 320H860" class="ln ln-d s-red"/>
+<text x="858" y="314" class="t t-xs k-red" text-anchor="end">CAPACIDAD 25</text>
+<g>
+<rect x="62.0" y="230" width="22" height="120" class="d-sis"/>
+<rect x="88.7" y="265" width="22" height="85" class="d-sis"/>
+<rect x="115.3" y="318" width="22" height="32" class="d-sis"/>
+<rect x="142.0" y="312" width="22" height="38" class="d-sis"/>
+<rect x="168.7" y="303" width="22" height="47" class="d-sis"/>
+<rect x="195.3" y="333" width="22" height="17" class="c-enl"/>
+<rect x="222.0" y="334" width="22" height="16" class="c-enl"/>
+<rect x="248.7" y="333" width="22" height="17" class="c-enl"/>
+<rect x="275.3" y="328" width="22" height="22" class="c-enl"/>
+<rect x="302.0" y="340" width="22" height="10" class="c-enl"/>
+<rect x="328.7" y="343" width="22" height="7" class="c-enl"/>
+<rect x="355.3" y="344" width="22" height="6" class="c-enl"/>
+<rect x="382.0" y="348" width="22" height="2" class="c-enl"/>
+<rect x="408.7" y="346" width="22" height="4" class="c-enl"/>
+<rect x="435.3" y="349" width="22" height="1" class="c-enl"/>
+<rect x="462.0" y="349" width="22" height="1" class="c-enl"/>
+<rect x="488.7" y="349" width="22" height="1" class="c-enl"/>
+<rect x="542.0" y="345" width="22" height="5" class="c-enl"/>
+<rect x="568.7" y="346" width="22" height="4" class="c-enl"/>
+<rect x="595.3" y="349" width="22" height="1" class="c-enl"/>
+<text x="73" y="226" class="t t-xs" text-anchor="middle">158</text>
+</g>
+<text x="60" y="366" class="t t-xs t-m">0 s</text><text x="326" y="366" class="t t-xs t-m" text-anchor="middle">1 s</text><text x="593" y="366" class="t t-xs t-m" text-anchor="middle">2 s</text><text x="858" y="366" class="t t-xs t-m" text-anchor="end">3 s</text>
+<text x="20" y="400" class="t t-s">Sin jitter: <tspan class="t-b k-warm">75 atendidos, 25 se rinden</tspan>, pico tras la recuperación 100.   Con jitter: <tspan class="t-b k-enl">94 atendidos, 6 se rinden</tspan>, pico 18.</text>
+</svg></div><figcaption><b>Reintentos sincronizados frente a reintentos con jitter.</b> Dos líneas de tiempo de 0 a 3 segundos, una sobre otra, con una franja gris de 0 a 0,5 s rotulada «tropiezo de la pasarela» y una línea horizontal punteada «capacidad: 25 por cada 100 ms». Arriba, «sin jitter»: cinco barras altas y aisladas en 0, 0,2, 0,6, 1,4 y 3,0 s, de 100, 100, 100, 75 y 50 peticiones, todas por encima de la capacidad. Abajo, «con jitter»: muchas barras bajas repartidas entre 0 y 2 s, casi todas por debajo de la línea después de 0,5 s. Al pie, los totales de la simulación: sin jitter, 75 cobros atendidos y 25 clientes que se rinden; con jitter, 94 atendidos y 6 que se rinden.</figcaption></figure><div class="prose"><p>Hay una cuarta regla que se descubre tarde: <b>los reintentos se multiplican entre capas</b>. Si el navegador reintenta 3 veces, el gateway 3 veces y <code>pagos</code> 3 veces, una sola acción de Renata puede convertirse en 27 llamadas a la pasarela. La práctica recomendada es reintentar en una sola capa, la más cercana a la dependencia, y que las demás fallen rápido. Algunos equipos ponen además un <b>presupuesto de reintentos</b> (<i>retry budget</i>): los reintentos no pueden superar, digamos, el 10 % de las peticiones normales, para que en una caída general no dupliquen la carga.</p><p>En producción nadie escribe esto a mano. En Python se usan tenacity o stamina; en Java, Resilience4j; en .NET, Polly; y los SDK de los proveedores de nube traen reintentos con jitter de serie. Lo que sí hay que escribir es la configuración: qué errores se reintentan, cuántas veces, con qué tope, y en qué capa.</p></div><div class="lab" id="22-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Reintentos sincronizados frente a reintentos con <i>jitter</i>: mira la ola de peticiones</h3></div><p class="hint">Cien clientes fallan a la vez porque la Pasarela Ejemplo tuvo un tropiezo de medio segundo, y después ella atiende 25 peticiones cada 100 milisegundos. Cambia entre reintentos sin jitter y con jitter, mueve la cantidad de clientes, la capacidad, la espera base y los intentos, y mira el histograma de llegadas, el pico después de la recuperación, cuántos cobros se atienden y cuántos clientes se rinden. Simulado, con semilla fija: con los valores iniciales da las mismas cifras que <code>python -m cap22_resiliencia.ola</code>.</p><style>
+[id="22-lab-2"] .r22b-ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px 16px}
+[id="22-lab-2"] .r22b-graf{display:grid;gap:10px}
+[id="22-lab-2"] .r22b-panel{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="22-lab-2"] .r22b-panel h4{margin:0 0 4px;font:700 .9rem var(--f-display)}
+[id="22-lab-2"] .r22b-panel svg{display:block;width:100%;height:auto}
+[id="22-lab-2"] .r22b-panel .r22b-res{font:500 .78rem/1.45 var(--f-mono);color:var(--muted);overflow-wrap:anywhere}
+[id="22-lab-2"] .r22b-banda{fill:var(--line);opacity:.6}
+[id="22-lab-2"] .r22b-cap{stroke:var(--accent);stroke-width:1.5;stroke-dasharray:5 4}
+[id="22-lab-2"] .r22b-bar{fill:var(--warm)}
+[id="22-lab-2"] .r22b-bar.bajo{fill:var(--good)}
+[id="22-lab-2"] .r22b-txt{fill:var(--muted);font:500 11px var(--f-mono)}
+[id="22-lab-2"] .r22b-txtc{fill:var(--accent);font:600 11px var(--f-mono)}
+[id="22-lab-2"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<p class="hint">Barras: peticiones que llegan a la pasarela en cada tramo de 100 ms (en verde, las que caben). Línea punteada azul: la capacidad. Franja gris: el tropiezo.</p>
+<div class="r22b-ctrls">
+  <label class="ctl">Clientes que fallan a la vez <output id="r22b-oc">100</output><input type="range" id="r22b-cli" min="20" max="200" step="10" value="100"></label>
+  <label class="ctl">Capacidad de la pasarela (por 100 ms) <output id="r22b-ok">25</output><input type="range" id="r22b-cap" min="5" max="60" step="5" value="25"></label>
+  <label class="ctl">Espera base (s) <output id="r22b-ob">0.2</output><input type="range" id="r22b-base" min="0.1" max="0.8" step="0.1" value="0.2"></label>
+  <label class="ctl">Intentos por cliente <output id="r22b-oi">5</output><input type="range" id="r22b-int" min="2" max="8" step="1" value="5"></label>
+</div>
+<div class="r22b-graf">
+  <div class="r22b-panel"><h4>Sin jitter: todos esperan lo mismo</h4><svg id="r22b-g0" viewBox="0 0 640 170" role="img" aria-label="Llegadas a la pasarela cada 100 ms, reintentos sin jitter"></svg><div class="r22b-res" id="r22b-r0"></div></div>
+  <div class="r22b-panel"><h4>Con jitter: cada uno espera un tiempo al azar</h4><svg id="r22b-g1" viewBox="0 0 640 170" role="img" aria-label="Llegadas a la pasarela cada 100 ms, reintentos con jitter"></svg><div class="r22b-res" id="r22b-r1"></div></div>
+</div>
+<div class="readout texto" id="r22b-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Reintentos con clave y sin clave, y la ola de reintentos</h3></div><p>Vas a reintentar un cobro contra la pasarela lenta, primero con <code>Idempotency-Key</code> y después sin ella, y luego a correr la simulación de la ola. Necesitas el proyecto con el entorno virtual activado. En una terminal, deja corriendo la pasarela:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap22_resiliencia.pasarela_http --modo lenta</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En otra:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap22_resiliencia.cliente --timeout 1 --intentos 3</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap22_resiliencia.cliente --timeout 1 --intentos 3 --sin-clave</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap22_resiliencia.ola</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Después de los dos primeros comandos, espera unos segundos y cuenta en la terminal de la pasarela cuántos cobros se aprobaron en cada caso.</span></li><li><span>En la salida del tercero, compara las dos líneas de resumen y los dos histogramas.</span></li></ol><p><b>Qué observar:</b> los dos clientes dicen lo mismo (tres intentos fallidos por timeout y <code>Sin respuesta</code>), pero la pasarela cuenta otra historia: con clave, un <code>cobro … aprobado</code> y dos <code>clave repetida: devuelve el cobro … sin cobrar otra vez</code>; sin clave, tres cobros aprobados a Renata por el mismo pedido. En la ola, sin jitter las llegadas son cinco bloques de <code>100</code>, <code>100</code>, <code>100</code>, <code>75</code> y <code>50</code> y se atienden 75 cobros; con jitter, el pico después de la recuperación baja a <code>18</code> y se atienden 94. Son las cifras del laboratorio con sus valores iniciales.</p></div></section>
+<section><h2>Circuit breaker: cerrado, abierto y medio abierto</h2><div class="prose"><p>Los timeouts y los reintentos protegen una llamada. Pero si la pasarela lleva treinta segundos sin contestar, cada cobro nuevo sigue esperando su timeout completo, y cada reintento suma presión a un servicio que no puede más. Hace falta algo que recuerde lo que pasó con las llamadas anteriores y decida no llamar.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es el disyuntor del tablero eléctrico de una casa. Mientras todo anda bien, está cerrado y la corriente pasa. Si un aparato hace cortocircuito, el disyuntor salta y abre el circuito: deja de pasar corriente, para que no se queme el cable ni la casa. No se queda abierto para siempre: alguien lo vuelve a subir para probar, y si el cortocircuito sigue, vuelve a saltar al instante. Si ya se arregló, la luz vuelve.</p></div><div class="prose"><p>El <b>circuit breaker</b> (<i>circuit breaker</i>, disyuntor) es ese mecanismo en el software, y Nygard lo describió en <i>Release It!</i> con tres estados:</p><ul><li><b>Cerrado</b> (<i>closed</i>): las llamadas pasan a la dependencia. El breaker cuenta los fallos seguidos; si llegan a un umbral (cinco, en el proyecto), se abre.</li><li><b>Abierto</b> (<i>open</i>): el breaker no llama a la dependencia. Cada llamada falla al instante con un error propio, <code>CircuitoAbierto</code>, sin esperar ningún timeout. Así el servicio no gasta hilos y la pasarela no recibe presión mientras se recupera.</li><li><b>Medio abierto</b> (<i>half-open</i>): pasado un tiempo de espera (diez segundos en el proyecto), el breaker deja pasar una llamada de prueba. Si sale bien, se cierra y todo vuelve a la normalidad. Si falla, se abre otra vez y la espera vuelve a empezar.</li></ul></div><figure class="fig fig-esquema" id="22-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:720px" role="img" aria-label="Los tres estados del circuit breaker. Cerrado, en verde: las llamadas pasan y se cuentan los fallos seguidos. Abierto, en naranja: se falla al instante con CircuitoAbierto, sin llamar. Medio abierto, en azul: se deja pasar una llamada de prueba. De cerrado a abierto con 5 fallos seguidos; de abierto a medio abierto cuando pasaron 10 segundos; de medio abierto a cerrado si la prueba sale bien; de medio abierto a abierto si la prueba falla. Un lazo sobre cerrado: un éxito reinicia la cuenta. Debajo, la línea de tiempo de la simulación del capítulo: 60 segundos, la pasarela caída entre el segundo 10 y el 40, el circuito abierto en el 14, pruebas en el 24, el 34 y el 44, y cerrado otra vez en el 44.">
+<defs>
+<marker id="f22d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<ellipse cx="160" cy="130" rx="120" ry="62" class="c-enl"/>
+<text x="160" y="116" class="t t-b k-enl" text-anchor="middle">CERRADO</text>
+<text x="160" y="136" class="t t-s" text-anchor="middle">las llamadas pasan;</text>
+<text x="160" y="152" class="t t-s" text-anchor="middle">cuenta fallos seguidos</text>
+<ellipse cx="740" cy="130" rx="130" ry="62" class="d-sis"/>
+<text x="740" y="116" class="t t-b k-sis" text-anchor="middle">ABIERTO</text>
+<text x="740" y="136" class="t t-s" text-anchor="middle">falla al instante con</text>
+<text x="740" y="152" class="t t-s t-mono" text-anchor="middle">CircuitoAbierto</text>
+<ellipse cx="450" cy="290" rx="130" ry="56" class="c-red"/>
+<text x="450" y="280" class="t t-b k-red" text-anchor="middle">MEDIO ABIERTO</text>
+<text x="450" y="300" class="t t-s" text-anchor="middle">deja pasar una llamada</text>
+<text x="450" y="316" class="t t-s" text-anchor="middle">de prueba</text>
+<path d="M282 118H606" class="ln" marker-end="url(#f22d4-a)"/>
+<text x="444" y="108" class="t t-s t-b" text-anchor="middle">5 fallos seguidos</text>
+<path d="M700 190C680 250 640 280 584 286" class="ln" marker-end="url(#f22d4-a)"/>
+<text x="690" y="250" class="t t-s t-b">pasaron 10 s</text>
+<path d="M322 286C260 280 200 240 180 196" class="ln" marker-end="url(#f22d4-a)"/>
+<text x="120" y="254" class="t t-s t-b">la prueba sale bien</text>
+<path d="M520 240C560 210 600 190 636 178" class="ln ln-d" marker-end="url(#f22d4-a)"/>
+<text x="548" y="232" class="t t-s t-b">la prueba falla</text>
+<path d="M110 72C90 30 230 30 210 72" class="ln" marker-end="url(#f22d4-a)"/>
+<text x="160" y="28" class="t t-s t-m" text-anchor="middle">un éxito reinicia la cuenta</text>
+<path d="M20 372H880" class="ln ln-d"/>
+<text x="20" y="394" class="t t-xs t-b t-m">LA SIMULACIÓN DEL CAPÍTULO: UN COBRO POR SEGUNDO</text>
+<rect x="60" y="406" width="800" height="16" rx="3" class="c-enl"/>
+<rect x="246.7" y="406" width="400" height="16" class="d-sis"/>
+<rect x="380" y="406" width="13.3" height="16" class="c-red"/>
+<rect x="513.3" y="406" width="13.3" height="16" class="c-red"/>
+<rect x="646.7" y="406" width="13.3" height="16" class="c-red"/>
+<path d="M193.3 400V430M593.3 400V430" class="ln s-warm" style="stroke-width:2"/>
+<text x="193.3" y="446" class="t t-xs k-warm" text-anchor="middle">CAE 10 S</text>
+<text x="593.3" y="446" class="t t-xs k-warm" text-anchor="middle">VUELVE 40 S</text>
+<text x="246.7" y="462" class="t t-xs" text-anchor="middle">ABRE 14</text>
+<text x="386" y="462" class="t t-xs k-red" text-anchor="middle">PRUEBA 24</text>
+<text x="520" y="462" class="t t-xs k-red" text-anchor="middle">PRUEBA 34</text>
+<text x="653" y="462" class="t t-xs k-red" text-anchor="middle">PRUEBA 44: CIERRA</text>
+<text x="60" y="446" class="t t-xs t-m">0 S</text>
+<text x="860" y="446" class="t t-xs t-m" text-anchor="end">60 S</text>
+</svg></div><figcaption><b>Los tres estados del circuit breaker.</b> Tres círculos grandes en triángulo. «Cerrado», en verde: las llamadas pasan, se cuentan los fallos seguidos. «Abierto», en naranja: se falla al instante con CircuitoAbierto, sin llamar. «Medio abierto», en azul: se deja pasar una llamada de prueba. Flechas entre ellos con su condición: de cerrado a abierto, «5 fallos seguidos»; de abierto a medio abierto, «pasaron 10 s»; de medio abierto a cerrado, «la prueba sale bien»; de medio abierto a abierto, «la prueba falla». Un lazo sobre cerrado: «un éxito reinicia la cuenta». Debajo, la línea de tiempo de la simulación del capítulo: 60 segundos, la pasarela caída entre 10 y 40, el circuito abierto en 14, tres pruebas en 24, 34 y 44, y cerrado otra vez en 44.</figcaption></figure><div class="prose"><p>En el proyecto, la clase completa ocupa unas cincuenta líneas. Su corazón es la decisión antes de cada llamada y el registro después:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def llamar(self, operacion):</span>
+<span class="ln">    if self.estado_actual() == ABIERTO:     # ¿pasó la espera? abierto -&gt; medio abierto</span>
+<span class="ln">        raise CircuitoAbierto("circuito abierto: no se llama a la dependencia")</span>
+<span class="ln">    try:</span>
+<span class="ln">        resultado = operacion()</span>
+<span class="ln">    except Exception:</span>
+<span class="ln">        self._registrar_fallo()             # en medio abierto, reabre</span>
+<span class="ln">        raise</span>
+<span class="ln">    self._registrar_exito()                 # cierra y reinicia la cuenta</span>
+<span class="ln">    return resultado</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>demo_breaker.py</code> simula sesenta segundos con un intento de cobro por segundo, y la pasarela caída entre el segundo 10 y el 40. Los primeros cinco cobros de la caída fallan después de esperar su timeout de 2 segundos; en el segundo 14 el circuito se abre, y durante los diez segundos siguientes los cobros se rechazan al instante. En los segundos 24 y 34 la llamada de prueba falla y el circuito vuelve a abrirse; en el 44 la prueba sale bien y el circuito se cierra. Resultado: la pasarela enferma recibió 7 llamadas en lugar de 30, y los clientes pasaron 14 segundos esperando timeouts en lugar de 60. El precio también se ve: entre el segundo 40 y el 43 la pasarela ya estaba sana y el circuito seguía rechazando cobros. Un breaker siempre tarda un poco en darse cuenta de que el problema pasó.</p><p>¿Qué hace el servicio con un <code>CircuitoAbierto</code>? Lo mismo que con cualquier error esperado: decide una respuesta útil. Para Renata, «no pudimos procesar el pago ahora, tu pedido quedó guardado y te avisaremos», con el pedido en estado <code>creado</code> y el cobro en una cola para más tarde. Eso ya es degradar con elegancia, el tema de dos secciones más abajo.</p></div><div class="lab" id="22-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El circuit breaker que se abre y se cierra mientras la pasarela de pagos falla y se recupera</h3></div><p class="hint">Sesenta segundos con un cobro por segundo frente a la Pasarela Ejemplo simulada. Mueve cuándo empieza y cuándo termina la caída, el umbral de fallos y la espera en abierto, o apaga el breaker, y mira la línea de tiempo con el estado del circuito y el resultado de cada cobro, las transiciones y cuántas llamadas recibió la pasarela enferma. Con los valores iniciales da las mismas cifras que <code>python -m cap22_resiliencia.demo_breaker</code>.</p><style>
+[id="22-lab-1"] .r22a-ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px 16px}
+[id="22-lab-1"] .r22a-cas{display:flex;gap:8px;align-items:center;font:500 .86rem var(--f-display)}
+[id="22-lab-1"] .r22a-fila{display:grid;gap:3px;margin-top:8px}
+[id="22-lab-1"] .r22a-rot{font:700 .7rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="22-lab-1"] .r22a-celdas{display:grid;grid-template-columns:repeat(60,1fr);gap:1px}
+[id="22-lab-1"] .r22a-celdas span{height:18px;border-radius:2px;background:var(--line)}
+[id="22-lab-1"] .r22a-celdas span.sana{background:var(--good-soft)}
+[id="22-lab-1"] .r22a-celdas span.caida{background:var(--warm)}
+[id="22-lab-1"] .r22a-celdas span.ok{background:var(--good)}
+[id="22-lab-1"] .r22a-celdas span.falla{background:var(--warm)}
+[id="22-lab-1"] .r22a-celdas span.rech{background:var(--muted);opacity:.55}
+[id="22-lab-1"] .r22a-celdas span.C{background:var(--good)}
+[id="22-lab-1"] .r22a-celdas span.A{background:var(--warm)}
+[id="22-lab-1"] .r22a-celdas span.M{background:var(--accent)}
+[id="22-lab-1"] .r22a-eje{display:flex;justify-content:space-between;font:500 .7rem var(--f-mono);color:var(--muted)}
+[id="22-lab-1"] .r22a-ley{display:flex;flex-wrap:wrap;gap:4px 14px;font:500 .76rem var(--f-display);color:var(--muted);margin-top:6px}
+[id="22-lab-1"] .r22a-ley i{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px}
+[id="22-lab-1"] .r22a-trans{font:500 .78rem/1.5 var(--f-mono);margin:6px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 12px}
+[id="22-lab-1"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<div class="r22a-ctrls">
+  <label class="ctl">La pasarela se cae en el segundo <output id="r22a-od">10</output><input type="range" id="r22a-desde" min="0" max="55" step="1" value="10"></label>
+  <label class="ctl">y vuelve en el segundo <output id="r22a-oh">40</output><input type="range" id="r22a-hasta" min="1" max="60" step="1" value="40"></label>
+  <label class="ctl">Umbral: fallos seguidos que abren <output id="r22a-ou">5</output><input type="range" id="r22a-umbral" min="1" max="10" step="1" value="5"></label>
+  <label class="ctl">Espera en abierto (s) <output id="r22a-oe">10</output><input type="range" id="r22a-espera" min="2" max="20" step="1" value="10"></label>
+</div>
+<label class="r22a-cas"><input type="checkbox" id="r22a-con" checked> con circuit breaker</label>
+<div class="r22a-fila"><span class="r22a-rot">Pasarela Ejemplo (simulada)</span><div class="r22a-celdas" id="r22a-pas" aria-hidden="true"></div></div>
+<div class="r22a-fila"><span class="r22a-rot">Cobros, uno por segundo</span><div class="r22a-celdas" id="r22a-cob" aria-hidden="true"></div></div>
+<div class="r22a-fila"><span class="r22a-rot">Estado del circuito</span><div class="r22a-celdas" id="r22a-est" aria-hidden="true"></div>
+  <div class="r22a-eje"><span>0 s</span><span>15</span><span>30</span><span>45</span><span>60 s</span></div></div>
+<div class="r22a-ley">
+  <span><i style="background:var(--good)"></i>cobro bien / cerrado</span>
+  <span><i style="background:var(--warm)"></i>cobro falló tras 2 s / abierto / caída</span>
+  <span><i style="background:var(--muted);opacity:.55"></i>rechazado al instante</span>
+  <span><i style="background:var(--accent)"></i>medio abierto (llamada de prueba)</span>
+</div>
+<ul class="r22a-trans" id="r22a-trans" aria-label="Transiciones del circuito"></ul>
+<div class="readout texto" id="r22a-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El circuit breaker, segundo a segundo</h3></div><p>Vas a correr la simulación del breaker con su configuración inicial, sin breaker y con otra configuración. Necesitas el proyecto con el entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap22_resiliencia.demo_breaker</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap22_resiliencia.demo_breaker --sin-breaker</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap22_resiliencia.demo_breaker --umbral 3 --espera 5</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap22_resiliencia/test_resiliencia.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera salida, ubica las letras <code>M</code> de la línea <code>circuito</code> y lo que pasa con el cobro de ese mismo segundo.</span></li><li><span>Compara la última línea de las tres simulaciones.</span></li><li><span>Abre <code>cap22_resiliencia/test_resiliencia.py</code> y busca cómo la prueba hace pasar el tiempo sin esperar.</span></li></ol><p><b>Qué observar:</b> con el breaker, <code>Llamadas a la pasarela: 33  fallidas: 7  rechazadas al instante: 27  segundos esperando timeouts: 14</code>; sin él, <code>60</code>, <code>30</code>, <code>0</code> y <code>60</code>. Con umbral 3 y espera 5, el circuito se abre antes y prueba más seguido: 8 fallidas, pero se cierra en el segundo 42 en lugar del 44. Las pruebas pasan sin esperar un solo segundo porque el breaker recibe el reloj desde afuera y la prueba lo adelanta con <code>reloj.t = 10</code>, el mismo truco del reloj fijo de «Ingeniería de software».</p></div></section>
+<section><h2>Bulkhead: compartimentos que aíslan el daño</h2><div class="prose"><p>El circuit breaker protege a la pasarela y a quien la llama. Pero mientras se abre, los primeros fallos ya ocuparon hilos, y si el servicio de pedidos usa un solo pool para todo (cobrar, consultar pedidos, calcular envíos), unos segundos de pasarela lenta bastan para que Renata no pueda ni ver su pedido 59521. Hace falta encerrar el daño.</p></div><div class="analogia"><b>Imagínalo así</b><p>Los barcos grandes tienen el casco dividido en compartimentos estancos, separados por mamparos. Si un choque abre un agujero en la proa, entra agua en ese compartimento y en ningún otro: el barco se inclina, pero no se hunde. Sin mamparos, el agua de un agujero llena todo el casco.</p></div><div class="prose"><p>El patrón se llama precisamente así, <b>bulkhead</b> (<i>bulkhead</i>, mamparo), y también viene de Nygard: dividir los recursos compartidos (hilos, conexiones, memoria) en compartimentos, uno por dependencia o por tipo de trabajo, para que el agotamiento de uno no agote a los demás. En el servicio de pedidos: un compartimento de 6 hilos para cobrar en la pasarela y otro de 14 para todo lo demás. Si la pasarela se pone lenta, los 6 hilos de pagos se llenan y la llamada número 7 se rechaza al instante, sin esperar, mientras las consultas siguen con sus 14 hilos intactos.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">pagos = Bulkhead("pagos", maximo=6)</span>
+<span class="ln"></span>
+<span class="ln">def cobrar(pedido):</span>
+<span class="ln">    with pagos:                       # si ya hay 6 cobros en curso: CompartimentoLleno, al instante</span>
+<span class="ln">        return pasarela.cobrar(pedido)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-arquitectura" id="22-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:720px" role="img" aria-label="Un pool compartido frente a compartimentos. A la izquierda, sin bulkhead: un solo pool de 20 hilos del servicio de pedidos, todos ocupados esperando a la pasarela, y las consultas de pedidos haciendo fila afuera. A la derecha, con bulkhead: el mismo servicio con dos compartimentos separados por una pared gruesa; pagos, con 6 hilos, todos ocupados, rechaza al instante la llamada que sobra con CompartimentoLleno; consultas, con 14 hilos, atiende a Renata: GET /api/v1/pedidos/59521 responde 200. Abajo, la Pasarela Ejemplo lenta, conectada solo al compartimento de pagos.">
+<defs>
+<marker id="f22d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="26" class="t t-b">Sin bulkhead: un solo pool de 20 hilos</text>
+<rect x="20" y="40" width="400" height="200" rx="12" class="caja"/>
+<text x="36" y="62" class="t t-s t-b">servicio pedidos</text>
+<g>
+<rect x="40" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="76" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="112" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="148" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="184" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="220" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="256" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="292" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="328" y="78" width="30" height="40" rx="4" class="d-sis"/><rect x="364" y="78" width="30" height="40" rx="4" class="d-sis"/>
+<rect x="40" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="76" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="112" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="148" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="184" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="220" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="256" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="292" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="328" y="126" width="30" height="40" rx="4" class="d-sis"/><rect x="364" y="126" width="30" height="40" rx="4" class="d-sis"/>
+</g>
+<text x="40" y="190" class="t t-s k-warm t-b">20 de 20 «esperando a la pasarela»</text>
+<text x="40" y="214" class="t t-s">consultas en fila:</text>
+<rect x="160" y="202" width="30" height="16" rx="4" class="c-red"/><rect x="196" y="202" width="30" height="16" rx="4" class="c-red"/><rect x="232" y="202" width="30" height="16" rx="4" class="c-red"/>
+<text x="274" y="215" class="t t-s k-warm">⌛ Renata espera</text>
+<text x="470" y="26" class="t t-b">Con bulkhead: dos compartimentos</text>
+<rect x="470" y="40" width="410" height="200" rx="12" class="caja"/>
+<text x="486" y="62" class="t t-s t-b">servicio pedidos</text>
+<rect x="486" y="74" width="150" height="150" rx="8" class="d-sis"/>
+<text x="496" y="94" class="t t-s t-b k-sis">pagos · 6 hilos</text>
+<rect x="500" y="104" width="36" height="34" rx="4" class="d-sis"/><rect x="544" y="104" width="36" height="34" rx="4" class="d-sis"/><rect x="588" y="104" width="36" height="34" rx="4" class="d-sis"/>
+<rect x="500" y="144" width="36" height="34" rx="4" class="d-sis"/><rect x="544" y="144" width="36" height="34" rx="4" class="d-sis"/><rect x="588" y="144" width="36" height="34" rx="4" class="d-sis"/>
+<text x="496" y="200" class="t t-xs k-warm">el 7.º cobro: rechazado</text>
+<text x="496" y="214" class="t t-xs t-mono k-warm">CompartimentoLleno</text>
+<rect x="644" y="70" width="8" height="158" rx="2" class="ln" style="fill:var(--ink);stroke:none"/>
+<rect x="660" y="74" width="206" height="150" rx="8" class="c-enl"/>
+<text x="670" y="94" class="t t-s t-b k-enl">consultas · 14 hilos</text>
+<rect x="672" y="104" width="22" height="30" rx="3" class="c-enl"/><rect x="698" y="104" width="22" height="30" rx="3" class="caja"/><rect x="724" y="104" width="22" height="30" rx="3" class="caja"/><rect x="750" y="104" width="22" height="30" rx="3" class="caja"/><rect x="776" y="104" width="22" height="30" rx="3" class="caja"/><rect x="802" y="104" width="22" height="30" rx="3" class="caja"/><rect x="828" y="104" width="22" height="30" rx="3" class="caja"/>
+<rect x="672" y="140" width="22" height="30" rx="3" class="caja"/><rect x="698" y="140" width="22" height="30" rx="3" class="caja"/><rect x="724" y="140" width="22" height="30" rx="3" class="caja"/><rect x="750" y="140" width="22" height="30" rx="3" class="caja"/><rect x="776" y="140" width="22" height="30" rx="3" class="caja"/><rect x="802" y="140" width="22" height="30" rx="3" class="caja"/><rect x="828" y="140" width="22" height="30" rx="3" class="caja"/>
+<text x="670" y="194" class="t t-xs t-mono">GET /api/v1/pedidos/59521</text>
+<text x="670" y="210" class="t t-xs t-mono k-enl t-b">→ 200 en 0,05 s</text>
+<rect x="290" y="320" width="320" height="60" rx="10" class="d-sis"/>
+<text x="450" y="346" class="t t-b k-sis" text-anchor="middle">Pasarela Ejemplo (lenta)</text>
+<text x="450" y="366" class="t t-s" text-anchor="middle">cada cobro tarda 10 s</text>
+<path d="M220 240L360 316" class="ln" marker-end="url(#f22d5-a)"/>
+<path d="M560 240L520 316" class="ln" marker-end="url(#f22d5-a)"/>
+<text x="230" y="290" class="t t-s t-m">todo el pool</text>
+<text x="550" y="290" class="t t-s t-m">solo pagos</text>
+<text x="20" y="408" class="t t-s t-m">Mismo servicio, misma pasarela lenta: el mamparo decide cuánto puede ocupar cada parte.</text>
+</svg></div><figcaption><b>Un pool compartido frente a compartimentos.</b> Dos mitades. A la izquierda, «sin bulkhead»: un solo pool de 20 hilos del servicio de pedidos, todos en naranja con la etiqueta «esperando a la pasarela», y las peticiones de consulta de pedidos, en azul, haciendo fila afuera con un reloj de arena. A la derecha, «con bulkhead»: el mismo servicio con dos compartimentos separados por una pared gruesa: «pagos, 6 hilos», todos en naranja y una petición rechazada al instante con «CompartimentoLleno», y «consultas, 14 hilos», en verde, atendiendo a Renata con «GET /api/v1/pedidos/59521 → 200». Abajo, la Pasarela Ejemplo lenta, conectada solo al compartimento de pagos.</figcaption></figure><div class="prose"><p>El bulkhead aparece en muchas escalas. Dentro de un proceso, como pools de hilos o semáforos separados (<code>Bulkhead</code> en el proyecto usa un semáforo de la biblioteca estándar). Entre procesos, como réplicas dedicadas: un grupo de instancias para la web y otro para la app, de modo que una avalancha en una no tire a la otra. Y en la nube, como cuentas, regiones o celdas separadas. La idea es siempre la misma: decidir de antemano cuánto puede consumir cada parte, para que ninguna se quede con todo.</p></div><div class="lab" id="22-lab-3"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un fallo en cascada con y sin bulkhead</h3></div><p class="hint">El servicio de pedidos atiende cobros y consultas con 20 hilos, y la Pasarela Ejemplo simulada se pone lenta a mitad de la simulación. Activa o quita el bulkhead, mueve cuántos hilos van al compartimento de pagos, la lentitud de la pasarela y la proporción de cobros, y mira los hilos ocupados segundo a segundo y el porcentaje de consultas que siguen respondiendo. Simulado, con tiempos deterministas.</p><style>
+[id="22-lab-3"] .r22c-ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px 16px}
+[id="22-lab-3"] .r22c-cas{display:flex;gap:8px;align-items:center;font:500 .86rem var(--f-display)}
+[id="22-lab-3"] .r22c-panel{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="22-lab-3"] .r22c-panel h4{margin:0 0 4px;font:700 .9rem var(--f-display)}
+[id="22-lab-3"] .r22c-panel svg{display:block;width:100%;height:auto}
+[id="22-lab-3"] .r22c-pag{fill:var(--warm)}
+[id="22-lab-3"] .r22c-con{fill:var(--accent)}
+[id="22-lab-3"] .r22c-banda{fill:var(--line);opacity:.55}
+[id="22-lab-3"] .r22c-lin{fill:none;stroke:var(--good);stroke-width:2.2}
+[id="22-lab-3"] .r22c-lim{stroke:var(--ink);stroke-width:1.2;stroke-dasharray:4 4}
+[id="22-lab-3"] .r22c-txt{fill:var(--muted);font:500 11px var(--f-mono)}
+[id="22-lab-3"] .r22c-ley{display:flex;flex-wrap:wrap;gap:4px 14px;font:500 .76rem var(--f-display);color:var(--muted)}
+[id="22-lab-3"] .r22c-ley i{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px}
+[id="22-lab-3"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<p class="hint">Llegan 40 peticiones por segundo. Una consulta tarda 0,05 s; un cobro, 0,2 s, salvo entre el segundo 10 y el 40, cuando la pasarela se pone lenta. Una petición que espera un hilo más de 1 s se da por perdida. Sin timeouts ni circuit breaker, para ver solo el efecto del bulkhead.</p>
+<div class="r22c-ctrls">
+  <label class="ctl">Hilos del compartimento de pagos <output id="r22c-ob">6</output><input type="range" id="r22c-b" min="1" max="19" step="1" value="6"></label>
+  <label class="ctl">Cobro con la pasarela lenta (s) <output id="r22c-ol">10</output><input type="range" id="r22c-l" min="1" max="20" step="1" value="10"></label>
+  <label class="ctl">Proporción de cobros <output id="r22c-op">30 %</output><input type="range" id="r22c-p" min="10" max="60" step="5" value="30"></label>
+</div>
+<label class="r22c-cas"><input type="checkbox" id="r22c-con" checked> con bulkhead (pagos y consultas en compartimentos separados)</label>
+<div class="r22c-panel"><h4>Hilos ocupados (de 20) y consultas que responden</h4>
+<svg id="r22c-g" viewBox="0 0 640 200" role="img" aria-label="Hilos ocupados por cobros y por consultas segundo a segundo, y porcentaje de consultas atendidas"></svg>
+<div class="r22c-ley"><span><i style="background:var(--warm)"></i>hilos en cobros</span><span><i style="background:var(--accent)"></i>hilos en consultas</span><span><i style="background:var(--good)"></i>% de consultas atendidas</span><span><i style="background:var(--line)"></i>pasarela lenta</span></div>
+</div>
+<div class="readout texto" id="r22c-out" aria-live="polite"></div></div></section>
+<section><h2>Degradar con elegancia: respuestas por defecto y funciones apagadas</h2><div class="prose"><p>Cuando una dependencia falla y el breaker está abierto, el servicio tiene una decisión que no es técnica sino de negocio: ¿qué le respondo al cliente? Responder un error es la opción más fácil y casi nunca la mejor. <b>Degradar con elegancia</b> (<i>graceful degradation</i>) es seguir ofreciendo una versión reducida pero útil del servicio cuando una parte no está disponible.</p><p>En Tienda Ejemplo, cada dependencia tiene su respuesta degradada, decidida con anticipación junto con negocio:</p><div class="tbl"><table><thead><tr><th>Si falla</th><th>En lugar de un error</th><th>Lo que se pierde</th></tr></thead><tbody><tr><td>La Pasarela Ejemplo</td><td>El pedido queda <code>creado</code> con el pago «por confirmar» y se cobra desde una cola cuando la pasarela vuelve; Renata recibe un aviso</td><td>El cobro inmediato</td></tr><tr><td><code>envios</code> (el cálculo de la fecha de entrega)</td><td>Un valor por defecto: «de 3 a 5 días hábiles»</td><td>La fecha exacta</td></tr><tr><td>Las recomendaciones</td><td>La lista de los más vendidos, guardada en la caché del capítulo 10</td><td>La personalización</td></tr><tr><td><code>inventario</code></td><td>Aceptar el pedido y confirmar la existencia después, con la compensación de la saga si no hay</td><td>La certeza inmediata</td></tr></tbody></table></div><p>En código, el patrón es un <b>respaldo</b> (<i>fallback</i>): si la operación falla, se usa otra respuesta, y se dice que es degradada. <code>con_respaldo</code> devuelve el resultado y una marca, para que el servicio pueda registrar cuántas respuestas degradadas está dando, una métrica que alguien debería estar mirando:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">estimado, degradado = con_respaldo(lambda: envios.fecha_estimada(pedido),</span>
+<span class="ln">                                   lambda: "de 3 a 5 días hábiles")</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Hay una segunda forma de degradar, más drástica: <b>apagar funciones</b> enteras durante una emergencia, como las recomendaciones o la búsqueda avanzada, para liberar capacidad para lo esencial, que es vender. Se hace con interruptores de configuración que se cambian sin desplegar, las <i>feature flags</i>, que se explican en <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>. La degradación más importante, sin embargo, es la que se diseña antes del incidente: una lista escrita de qué funciones son esenciales y cuáles se pueden sacrificar, para que el viernes a las 21:10 nadie tenga que decidirlo improvisando.</p></div></section>
+<section><h2>Escalado horizontal, balanceo de carga y servicios sin estado</h2><div class="prose"><p>Hasta aquí, el capítulo se defendió de las fallas de otros. Pero a veces el problema es el éxito propio: la promoción funciona y llegan cuatro veces más pedidos de los que una instancia del servicio puede atender. Hay dos formas de crecer. El <b>escalado vertical</b> (<i>vertical scaling</i>) es poner una máquina más grande: más núcleos, más memoria. Es simple, pero tiene techo y deja un único punto de falla. El <b>escalado horizontal</b> (<i>horizontal scaling</i>) es poner más copias del mismo servicio, una al lado de la otra, y repartir el trabajo entre ellas. No tiene techo práctico y, si una copia muere, las demás siguen.</p><p>Para repartir las peticiones hace falta un <b>balanceador de carga</b> (<i>load balancer</i>): un intermediario que recibe cada petición y la envía a una de las réplicas. Los algoritmos más comunes son tres. <b>Por turnos</b> (<i>round robin</i>): una a cada réplica, en orden. <b>Menos conexiones</b> (<i>least connections</i>): a la réplica con menos peticiones en curso, que funciona mejor cuando unas peticiones tardan mucho más que otras. Y <b>por hash</b> (<i>hashing</i>) de algún dato, como el cliente, para que las peticiones de Renata vayan siempre a la misma réplica. El balanceador también hace <b>chequeos de salud</b> (<i>health checks</i>): consulta cada pocos segundos una ruta como <code>/salud</code> de cada réplica y deja de enviarle tráfico a la que no contesta. Nginx, HAProxy y Envoy son balanceadores de código abierto muy usados, y cada nube tiene el suyo.</p></div><figure class="fig fig-arquitectura" id="22-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:720px" role="img" aria-label="Escalado horizontal con servicios sin estado. A la izquierda, los clientes: la web y la app de Tienda Ejemplo. En el centro, un balanceador de carga con sus tres algoritmos: por turnos, menos conexiones y por hash. A la derecha, tres réplicas iguales del servicio pedidos con su chequeo de salud; la tercera falla el chequeo y el balanceador ya no le envía tráfico. Debajo, compartidas por todas las réplicas, la base de datos y la caché: el estado vive ahí. Una nota tachada: sesión guardada en la memoria de la réplica 2; si Renata cae en la réplica 1, la sesión no existe.">
+<defs>
+<marker id="f22d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="80" width="150" height="50" rx="8" class="d-casa"/>
+<text x="95" y="110" class="t t-s t-b k-casa" text-anchor="middle">web de la tienda</text>
+<rect x="20" y="160" width="150" height="50" rx="8" class="d-casa"/>
+<text x="95" y="190" class="t t-s t-b k-casa" text-anchor="middle">app de la tienda</text>
+<path d="M170 105L268 140M170 185L268 158" class="ln" marker-end="url(#f22d6-a)"/>
+<rect x="270" y="90" width="200" height="120" rx="10" class="caja"/>
+<text x="370" y="114" class="t t-b" text-anchor="middle">balanceador</text>
+<text x="286" y="140" class="t t-s">· por turnos</text>
+<text x="286" y="160" class="t t-s">· menos conexiones</text>
+<text x="286" y="180" class="t t-s">· por hash del cliente</text>
+<path d="M470 120L598 62M470 150L598 150" class="ln" marker-end="url(#f22d6-a)"/>
+<path d="M470 180L598 238" class="ln ln-d apagado"/>
+<rect x="600" y="36" width="190" height="52" rx="8" class="c-red"/>
+<text x="616" y="58" class="t t-s t-b k-red">pedidos · réplica 1</text>
+<text x="616" y="76" class="t t-xs t-mono k-enl">GET /salud → 200 ✓</text>
+<rect x="600" y="124" width="190" height="52" rx="8" class="c-red"/>
+<text x="616" y="146" class="t t-s t-b k-red">pedidos · réplica 2</text>
+<text x="616" y="164" class="t t-xs t-mono k-enl">GET /salud → 200 ✓</text>
+<rect x="600" y="212" width="190" height="52" rx="8" class="c-red apagado"/>
+<text x="616" y="234" class="t t-s t-b k-red">pedidos · réplica 3</text>
+<text x="616" y="252" class="t t-xs t-mono k-warm t-b">GET /salud → sin respuesta ✗</text>
+<text x="590" y="290" class="t t-xs k-warm" text-anchor="end">SIN TRÁFICO</text>
+<path d="M695 264V318" class="ln ln-d"/>
+<path d="M695 88V98M695 176V186" class="ln"/>
+<rect x="560" y="320" width="130" height="56" rx="8" class="c-fis"/>
+<text x="625" y="344" class="t t-s t-b k-fis" text-anchor="middle">base de datos</text>
+<text x="625" y="362" class="t t-xs" text-anchor="middle">pedidos y pagos</text>
+<rect x="710" y="320" width="130" height="56" rx="8" class="c-fis"/>
+<text x="775" y="344" class="t t-s t-b k-fis" text-anchor="middle">caché</text>
+<text x="775" y="362" class="t t-xs" text-anchor="middle">sesiones, catálogo</text>
+<text x="700" y="400" class="t t-s t-b" text-anchor="middle">el estado vive aquí, compartido</text>
+<path d="M820 62C870 100 870 280 820 320" class="ln" marker-end="url(#f22d6-a)"/>
+<path d="M790 150C840 180 840 290 800 320" class="ln" marker-end="url(#f22d6-a)"/>
+<rect x="20" y="268" width="420" height="96" rx="10" class="caja"/>
+<text x="36" y="292" class="t t-s t-b k-warm">Lo que no se hace</text>
+<text x="36" y="314" class="t t-s">sesión guardada en la memoria de la réplica 2</text>
+<path d="M36 310H340" class="ln s-warm" style="stroke-width:1.6"/>
+<text x="36" y="336" class="t t-s">si la siguiente petición de Renata cae en la</text>
+<text x="36" y="354" class="t t-s">réplica 1, su sesión no existe</text>
+</svg></div><figcaption><b>Escalado horizontal con servicios sin estado.</b> A la izquierda, los clientes (la web y la app de Tienda Ejemplo). En el centro, un balanceador de carga con sus tres algoritmos anotados: por turnos, menos conexiones, por hash. A la derecha, tres réplicas iguales del servicio <code>pedidos</code>, cada una con su chequeo de salud (<code>GET /salud → 200</code>); la tercera no responde y el balanceador ya no le envía tráfico. Debajo de las réplicas, compartidos por todas, la base de datos y la caché, rotuladas «el estado vive aquí». Una nota al costado, tachada: «sesión guardada en la memoria de la réplica 2», con la explicación «si Renata cae en la réplica 1, la sesión no existe».</figcaption></figure><div class="prose"><p>El escalado horizontal tiene una condición: que cualquier réplica pueda atender cualquier petición. Si la réplica 2 guarda en su memoria el carrito de Renata y la siguiente petición cae en la réplica 1, el carrito desaparece. Un <b>servicio sin estado</b> (<i>stateless service</i>) es el que no guarda nada entre una petición y la siguiente: todo lo que necesita viaja en la petición (el token del capítulo 11) o está en un almacén compartido (la base de datos, la caché). Es el factor VI, «Procesos», de <i>The Twelve-Factor App</i>, una lista de prácticas para servicios en la nube que publicó Heroku en 2011. La alternativa, las <b>sesiones pegajosas</b> (<i>sticky sessions</i>), en las que el balanceador manda a cada cliente siempre a la misma réplica, funciona, pero cada réplica que muere se lleva las sesiones de sus clientes.</p><p>Que las réplicas aparezcan solas cuando sube la carga y desaparezcan cuando baja es el <b>escalado automático</b> (<i>autoscaling</i>), y es tema de <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a> (en Kubernetes, por ejemplo). Desde el código, lo que le toca al backend es ser escalable: sin estado en memoria, con arranque rápido, con su ruta de salud y con un apagado ordenado que termine las peticiones en curso, como pedía el capítulo 1.</p></div></section>
+<section><h2>Limitación de tasa como protección propia</h2><div class="prose"><p>El capítulo 18 usó la <b>limitación de tasa</b> (<i>rate limiting</i>) para proteger la API de un cliente abusivo, con la cubeta de fichas y el <code>429 Too Many Requests</code> (definido en el <a href="https://www.rfc-editor.org/rfc/rfc6585" target="_blank" rel="noopener">RFC 6585</a>, de 2012). Aquí aparece con otro propósito: que el servicio se proteja a sí mismo de una carga que no puede atender, venga de quien venga.</p><p>La idea es aceptar solo el trabajo que se puede terminar bien. Si el servicio de pedidos sabe que con 20 hilos atiende a lo sumo 100 peticiones por segundo con buena latencia, la petición 101 tiene dos destinos posibles: entrar a una fila donde esperará, ocupará memoria y probablemente llegará tarde, o recibir de inmediato un <code>503 Service Unavailable</code> con una cabecera <code>Retry-After: 2</code> que dice cuándo volver a intentar (los dos están en el <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a>). La segunda opción se llama <b>descarte de carga</b> (<i>load shedding</i>): rechazar a tiempo una parte para atender bien al resto. Parece cruel, pero es lo contrario: sin descarte, la fila crece hasta que todas las peticiones llegan tarde y el servicio no atiende bien a nadie.</p><p>Dos detalles hacen la diferencia en la práctica. Primero, <b>descartar por prioridad</b>: un pago en curso vale más que una consulta de recomendaciones, así que cuando hay que rechazar, se rechaza primero lo prescindible. Segundo, el descarte y los reintentos tienen que entenderse: un cliente que recibe un <code>503</code> con <code>Retry-After</code> debe respetarlo, y uno que recibe <code>429</code> no debe reintentar al instante. Si los clientes no respetan esas señales, el descarte solo cambia de lugar la manada atronadora.</p></div><div class="caso"><b>Un caso real</b><p>El libro de Google sobre ingeniería de confiabilidad, <i>Site Reliability Engineering</i> (2016), dedica un capítulo entero a los fallos en cascada, y sus recomendaciones coinciden con las de este capítulo: limitar las filas en lugar de dejarlas crecer, descartar carga cuando el servicio está cerca de su límite, reintentar con espera exponencial y jitter en una sola capa, propagar la hora límite entre servicios y probar el sistema bajo sobrecarga antes de que la sobrecarga llegue sola. El libro se puede leer completo y gratis en su sitio, sre.google.</p></div><div class="ml"><b>En la práctica</b><p>Pocos equipos escriben estos mecanismos a mano. En Java, Resilience4j trae circuit breaker, bulkhead, reintentos, limitador y timeouts como decoradores que se combinan; reemplazó a Hystrix, de Netflix, que pasó a modo de mantenimiento en 2018. En .NET, Polly arma «tuberías de resiliencia» con las mismas piezas. En Python, tenacity y stamina hacen los reintentos, y pybreaker, el circuit breaker. Y cada vez más, estas defensas se configuran fuera del código, en la malla de servicios del próximo capítulo: Envoy, por ejemplo, tiene timeouts, reintentos con jitter, límites de conexiones y detección de réplicas enfermas en su configuración. Lo que no cambia es el criterio: qué se reintenta, qué se corta, qué se rechaza y qué se le responde al cliente cuando algo falla.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Timeout, reintento con <i>jitter</i>, circuit breaker y bulkhead.</b> Todo falla, y una dependencia lenta es más peligrosa que una caída, porque su espera se convierte en ocupación y se contagia hacia arriba: es el fallo en cascada que explica la ley de Little. El timeout pone un límite a cada espera, sin olvidar que no cancela el trabajo del otro lado. El reintento convierte fallos pasajeros en éxitos, siempre que solo repita lo idempotente, espere cada vez más y agregue azar para que los clientes no vuelvan en manada. El circuit breaker recuerda los fallos, deja de llamar a quien no contesta y prueba con una sola llamada antes de volver a confiar. El bulkhead encierra el daño en un compartimento. Y cuando todo eso actúa, la respuesta degradada mantiene la tienda abierta, el escalado horizontal con servicios sin estado reparte el éxito, y el descarte de carga rechaza a tiempo lo que no se puede atender bien. En el capítulo siguiente, todas esas llamadas entre servicios pasan por una puerta de entrada común: el API Gateway.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué una pasarela que tarda diez segundos puede tirar la tienda entera, aunque solo se use para pagar?</summary><p>Porque cada cobro ocupa un hilo mientras espera. Con la ley de Little, 30 cobros por segundo de 10 segundos son 300 peticiones adentro, más que los hilos disponibles; las demás peticiones, también las que no usan la pasarela, quedan en fila. La espera se convierte en ocupación y se contagia a quienes llaman a pagos.</p></details><details><summary>Si <code>pagos</code> corta la espera a los 2 segundos, ¿quedó claro que el cobro no se hizo?</summary><p>No. El timeout no cancela el trabajo del otro lado: la pasarela puede aprobar el cobro después. Por eso el pago queda «por confirmar» y se reintenta solo con la misma clave de idempotencia, o se consulta su estado.</p></details><details><summary>¿Qué problema resuelve el jitter que la espera exponencial sola no resuelve?</summary><p>La sincronización. Con espera exponencial pura, los clientes que fallaron juntos esperan lo mismo y vuelven juntos, en olas que golpean al servicio cada vez que intenta recuperarse. El jitter le da a cada cliente una espera al azar y reparte las llegadas.</p></details><details><summary>¿Para qué sirve el estado medio abierto del circuit breaker?</summary><p>Para probar con cuidado si la dependencia se recuperó: deja pasar una sola llamada. Si sale bien, cierra; si falla, vuelve a abrir. Sin él, el breaker tendría que cerrarse a ciegas y recibir de golpe todo el tráfico.</p></details><details><summary>¿En qué se diferencian el circuit breaker y el bulkhead?</summary><p>El breaker decide si llamar a una dependencia según lo que pasó con las llamadas anteriores. El bulkhead limita cuántos recursos puede ocupar cada parte, para que el agotamiento de una no deje sin recursos a las demás. Se complementan.</p></details><details><summary>¿Por qué el escalado horizontal exige servicios sin estado?</summary><p>Porque el balanceador puede mandar cada petición a cualquier réplica. Si una réplica guarda en su memoria la sesión o el carrito, la siguiente petición puede caer en otra que no lo tiene. El estado tiene que viajar en la petición o vivir en un almacén compartido.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es la «latencia de cola» y por qué en un sistema que hace muchas llamadas en paralelo el percentil 99 de cada servicio termina siendo la experiencia normal del usuario?<small>Pista: busca «The Tail at Scale Dean Barroso 2013».</small></li><li>¿Qué son las «peticiones de cobertura» (<i>hedged requests</i>) y en qué se diferencian de un reintento?<small>Pista: busca «hedged requests tail latency».</small></li><li>¿Qué es la «detección de valores atípicos» (<i>outlier detection</i>) de Envoy y en qué se parece a un circuit breaker por réplica?<small>Pista: busca «Envoy outlier detection».</small></li><li>¿Qué es la ingeniería del caos y qué hacía Chaos Monkey en Netflix?<small>Pista: busca «Principles of Chaos Engineering», «Chaos Monkey».</small></li><li>¿Por qué la teoría de colas dice que la espera crece de golpe cuando la utilización se acerca al 100 %?<small>Pista: busca «cola M/M/1 utilización tiempo de espera».</small></li><li>¿Qué es una arquitectura por celdas (<i>cell-based architecture</i>) y qué tamaño de daño intenta limitar?<small>Pista: busca «cell-based architecture blast radius».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/" target="_blank" rel="noopener">Exponential Backoff And Jitter <small>el artículo de Marc Brooker (2015) que compara la espera exponencial con y sin jitter con simulaciones, en inglés</small></a><a class="vid" href="https://martinfowler.com/bliki/CircuitBreaker.html" target="_blank" rel="noopener">CircuitBreaker <small>Martin Fowler explica el circuit breaker de Nygard con un ejemplo de código, en inglés</small></a><a class="vid" href="https://sre.google/sre-book/addressing-cascading-failures/" target="_blank" rel="noopener">Addressing Cascading Failures <small>el capítulo de <i>Site Reliability Engineering</i> de Google sobre fallos en cascada, en inglés</small></a><a class="vid" href="https://resilience4j.readme.io/docs/getting-started" target="_blank" rel="noopener">Resilience4j <small>la documentación de la biblioteca de resiliencia de Java: circuit breaker, bulkhead, reintentos y limitador, en inglés</small></a><a class="vid" href="https://12factor.net/es/processes" target="_blank" rel="noopener">Los doce factores: procesos <small>el factor de <i>The Twelve-Factor App</i> que pide procesos sin estado, en español</small></a><a class="vid" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener">Timeouts, retries, and backoff with jitter <small>un artículo de la Amazon Builders' Library sobre cómo elegir timeouts y limitar los reintentos entre capas, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="22-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const CAIDA=0.5, TOPE=5, SEMILLA=42;
+  // Mulberry32: el mismo generador que cap22_resiliencia/aleatorio.py, para dar las mismas cifras
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  // La misma simulación que simular_ola() de cap22_resiliencia/simulacion.py
+  function simular(jitter,clientes,capacidad,base,intentos){
+    const azar=mulberry32(SEMILLA);
+    let ev=[];for(let c=0;c<clientes;c++)ev.push([0,c,0]);
+    const lleg={},aten={};let exitos=0,aband=0,total=0,ultimo=0;
+    while(ev.length){
+      ev.sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[2]-b[2]);
+      const [t,c,k]=ev.shift();
+      const tr=Math.floor(t/0.1+1e-9);
+      lleg[tr]=(lleg[tr]||0)+1;total++;
+      if(t>=CAIDA&&(aten[tr]||0)<capacidad){aten[tr]=(aten[tr]||0)+1;exitos++;ultimo=Math.max(ultimo,t);}
+      else if(k+1<intentos){
+        const exp=Math.min(TOPE,base*Math.pow(2,k));
+        ev.push([t+(jitter?azar()*exp:exp),c,k+1]);
+      }else aband++;
+    }
+    const n=Math.max(...Object.keys(lleg).map(Number))+1;const serie=[];
+    for(let i=0;i<n;i++)serie.push(lleg[i]||0);
+    const rec=Math.floor(CAIDA/0.1+1e-9);
+    const pico=Math.max(0,...serie.slice(rec));
+    return {serie,exitos,aband,total,pico,ultimo};
+  }
+  function dibujar(svg,r,capacidad,maxT,maxY){
+    const W=640,H=170,x0=36,y0=140,ancho=W-x0-10,alto=120;
+    const nT=Math.ceil(maxT*10)+1,bw=ancho/nT;
+    let s='<rect class="r22b-banda" x="'+x0+'" y="'+(y0-alto)+'" width="'+(CAIDA*10*bw)+'" height="'+alto+'"/>';
+    s+='<text class="r22b-txt" x="'+(x0+CAIDA*10*bw-3)+'" y="'+(y0-alto+12)+'" text-anchor="end">tropiezo</text>';
+    r.serie.forEach((n,i)=>{if(!n)return;const h=Math.max(1.5,n/maxY*alto);
+      s+='<rect class="r22b-bar'+(n<=capacidad&&i>=CAIDA*10?' bajo':'')+'" x="'+(x0+i*bw+0.5)+'" y="'+(y0-h)+'" width="'+Math.max(1,bw-1)+'" height="'+h+'"/>';});
+    const yc=y0-capacidad/maxY*alto;
+    s+='<line class="r22b-cap" x1="'+x0+'" x2="'+(W-10)+'" y1="'+yc+'" y2="'+yc+'"/>';
+    s+='<text class="r22b-txtc" x="'+(x0-4)+'" y="'+(yc+4)+'" text-anchor="end">'+capacidad+'</text>';
+    s+='<line stroke="currentColor" class="r22b-eje" x1="'+x0+'" x2="'+(W-10)+'" y1="'+y0+'" y2="'+y0+'" style="stroke:var(--muted)"/>';
+    const paso=maxT>6?2:(maxT>3?1:0.5);
+    for(let t=0;t<=maxT+1e-9;t+=paso){const x=x0+t*10*bw;s+='<text class="r22b-txt" x="'+x+'" y="'+(y0+14)+'" text-anchor="middle">'+(+t.toFixed(1))+' s</text>';}
+    s+='<text class="r22b-txt" x="'+(x0-4)+'" y="'+(y0-alto+4)+'" text-anchor="end">'+maxY+'</text><text class="r22b-txt" x="'+(x0-4)+'" y="'+y0+'" text-anchor="end">0</text>';
+    svg.innerHTML=s;
+  }
+  function resumen(r){return r.total+' peticiones · '+r.exitos+' cobros atendidos · '+r.aband+' clientes se rinden · pico tras la recuperación: '+r.pico+' en 100 ms · último éxito: '+r.ultimo.toFixed(1)+' s';}
+  function pintar(){
+    const cli=+$('#r22b-cli').value,cap=+$('#r22b-cap').value,base=parseFloat($('#r22b-base').value),it=+$('#r22b-int').value;
+    $('#r22b-oc').textContent=cli;$('#r22b-ok').textContent=cap;$('#r22b-ob').textContent=base.toFixed(1);$('#r22b-oi').textContent=it;
+    const a=simular(false,cli,cap,base,it),b=simular(true,cli,cap,base,it);
+    const maxT=Math.max(a.serie.length,b.serie.length)/10;
+    const maxY=Math.max(cap,...a.serie,...b.serie);
+    dibujar($('#r22b-g0'),a,cap,maxT,maxY);dibujar($('#r22b-g1'),b,cap,maxT,maxY);
+    $('#r22b-r0').textContent=resumen(a);$('#r22b-r1').textContent=resumen(b);
+    let txt='Sin jitter, los reintentos llegan en bloques de hasta <b>'+a.pico+'</b> peticiones en 100 ms después de la recuperación, contra una capacidad de '+cap+'; con jitter, el pico baja a <b>'+b.pico+'</b>. ';
+    txt+='Con jitter se atienden <b>'+b.exitos+'</b> de '+cli+' cobros, contra <b>'+a.exitos+'</b> sin él.';
+    if(a.exitos===cli&&b.exitos===cli)txt+=' Con esta capacidad, los dos alcanzan a todos: el jitter importa cuando la ola supera lo que la pasarela puede atender.';
+    else if(b.exitos<=a.exitos)txt+=' Con tan pocos intentos o tan poca capacidad, ni el azar alcanza: hacen falta más intentos o un tope mayor.';
+    $('#r22b-out').innerHTML=txt;
+  }
+  ['#r22b-cli','#r22b-cap','#r22b-base','#r22b-int'].forEach(s=>$(s).addEventListener('input',pintar));
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="22-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const TIMEOUT=2, DUR=60;
+  // La misma lógica que cap22_resiliencia/simulacion.py (simular_breaker) y resiliencia.py (CircuitBreaker)
+  function simular(desde,hasta,umbral,espera,con){
+    let estado='cerrado',fallos=0,abiertoDesde=0;const trans=[];
+    const linea=[],estados=[];let aPas=0,fallidas=0,rech=0,esperando=0;
+    function cambiar(t,n){trans.push([t,estado,n]);estado=n;}
+    for(let t=0;t<DUR;t++){
+      let prueba=false;
+      if(con){
+        if(estado==='abierto'&&t-abiertoDesde>=espera)cambiar(t,'medio abierto');
+        prueba=estado==='medio abierto';
+      }
+      const caida=t>=desde&&t<hasta;
+      if(con&&estado==='abierto'){linea.push('rech');rech++;}
+      else if(caida){
+        linea.push('falla');aPas++;fallidas++;esperando+=TIMEOUT;
+        if(con){fallos++;if(estado==='medio abierto'||fallos>=umbral){abiertoDesde=t;if(estado!=='abierto')cambiar(t,'abierto');}}
+      }else{
+        linea.push('ok');aPas++;
+        if(con){fallos=0;if(estado!=='cerrado')cambiar(t,'cerrado');}
+      }
+      estados.push(prueba?'M':(!con||estado==='cerrado')?'C':'A');
+    }
+    return {linea,estados,trans,aPas,fallidas,rech,esperando};
+  }
+  function celdas(el,clases){el.innerHTML=clases.map(c=>'<span class="'+c+'"></span>').join('');}
+  function pintar(){
+    let d=+$('#r22a-desde').value,h=+$('#r22a-hasta').value;
+    if(h<=d){h=d+1;$('#r22a-hasta').value=h;}
+    const u=+$('#r22a-umbral').value,e=+$('#r22a-espera').value,con=$('#r22a-con').checked;
+    $('#r22a-od').textContent=d;$('#r22a-oh').textContent=h;$('#r22a-ou').textContent=u;$('#r22a-oe').textContent=e;
+    $('#r22a-umbral').disabled=!con;$('#r22a-espera').disabled=!con;
+    const r=simular(d,h,u,e,con), sin=simular(d,h,u,e,false);
+    const pas=[];for(let t=0;t<DUR;t++)pas.push(t>=d&&t<h?'caida':'sana');
+    celdas($('#r22a-pas'),pas);celdas($('#r22a-cob'),r.linea);celdas($('#r22a-est'),r.estados);
+    $('#r22a-trans').innerHTML=con?(r.trans.length?r.trans.map(x=>'<li>t='+x[0]+' s: '+x[1]+' → '+x[2]+'</li>').join(''):'<li>el circuito nunca se abrió</li>'):'<li>sin breaker: no hay estados</li>';
+    let txt='<b>Llamadas a la pasarela:</b> '+r.aPas+' · <b>fallidas:</b> '+r.fallidas+' · <b>rechazadas al instante:</b> '+r.rech+' · <b>segundos esperando timeouts:</b> '+r.esperando+'.';
+    if(con){
+      const cierre=r.trans.filter(x=>x[2]==='cerrado').pop();
+      txt+=' Sin breaker serían '+sin.fallidas+' fallidas y '+sin.esperando+' s esperando: la pasarela enferma recibió '+(sin.fallidas-r.fallidas)+' llamadas menos.';
+      if(cierre&&h<DUR&&cierre[0]>h)txt+=' El precio: entre el segundo '+h+' y el '+(cierre[0]-1)+' la pasarela ya estaba sana y el circuito seguía rechazando cobros.';
+      if(!r.trans.length&&h-d>0)txt+=' La caída duró menos que el umbral: el circuito nunca llegó a abrirse.';
+    }else txt+=' Cada cobro de la caída esperó su timeout completo de '+TIMEOUT+' s, ocupando un hilo.';
+    $('#r22a-out').innerHTML=txt;
+  }
+  ['#r22a-desde','#r22a-hasta','#r22a-umbral','#r22a-espera'].forEach(s=>$(s).addEventListener('input',pintar));
+  $('#r22a-con').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="22-lab-3"]');
+  const $=s=>raiz.querySelector(s);
+  const HILOS=20,DT=0.05,DUR=60,LLEG=40,ESPERA_MAX=1,LENTA_DESDE=10,LENTA_HASTA=40;
+  function simular(con,b,lenta,p){
+    // pools: con bulkhead, pagos tiene b hilos y consultas 20-b; sin bulkhead, uno solo de 20
+    const pools=con?{pago:{cap:b,ocu:[]},cons:{cap:HILOS-b,ocu:[]}}:{todo:{cap:HILOS,ocu:[]}};
+    const poolDe=tipo=>con?(tipo==='pago'?pools.pago:pools.cons):pools.todo;
+    let fila=[],acc=0;
+    const seg=[];for(let s=0;s<DUR;s++)seg.push({pag:0,con:0,n:0,consOk:0,consTot:0,pagOk:0,pagTot:0});
+    const ticks=Math.round(DUR/DT);
+    for(let i=0;i<ticks;i++){
+      const t=i*DT;
+      Object.values(pools).forEach(pl=>{pl.ocu=pl.ocu.filter(x=>x.fin>t+1e-9);});
+      for(let k=0;k<LLEG*DT;k++){acc+=p;let tipo='cons';if(acc>=1-1e-9){tipo='pago';acc-=1;}fila.push({tipo,llega:t});}
+      const s=Math.floor(t+1e-9);
+      const quedan=[];
+      for(const r of fila){
+        const pl=poolDe(r.tipo);
+        const dur=r.tipo==='pago'?((t>=LENTA_DESDE&&t<LENTA_HASTA)?lenta:0.2):0.05;
+        if(pl.ocu.length<pl.cap){pl.ocu.push({fin:t+dur,tipo:r.tipo});cuenta(r,true);}
+        else if(con&&r.tipo==='pago'){cuenta(r,false);}             // compartimento lleno: se rechaza al instante
+        else if(t-r.llega>=ESPERA_MAX){cuenta(r,false);}            // esperó demasiado: se pierde
+        else quedan.push(r);
+      }
+      fila=quedan;
+      function cuenta(r,ok){const sg=seg[Math.min(DUR-1,Math.floor(r.llega+1e-9))];if(r.tipo==='pago'){sg.pagTot++;if(ok)sg.pagOk++;}else{sg.consTot++;if(ok)sg.consOk++;}}
+      let pag=0,cn=0;Object.values(pools).forEach(pl=>pl.ocu.forEach(x=>{if(x.tipo==='pago')pag++;else cn++;}));
+      seg[s].pag+=pag;seg[s].con+=cn;seg[s].n++;
+    }
+    fila.forEach(r=>{const sg=seg[Math.min(DUR-1,Math.floor(r.llega+1e-9))];if(r.tipo==='pago')sg.pagTot++;else sg.consTot++;});
+    return seg;
+  }
+  function pct(a,b){return b?Math.round(100*a/b):100;}
+  function pintar(){
+    const b=+$('#r22c-b').value,l=+$('#r22c-l').value,p=+$('#r22c-p').value/100,con=$('#r22c-con').checked;
+    $('#r22c-ob').textContent=b;$('#r22c-ol').textContent=l;$('#r22c-op').textContent=Math.round(p*100)+' %';
+    $('#r22c-b').disabled=!con;
+    const seg=simular(con,b,l,p);
+    const W=640,H=200,x0=34,y0=170,an=W-x0-34,al=140,bw=an/DUR;
+    let s='<rect class="r22c-banda" x="'+(x0+LENTA_DESDE*bw)+'" y="'+(y0-al)+'" width="'+((LENTA_HASTA-LENTA_DESDE)*bw)+'" height="'+al+'"/>';
+    let puntos='';
+    seg.forEach((g,i)=>{
+      const pg=g.pag/g.n,cn=g.con/g.n,x=x0+i*bw+0.5;
+      const hp=pg/HILOS*al,hc=cn/HILOS*al;
+      s+='<rect class="r22c-pag" x="'+x+'" y="'+(y0-hp)+'" width="'+(bw-1)+'" height="'+hp+'"/>';
+      s+='<rect class="r22c-con" x="'+x+'" y="'+(y0-hp-hc)+'" width="'+(bw-1)+'" height="'+hc+'"/>';
+      puntos+=(i?' ':'')+(x0+(i+0.5)*bw).toFixed(1)+','+(y0-pct(g.consOk,g.consTot)/100*al).toFixed(1);
+    });
+    if(con){const yb=y0-b/HILOS*al;s+='<line class="r22c-lim" x1="'+x0+'" x2="'+(x0+an)+'" y1="'+yb+'" y2="'+yb+'"/><text class="r22c-txt" x="'+(x0+an+2)+'" y="'+(yb+4)+'">'+b+'</text>';}
+    s+='<polyline class="r22c-lin" points="'+puntos+'"/>';
+    s+='<line x1="'+x0+'" x2="'+(x0+an)+'" y1="'+y0+'" y2="'+y0+'" style="stroke:var(--muted)"/>';
+    s+='<text class="r22c-txt" x="'+(x0-4)+'" y="'+(y0-al+4)+'" text-anchor="end">20</text><text class="r22c-txt" x="'+(x0-4)+'" y="'+y0+'" text-anchor="end">0</text>';
+    s+='<text class="r22c-txt" x="'+(x0+an+2)+'" y="'+(y0-al+4)+'">100%</text>';
+    [0,10,20,30,40,50,60].forEach(t=>{s+='<text class="r22c-txt" x="'+(x0+t*bw)+'" y="'+(y0+15)+'" text-anchor="middle">'+t+' s</text>';});
+    $('#r22c-g').innerHTML=s;
+    let cOk=0,cT=0,pOk=0,pT=0;
+    for(let i=LENTA_DESDE+2;i<LENTA_HASTA;i++){cOk+=seg[i].consOk;cT+=seg[i].consTot;pOk+=seg[i].pagOk;pT+=seg[i].pagTot;}
+    let txt='Con la pasarela lenta (del segundo 12 al 39): <b>'+pct(cOk,cT)+' %</b> de las consultas atendidas y <b>'+pct(pOk,pT)+' %</b> de los cobros. ';
+    if(!con)txt+=pct(cOk,cT)<50?'Sin bulkhead, los cobros lentos ocupan los 20 hilos y Renata no puede ni ver su pedido 59521: el fallo de la pasarela se contagió a todo el servicio.':'Sin bulkhead, la pasarela no alcanza a llenar el pool con esta lentitud y esta proporción de cobros: prueba subirlas.';
+    else txt+=pct(cOk,cT)>=95?'El compartimento de pagos se llena y rechaza al instante los cobros que sobran, pero las consultas siguen con sus '+(HILOS-b)+' hilos: el daño quedó encerrado.':'Con tan pocos hilos para consultas, ellas mismas se quedan cortas: el compartimento también hay que dimensionarlo.';
+    $('#r22c-out').innerHTML=txt;
+  }
+  ['#r22c-b','#r22c-l','#r22c-p'].forEach(s=>$(s).addEventListener('input',pintar));
+  $('#r22c-con').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+</body>
+</html>

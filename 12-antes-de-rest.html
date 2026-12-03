@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Antes de REST · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="antes-de-rest">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 12 DE 25</span><h1>Qué es una API y cómo se integraban los sistemas antes</h1><p class="lede">El sistema de envíos de Tienda Ejemplo necesita saber qué pedidos preparar, y el de reportes, cuánto se vendió. Antes de que existiera REST, los sistemas ya se hablaban de cuatro maneras: dejándose archivos, leyendo la misma base de datos, llamando a una función de otra máquina como si fuera local y mandándose sobres XML con un contrato formal. Este capítulo arranca la parte de APIs con esa historia, con el pedido 59521 de Renata en cada época: qué resolvió cada forma, qué problema dejó y por qué al final ganó la web. El laboratorio pone lado a lado la misma consulta en SOAP y en REST, byte por byte.</p></header>
+<section><h2>Qué es una API: un contrato entre dos programas</h2><div class="prose"><p>El servicio de pedidos de Diego Paz ya sabe atender peticiones, guardar datos, cachear lo que se repite y saber quién le habla. Ahora le llegan pedidos de otros equipos. Envíos quiere saber cada día qué pedidos están pagados para preparar los paquetes. El equipo de datos de Natalia Herrera quiere las ventas para sus reportes. La app móvil quiere consultar el estado de un pedido. Cada uno podría resolverlo a su manera, y durante décadas así se hizo. Esta parte del curso trata de cómo hacerlo bien, y empieza por la palabra que lo ordena todo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en la carta de un restaurante. Dice qué puedes pedir, cómo se llama cada plato, qué trae y cuánto cuesta. No dice quién cocina, en qué orden se pican las verduras ni dónde está la despensa. El restaurante puede cambiar de cocinero, de proveedor o de horno, y mientras la carta se cumpla, tú no te enteras. Y si un plato se acaba, la carta (o el mesero) te lo dice de una forma prevista: «hoy no hay». La carta es un contrato entre el que pide y el que cocina.</p></div><div class="prose"><p>Una <b>API</b> (<i>Application Programming Interface</i>, interfaz de programación de aplicaciones) es esa carta entre dos programas: el contrato que dice qué le puede pedir un programa a otro, cómo pedirlo y qué recibe a cambio. El término se usa desde finales de los años sesenta, primero para las bibliotecas que un programa llama dentro de la misma máquina (la API de un sistema operativo, la de una biblioteca gráfica) y después, sobre todo, para los servicios que se llaman por la red. Este curso usa la segunda acepción: una <b>API web</b> es la que se expone por HTTP.</p><p>Un buen contrato responde cinco preguntas:</p><ul><li><b>Qué se puede pedir</b>: las operaciones (consultar un pedido, crear un pago) o los recursos (el pedido 59521).</li><li><b>Con qué forma</b>: el formato de lo que entra y lo que sale, con sus tipos. El dinero como texto decimal con su moneda, las fechas en ISO 8601 con zona.</li><li><b>Qué pasa si sale mal</b>: los errores, con un código estable para cada uno.</li><li><b>Qué garantías hay</b>: cuánto tarda, cuántas peticiones acepta, quién puede pedir qué.</li><li><b>Cómo cambia</b>: las versiones, y qué se promete a quien ya usa la anterior.</li></ul></div><figure class="fig fig-esquema" id="12-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 340" style="min-width:760px" role="img" aria-label="Una API es un contrato entre dos programas. A la izquierda, el programa que pide, por ejemplo la app de la tienda o el sistema de envíos. A la derecha, el programa que ofrece, el servicio de pedidos, con su código y su base de datos ocultos detrás de una línea punteada. En el medio, el contrato, con cinco cláusulas: qué se puede pedir, las operaciones o los recursos; con qué forma, los formatos de entrada y de salida; qué pasa si sale mal, los errores; qué garantías, como tiempos, límites y seguridad; y cómo cambia, las versiones. El que pide solo conoce el contrato; lo que hay detrás se puede cambiar mientras el contrato se cumpla.">
+<defs>
+<marker id="f12d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="14" y="80" width="180" height="130" rx="10" class="c-red"/>
+<text x="104" y="108" class="t t-b k-red" text-anchor="middle">el que pide</text>
+<text x="104" y="134" class="t t-s" text-anchor="middle">la app de la tienda,</text>
+<text x="104" y="152" class="t t-s" text-anchor="middle">el sistema de envíos,</text>
+<text x="104" y="170" class="t t-s" text-anchor="middle">un socio</text>
+<text x="104" y="196" class="t t-xs t-m" text-anchor="middle">CLIENTE O CONSUMIDOR</text>
+<rect x="290" y="30" width="320" height="250" rx="12" class="c-tra"/>
+<text x="450" y="58" class="t t-b k-tra" text-anchor="middle">el contrato (la API)</text>
+<text x="310" y="90" class="t t-s"><tspan class="t-b">qué se puede pedir</tspan>: operaciones o recursos</text>
+<text x="310" y="122" class="t t-s"><tspan class="t-b">con qué forma</tspan>: formatos de entrada y salida</text>
+<text x="310" y="154" class="t t-s"><tspan class="t-b">qué pasa si sale mal</tspan>: los errores</text>
+<text x="310" y="186" class="t t-s"><tspan class="t-b">qué garantías</tspan>: tiempos, límites, seguridad</text>
+<text x="310" y="218" class="t t-s"><tspan class="t-b">cómo cambia</tspan>: las versiones</text>
+<text x="450" y="260" class="t t-xs t-m" text-anchor="middle">WSDL, OPENAPI, UN .PROTO, UN DOCUMENTO</text>
+<path d="M194 130H286" class="ln" marker-end="url(#f12d1-a)"/>
+<path d="M286 160H198" class="ln" marker-end="url(#f12d1-a)"/>
+<text x="240" y="122" class="t t-xs" text-anchor="middle">pide</text>
+<text x="240" y="178" class="t t-xs" text-anchor="middle">responde</text>
+<path d="M650 20V300" class="ln ln-d"/>
+<text x="660" y="34" class="t t-xs t-m">LO QUE NO SE VE</text>
+<rect x="680" y="60" width="200" height="70" rx="10" class="c-enl"/>
+<text x="780" y="90" class="t t-b k-enl" text-anchor="middle">servicio de pedidos</text>
+<text x="780" y="112" class="t t-s" text-anchor="middle">su código, su lenguaje</text>
+<rect x="680" y="160" width="200" height="60" rx="10" class="d-sis"/>
+<text x="780" y="186" class="t t-s t-b k-sis" text-anchor="middle">su base de datos</text>
+<text x="780" y="204" class="t t-xs t-m" text-anchor="middle">SUS TABLAS Y COLUMNAS</text>
+<path d="M610 145H676" class="ln" marker-end="url(#f12d1-a)"/>
+<path d="M780 130V156" class="ln" marker-end="url(#f12d1-a)"/>
+<text x="680" y="250" class="t t-s">puede cambiar todo esto</text>
+<text x="680" y="268" class="t t-s">mientras cumpla el contrato</text>
+<text x="14" y="322" class="t t-s t-m">Como la carta de un restaurante: dice qué puedes pedir y cómo llega, no cómo está organizada la cocina.</text>
+</svg></div><figcaption><b>Una API es un contrato entre dos programas.</b> A la izquierda, en azul, el que pide (la app de la tienda, el sistema de envíos, un socio): el cliente o consumidor. En el centro, en morado, el contrato, con sus cinco cláusulas: qué se puede pedir, con qué forma, qué pasa si sale mal, qué garantías y cómo cambia; debajo, las formas que toma por escrito (WSDL, OpenAPI, un <code>.proto</code>, un documento). A la derecha, detrás de una línea punteada, lo que no se ve: el servicio de pedidos, con su código y su lenguaje, y su base de datos, con sus tablas y columnas. La nota de la derecha: puede cambiar todo eso mientras cumpla el contrato.</figcaption></figure><div class="prose"><p>La línea punteada del diagrama es lo más importante de esta parte del curso. Una API <b>encapsula</b> (<i>encapsulates</i>): esconde cómo está hecho el servicio. Por eso Diego puede cambiar de base de datos, partir el servicio en dos o reescribirlo en otro lenguaje sin avisarle a nadie, siempre que el contrato se cumpla. Y por eso, cuando dos sistemas se integran sin un contrato, cualquier cambio interno de uno puede romper al otro. Las cuatro formas clásicas de integrar sistemas, que Gregor Hohpe y Bobby Woolf ordenaron en <i>Enterprise Integration Patterns</i> (2003), se pueden leer como cuatro respuestas a la pregunta de dónde poner esa línea:</p><div class="tbl"><table><thead><tr><th>Estilo</th><th>Cómo se hablan</th><th>Dónde queda el contrato</th></tr></thead><tbody><tr><td>Transferencia de archivos</td><td>uno escribe un archivo, el otro lo lee</td><td>en el formato del archivo, a menudo de palabra</td></tr><tr><td>Base de datos compartida</td><td>los dos leen y escriben las mismas tablas</td><td>en el esquema de la base, sin dueño claro</td></tr><tr><td>Invocación remota (RPC)</td><td>uno llama a una función del otro</td><td>en la firma de las funciones</td></tr><tr><td>Mensajería</td><td>se mandan mensajes por un intermediario</td><td>en el formato de los mensajes</td></tr></tbody></table></div><p>Las tres primeras son las de este capítulo. La mensajería es la protagonista de la parte 5, desde el <a href="20-mensajeria.html">capítulo 20</a>.</p></div></section>
+<section><h2>Transferencia de archivos y lotes nocturnos</h2><div class="prose"><p>La forma más antigua, y todavía una de las más comunes, es dejarse archivos. El sistema de pedidos escribe cada noche un archivo con los pedidos pagados del día; el sistema de envíos lo lee a la mañana. El archivo puede ser de texto con campos de ancho fijo, como en los sistemas de los años setenta, un CSV con una fila por pedido, un XML o un JSON. Viaja por una carpeta compartida, por <b>FTP</b> (<i>File Transfer Protocol</i>, protocolo de transferencia de archivos, normalizado en <a href="https://www.rfc-editor.org/rfc/rfc959" target="_blank" rel="noopener">RFC 959</a> de 1985) o, hoy, por <b>SFTP</b>, su equivalente sobre SSH, o por un balde de almacenamiento en la nube como Amazon S3.</p><p>Al proceso que corre de noche, sobre todos los datos del día de una vez, se le llama <b>proceso por lotes</b> (<i>batch</i>). Los bancos y las aseguradoras viven de ellos desde la época de los <i>mainframes</i>: el cierre del día, la conciliación, la nómina. Y el comercio entre empresas tiene su propia versión normalizada, el <b>intercambio electrónico de datos</b> (<i>Electronic Data Interchange</i>, EDI), con formatos como ANSI X12, cuyo comité se creó en 1979, y UN/EDIFACT, de las Naciones Unidas: una orden de compra, una factura o un aviso de despacho como un archivo con una estructura acordada, que las cadenas de supermercados y sus proveedores se mandan todavía hoy.</p><p>En el proyecto, <code>lotes.py</code> arma el CSV que el sistema de pedidos le pasa a envíos:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">pedidoId,clienteId,total,moneda,creadoEn</span>
+<span class="ln">59521,1042,173.70,USD,2026-10-14T19:32:05-05:00</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="12-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 330" style="min-width:760px" role="img" aria-label="El lote nocturno, en una línea de tiempo del 14 al 15 de octubre de 2026. A las 19:32 Renata crea el pedido 59521. A las 23:59 el sistema de pedidos escribe el archivo pedidos-2026-10-14.csv con los pedidos pagados del día y lo deja en una carpeta compartida o un servidor SFTP. A las 02:00 el sistema de envíos lo lee y recién entonces sabe que tiene que preparar el paquete. La demora es de 6 horas y 27 minutos. Debajo, el archivo con su encabezado y la fila del pedido, y los problemas del método: la demora, el formato implícito que se rompe si alguien agrega una columna en medio y los errores que nadie ve hasta el día siguiente.">
+<defs>
+<marker id="f12d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<path d="M40 110H860" class="ln" style="stroke-width:2"/>
+<path d="M40 104V116M260 104V116M460 104V116M660 104V116M860 104V116" class="ln"/>
+<text x="40" y="134" class="t t-xs t-m" text-anchor="middle">18:00</text>
+<text x="260" y="134" class="t t-xs t-m" text-anchor="middle">21:00</text>
+<text x="460" y="134" class="t t-xs t-m" text-anchor="middle">00:00</text>
+<text x="660" y="134" class="t t-xs t-m" text-anchor="middle">03:00</text>
+<text x="860" y="134" class="t t-xs t-m" text-anchor="middle">06:00</text>
+<text x="40" y="24" class="t t-xs t-m">14-10-2026</text>
+<text x="460" y="24" class="t t-xs t-m">15-10-2026</text>
+<circle cx="142" cy="110" r="7" class="c-red"/>
+<text x="142" y="62" class="t t-s t-b" text-anchor="middle">19:32</text>
+<text x="142" y="80" class="t t-s" text-anchor="middle">Renata crea el</text>
+<text x="142" y="96" class="t t-s" text-anchor="middle">pedido 59521</text>
+<circle cx="449" cy="110" r="7" class="c-tra"/>
+<text x="400" y="62" class="t t-s t-b" text-anchor="middle">23:59</text>
+<text x="400" y="80" class="t t-s" text-anchor="middle">pedidos escribe</text>
+<text x="400" y="96" class="t t-s" text-anchor="middle">el CSV del día</text>
+<circle cx="587" cy="110" r="7" class="c-enl"/>
+<text x="610" y="62" class="t t-s t-b" text-anchor="middle">02:00</text>
+<text x="610" y="80" class="t t-s" text-anchor="middle">envíos lo lee</text>
+<text x="610" y="96" class="t t-s" text-anchor="middle">y se entera</text>
+<path d="M142 154H583" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#f12d2-a)"/>
+<path d="M142 148V160" class="ln" style="stroke:var(--warm)"/>
+<text x="368" y="176" class="t t-s t-b" style="fill:var(--warm)" text-anchor="middle">6 h 27 min de demora</text>
+<rect x="40" y="198" width="430" height="70" rx="8" class="caja"/>
+<text x="56" y="218" class="t t-xs t-m">pedidos-2026-10-14.csv</text>
+<text x="56" y="238" class="t t-s t-mono">pedidoId,clienteId,total,moneda,creadoEn</text>
+<text x="56" y="256" class="t t-s t-mono">59521,1042,173.70,USD,2026-10-14T19:32:05-05:00</text>
+<text x="500" y="214" class="t t-s"><tspan class="t-b">+</tspan> lo entiende cualquier sistema, de cualquier época</text>
+<text x="500" y="236" class="t t-s" style="fill:var(--warm)">− la demora: los datos llegan una vez al día</text>
+<text x="500" y="256" class="t t-s" style="fill:var(--warm)">− el formato es un acuerdo de palabra</text>
+<text x="500" y="276" class="t t-s" style="fill:var(--warm)">− si falla, se sabe a la mañana siguiente</text>
+<text x="40" y="310" class="t t-s t-m">Si pedidos agrega la columna «canal» en medio, el que lee por posición toma «web» como el total, sin ningún error.</text>
+</svg></div><figcaption><b>El lote nocturno, en una línea de tiempo.</b> De las 18:00 del 14 de octubre de 2026 a las 06:00 del 15. A las 19:32, Renata crea el pedido 59521 (punto azul). A las 23:59, el sistema de pedidos escribe el CSV del día (punto morado). A las 02:00, el sistema de envíos lo lee y recién entonces se entera (punto verde). Una flecha naranja une el primer punto con el último: «6 h 27 min de demora». Debajo, el archivo <code>pedidos-2026-10-14.csv</code> con su encabezado y la fila del pedido, y a su lado las ventajas y desventajas: lo entiende cualquier sistema; los datos llegan una vez al día; el formato es un acuerdo de palabra; si falla, se sabe a la mañana siguiente.</figcaption></figure><div class="prose"><p>El archivo tiene virtudes que explican por qué sigue vivo: lo entiende cualquier sistema, de cualquier época y en cualquier lenguaje; los dos lados no tienen que estar encendidos a la vez; y si algo sale mal, el archivo queda ahí para volver a procesarlo. Pero carga tres problemas:</p><ul><li><b>La demora.</b> El pedido de Renata llega a envíos 6 horas y 27 minutos después. Para un reporte mensual no importa; para una tienda que promete «despacho en el día», sí.</li><li><b>El contrato implícito.</b> Nadie escribió que la tercera columna es el total. Si el equipo de pedidos agrega una columna <code>canal</code> en medio, el sistema que lee por posición toma <code>web</code> como el total, sin ningún error. Leer por el nombre de la columna aguanta mejor, pero tampoco sobrevive a que una columna cambie de nombre.</li><li><b>Los errores tardíos.</b> Si el archivo llega cortado o con una fila mal formada, se sabe a la mañana siguiente, cuando alguien pregunta por qué no salieron los paquetes.</li></ul><p>La transferencia de archivos no es cosa del pasado. Es la forma natural de mover grandes volúmenes una vez al día: la carga nocturna de un almacén de datos, la exportación de un catálogo de un millón de productos para un socio, el archivo de pagos que una empresa le manda a su banco. Hoy suele llevar un formato con esquema (Parquet o Avro en lugar de CSV) y avisa cuando llega, pero la idea es la misma. Cómo se construyen esas cargas a escala está en <a href="https://aaramirez.github.io/ingenieria-de-datos/temario.html" target="_blank" rel="noopener">Ingeniería de datos</a>.</p></div></section>
+<section><h2>La base de datos compartida y su acoplamiento</h2><div class="prose"><p>Para acabar con la demora, la siguiente idea fue obvia: si los dos sistemas necesitan los mismos datos, que lean la misma base. El reporte de ventas ya no espera un archivo: hace su <code>SELECT</code> directamente sobre la tabla <code>pedidos</code> del servicio de Diego, y siempre ve los datos al minuto. Envíos hace lo mismo. Es rápido de armar, los datos están siempre al día y la base garantiza la consistencia con sus transacciones.</p></div><figure class="fig fig-esquema" id="12-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 340" style="min-width:760px" role="img" aria-label="La base de datos compartida y su acoplamiento. En el centro, la tabla pedidos con sus columnas pedido_id, cliente_id y total. Tres sistemas la leen directamente: el servicio de pedidos, que es su dueño, el reporte de ventas de otro equipo y el sistema de envíos. Las flechas de lectura del reporte y de envíos son SQL escrito contra los nombres de las columnas. Un día el servicio de pedidos renombra total a total_monto: su propio código ya usa el nombre nuevo, pero el reporte falla con no such column total. A la derecha, la lección: la tabla se volvió un contrato que nadie firmó; cada columna es una promesa a todos los que la leen.">
+<defs>
+<marker id="f12d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f12d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="14" y="30" width="190" height="60" rx="8" class="c-enl"/>
+<text x="109" y="56" class="t t-s t-b k-enl" text-anchor="middle">servicio de pedidos</text>
+<text x="109" y="74" class="t t-xs t-m" text-anchor="middle">EL DUEÑO DE LA TABLA</text>
+<rect x="14" y="140" width="190" height="60" rx="8" class="c-red"/>
+<text x="109" y="166" class="t t-s t-b k-red" text-anchor="middle">reporte de ventas</text>
+<text x="109" y="184" class="t t-xs t-m" text-anchor="middle">OTRO EQUIPO</text>
+<rect x="14" y="250" width="190" height="60" rx="8" class="c-red"/>
+<text x="109" y="276" class="t t-s t-b k-red" text-anchor="middle">sistema de envíos</text>
+<text x="109" y="294" class="t t-xs t-m" text-anchor="middle">OTRO EQUIPO</text>
+<rect x="320" y="100" width="230" height="140" rx="10" class="d-sis"/>
+<text x="435" y="126" class="t t-b k-sis" text-anchor="middle">tabla pedidos</text>
+<text x="340" y="154" class="t t-s t-mono">pedido_id  INTEGER</text>
+<text x="340" y="176" class="t t-s t-mono">cliente_id INTEGER</text>
+<text x="340" y="198" class="t t-s t-mono" style="text-decoration:line-through">total      TEXT</text>
+<text x="340" y="220" class="t t-s t-mono t-b" style="fill:var(--warm)">total_monto TEXT</text>
+<path d="M204 60C260 60 300 90 330 104" class="ln" marker-end="url(#f12d3-a)"/>
+<text x="230" y="50" class="t t-xs t-mono">RENAME COLUMN</text>
+<path d="M204 170H316" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#f12d3-w)"/>
+<text x="210" y="162" class="t t-xs t-mono" style="fill:var(--warm)">SELECT SUM(total)</text>
+<path d="M204 280C260 280 300 250 330 236" class="ln" marker-end="url(#f12d3-a)"/>
+<text x="214" y="236" class="t t-xs t-mono">SELECT … total</text>
+<rect x="590" y="120" width="296" height="60" rx="8" class="caja"/>
+<text x="738" y="144" class="t t-s t-mono" style="fill:var(--warm)" text-anchor="middle">sqlite3.OperationalError:</text>
+<text x="738" y="164" class="t t-s t-mono" style="fill:var(--warm)" text-anchor="middle">no such column: total</text>
+<path d="M550 160H586" class="ln" style="stroke:var(--warm)" marker-end="url(#f12d3-w)"/>
+<text x="590" y="216" class="t t-s t-b">La tabla se volvió un contrato</text>
+<text x="590" y="236" class="t t-s t-b">que nadie firmó.</text>
+<text x="590" y="262" class="t t-s">Cada columna es una promesa a</text>
+<text x="590" y="280" class="t t-s">todos los que la leen, y nadie</text>
+<text x="590" y="298" class="t t-s">sabe bien quiénes son.</text>
+</svg></div><figcaption><b>La base de datos compartida y su acoplamiento.</b> En el centro, la tabla <code>pedidos</code> con sus columnas <code>pedido_id</code>, <code>cliente_id</code> y <code>total</code>, esta última tachada y reemplazada, en naranja, por <code>total_monto</code>. A la izquierda, tres sistemas: el servicio de pedidos (en verde, el dueño de la tabla), que aplica <code>RENAME COLUMN</code>; el reporte de ventas y el sistema de envíos (en azul, otros equipos), que leen la tabla con SQL escrito contra los nombres de las columnas. La flecha del reporte, en naranja, termina en el error <code>sqlite3.OperationalError: no such column: total</code>. A la derecha, la lección: la tabla se volvió un contrato que nadie firmó.</figcaption></figure><div class="prose"><p>El problema llega el día en que el dueño de la tabla la cambia. En el proyecto, <code>base_compartida.py</code> lo reproduce en tres pasos: el reporte de ventas funciona (<code>ventas: 173.70 USD</code>); el equipo de pedidos mejora su esquema y renombra <code>total</code> a <code>total_monto</code>, y actualiza su propio código; el reporte, del que nadie se acordó, se rompe con <code>no such column: total</code>. El equipo de pedidos no hizo nada mal desde su punto de vista. Simplemente, sin saberlo, su tabla se había vuelto un contrato con todos los que la leían.</p><p>Eso es el <b>acoplamiento</b> (<i>coupling</i>): cuánto tiene que saber un sistema de otro, y cuánto lo afecta un cambio ajeno. La base compartida acopla todo:</p><ul><li><b>El esquema.</b> Cada columna, cada tipo y cada significado («¿<code>total</code> incluye el envío?») es una promesa a todos los lectores, y nadie sabe bien quiénes son.</li><li><b>El rendimiento.</b> La consulta pesada del reporte de fin de mes compite con las ventas de la tienda por la misma base.</li><li><b>Las reglas.</b> Si envíos escribe en la tabla de pedidos (para marcar uno como <code>enviado</code>), puede saltarse las reglas que el servicio de pedidos aplica en su código: que un pedido cancelado no se envía, por ejemplo.</li><li><b>El despliegue.</b> Ningún equipo puede cambiar su base sin coordinarse con todos los demás, y los cambios se vuelven lentos y temidos.</li></ul><p>Por eso las arquitecturas de servicios del <a href="06-distribuidas.html">capítulo 6</a> tienen una regla tan firme: <b>cada servicio es dueño de sus datos</b>, y los demás se los piden por su API. La base compartida sigue siendo razonable dentro de un mismo sistema, mantenido por un mismo equipo, como un monolito bien organizado. El problema es cuando cruza la frontera entre equipos. Y hay una excepción que se usa mucho: dar a otro equipo una <b>réplica de solo lectura</b> o una <b>vista</b> pensada para él, con nombres que el dueño se compromete a mantener. Eso ya es un contrato, aunque esté hecho de SQL.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El lote que se equivoca sin avisar y la base que se rompe</h3></div><p>Vas a correr la demo del capítulo y a mirar con calma sus dos primeros bloques: el CSV nocturno y la base compartida. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado, como en el <a href="01-que-hace-un-servidor.html">capítulo 1</a>. Desde la carpeta del proyecto:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap12_antes_de_rest.demo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap12_antes_de_rest</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En el bloque «Archivos», compara las dos últimas líneas: lo que lee envíos por posición y por nombre.</span></li><li><span>En el bloque «Base de datos compartida», lee el error.</span></li><li><span>Abre <code>cap12_antes_de_rest/base_compartida.py</code> y busca la función que escribió el otro equipo.</span></li></ol><p><b>Qué observar:</b> con la columna <code>canal</code> agregada en medio, el lector por posición devuelve <code>'total': 'web'</code>: un dato falso, sin ningún error, que llegaría hasta la etiqueta del paquete. El lector por nombre devuelve <code>'173.70'</code>. La demora del lote es <code>6 h 27 min</code>. En la base compartida, el reporte pasa de <code>ventas: 173.70 USD</code> a <code>sqlite3.OperationalError: no such column: total</code>, y el código que falla, <code>reporte_de_ventas</code>, ni siquiera es del equipo que hizo el cambio. Las pruebas deberían terminar con <code>8 passed</code>.</p></div></section>
+<section><h2>RPC, CORBA y DCOM: llamar a otra máquina como si fuera local</h2><div class="prose"><p>La tercera idea vino de los lenguajes de programación. Si un programa sabe llamar a una función, ¿por qué no llamar a una función que está en otra máquina? En 1984, Andrew Birrell y Bruce Nelson, del centro de investigación de Xerox en Palo Alto, publicaron «Implementing Remote Procedure Calls», el artículo que dio forma a la <b>llamada a procedimiento remoto</b> (<i>Remote Procedure Call</i>, RPC). El programa cliente llama a <code>consultar_pedido(59521)</code> y recibe el pedido, sin enterarse de que la función corrió en otro lado.</p><p>El truco está en dos piezas generadas automáticamente a partir de la definición de la función. Del lado del cliente, un <b>stub</b> (sustituto) que tiene la misma firma que la función real: cuando el programa lo llama, empaqueta el nombre y los argumentos en un mensaje, lo que se llama <b>serializar</b> o <i>marshalling</i>, y lo manda por la red. Del lado del servidor, un <b>skeleton</b> (esqueleto) que recibe el mensaje, lo desempaqueta y llama a la función de verdad. La respuesta hace el camino inverso.</p></div><figure class="fig fig-flujo" id="12-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="Una llamada a procedimiento remoto. Arriba, la máquina del cliente: su código llama a consultar_pedido de 59521 como si fuera una función local; en realidad llama a un stub, un sustituto generado, que empaqueta el nombre y los argumentos en un mensaje, lo que se llama marshalling, y lo manda por la red. Abajo, la máquina del servidor: el skeleton recibe el mensaje, lo desempaqueta y llama a la función de verdad, que devuelve el pedido; el camino de vuelta repite los pasos al revés. Los pasos están numerados del uno al ocho. A la derecha, lo que la llamada local esconde: la red puede tardar, perder el mensaje o perder la respuesta, y el servidor puede caerse a mitad de camino; y la pregunta que no tiene respuesta fácil: si se agotó el tiempo, ¿se ejecutó o no?">
+<defs>
+<marker id="f12d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="14" y="20" width="600" height="150" rx="12" class="d-casa"/>
+<text x="30" y="42" class="t t-xs k-casa">MÁQUINA DEL CLIENTE</text>
+<rect x="40" y="60" width="200" height="90" rx="8" class="caja"/>
+<text x="140" y="84" class="t t-s t-b" text-anchor="middle">código del cliente</text>
+<text x="140" y="108" class="t t-xs t-mono" text-anchor="middle">p = servicio.</text>
+<text x="140" y="124" class="t t-xs t-mono" text-anchor="middle">consultar_pedido(59521)</text>
+<rect x="340" y="60" width="240" height="90" rx="8" class="c-red"/>
+<text x="460" y="84" class="t t-s t-b k-red" text-anchor="middle">stub (sustituto)</text>
+<text x="460" y="106" class="t t-s" text-anchor="middle">empaqueta nombre y</text>
+<text x="460" y="124" class="t t-s" text-anchor="middle">argumentos (marshalling)</text>
+<path d="M240 92H336" class="ln" marker-end="url(#f12d4-a)"/>
+<text x="288" y="84" class="t t-s" text-anchor="middle">①</text>
+<path d="M336 124H244" class="ln" marker-end="url(#f12d4-a)"/>
+<text x="288" y="140" class="t t-s" text-anchor="middle">⑧</text>
+<rect x="14" y="250" width="600" height="150" rx="12" class="d-oper"/>
+<text x="30" y="390" class="t t-xs k-oper">MÁQUINA DEL SERVIDOR</text>
+<rect x="340" y="270" width="240" height="90" rx="8" class="c-red"/>
+<text x="460" y="294" class="t t-s t-b k-red" text-anchor="middle">skeleton (esqueleto)</text>
+<text x="460" y="316" class="t t-s" text-anchor="middle">desempaqueta y llama</text>
+<text x="460" y="334" class="t t-s" text-anchor="middle">(unmarshalling)</text>
+<rect x="40" y="270" width="200" height="90" rx="8" class="c-enl"/>
+<text x="140" y="294" class="t t-s t-b k-enl" text-anchor="middle">la función de verdad</text>
+<text x="140" y="318" class="t t-xs t-mono" text-anchor="middle">def consultar_pedido(id):</text>
+<text x="140" y="334" class="t t-xs t-mono" text-anchor="middle">    return pedido(id)</text>
+<path d="M336 302H244" class="ln" marker-end="url(#f12d4-a)"/>
+<text x="288" y="294" class="t t-s" text-anchor="middle">④</text>
+<path d="M244 334H336" class="ln" marker-end="url(#f12d4-a)"/>
+<text x="288" y="350" class="t t-s" text-anchor="middle">⑤</text>
+<path d="M440 150V266" class="ln" style="stroke-width:2" marker-end="url(#f12d4-a)"/>
+<path d="M500 266V154" class="ln" style="stroke-width:2" marker-end="url(#f12d4-a)"/>
+<rect x="390" y="186" width="160" height="44" rx="22" class="d-inet"/>
+<text x="470" y="206" class="t t-s t-b" text-anchor="middle">la red</text>
+<text x="470" y="222" class="t t-xs t-m" text-anchor="middle">② ③ IDA · ⑥ ⑦ VUELTA</text>
+<rect x="640" y="20" width="246" height="380" rx="12" class="caja"/>
+<text x="656" y="46" class="t t-s t-b">Lo que la llamada «local» esconde</text>
+<text x="656" y="76" class="t t-s">· la red tarda: milisegundos</text>
+<text x="656" y="94" class="t t-s">  en lugar de nanosegundos</text>
+<text x="656" y="120" class="t t-s">· el mensaje se pierde</text>
+<text x="656" y="146" class="t t-s">· la respuesta se pierde</text>
+<text x="656" y="172" class="t t-s">· el servidor cae a mitad</text>
+<text x="656" y="198" class="t t-s">· las dos versiones del stub</text>
+<text x="656" y="216" class="t t-s">  dejan de coincidir</text>
+<path d="M656 240H870" class="ln"/>
+<text x="656" y="266" class="t t-s t-b">Si se agotó el tiempo,</text>
+<text x="656" y="286" class="t t-s t-b">¿se ejecutó o no?</text>
+<text x="656" y="314" class="t t-s">Una función local nunca</text>
+<text x="656" y="332" class="t t-s">deja esa duda. Por eso hay</text>
+<text x="656" y="350" class="t t-s">que diseñar para la red</text>
+<text x="656" y="368" class="t t-s">(idempotencia, cap. 16).</text>
+</svg></div><figcaption><b>Una llamada a procedimiento remoto.</b> Arriba, la máquina del cliente: el código llama a <code>servicio.consultar_pedido(59521)</code> ①, que en realidad entra al stub, que empaqueta el nombre y los argumentos. ② ③ El mensaje cruza la red, representada en el centro. Abajo, la máquina del servidor: el skeleton desempaqueta y ④ llama a la función de verdad, que ⑤ devuelve el pedido. ⑥ ⑦ La respuesta vuelve por la red y ⑧ el stub se la entrega al código como si nada. A la derecha, lo que la llamada «local» esconde: la red tarda, el mensaje o la respuesta se pierden, el servidor cae a mitad, las dos versiones dejan de coincidir; y la pregunta sin respuesta fácil: si se agotó el tiempo, ¿se ejecutó o no?</figcaption></figure><div class="prose"><p>Durante los años ochenta y noventa hubo muchas versiones de la idea. Sun Microsystems publicó la suya, Sun RPC (después ONC RPC), en <a href="https://www.rfc-editor.org/rfc/rfc1057" target="_blank" rel="noopener">RFC 1057</a> (1988), con un formato de datos llamado XDR; es la que todavía usa NFS, el sistema de archivos en red. Después llegó la ambición de los <b>objetos distribuidos</b>: no solo funciones remotas, sino objetos remotos con métodos, que se podían pasar de una máquina a otra.</p><ul><li><b>CORBA</b> (<i>Common Object Request Broker Architecture</i>), del consorcio OMG, cuya versión 1.0 se adoptó en 1991. Prometía que un objeto escrito en C++ en una máquina Unix pudiera llamar a otro escrito en Java en otra. Las interfaces se escribían en un lenguaje neutral, <b>IDL</b> (<i>Interface Definition Language</i>, lenguaje de definición de interfaces), y un compilador generaba los stubs para cada lenguaje. Un intermediario, el <b>ORB</b> (<i>Object Request Broker</i>), encontraba los objetos y movía las llamadas. La primera versión no lograba que los ORB de distintos fabricantes se hablaran entre sí; la 2.0 (1996) agregó el protocolo IIOP para eso.</li><li><b>DCOM</b> (<i>Distributed Component Object Model</i>), la respuesta de Microsoft, que llegó con Windows NT 4.0 en 1996 y extendía por la red los componentes COM de Windows. Funcionaba bien entre máquinas Windows y casi nada fuera de ellas.</li><li><b>Java RMI</b> (<i>Remote Method Invocation</i>), que llegó con el JDK 1.1 en 1997: objetos remotos entre programas Java, sin IDL, porque la interfaz era una interfaz de Java.</li></ul><p>Las tres tuvieron éxito en su momento (CORBA movió por años sistemas de telecomunicaciones, de bancos y de aerolíneas) y las tres retrocedieron. Las razones que se repiten en los análisis de la época son técnicas y prácticas: eran complejas de usar y de configurar; sus protocolos binarios no pasaban por los cortafuegos de las empresas, que dejaban salir HTTP por el puerto 80 y poco más; cada cambio de interfaz obligaba a regenerar y redistribuir los stubs en todos los clientes a la vez; y los productos de distintos fabricantes rara vez se entendían. Michi Henning, que trabajó años en CORBA, lo contó en el artículo «The Rise and Fall of CORBA» (<i>ACM Queue</i>, 2006).</p><p>Pero el problema de fondo era la promesa misma. En 1994, Jim Waldo y sus colegas de Sun Labs publicaron «A Note on Distributed Computing», un artículo que decía, con todas sus letras, que tratar una llamada remota como una local es un error: la latencia, las fallas parciales y la concurrencia son distintas, y esconderlas no las hace desaparecer. Ese mismo año, Peter Deutsch, también en Sun, había empezado a circular su lista de <b>las falacias de la computación distribuida</b>, suposiciones falsas que todo programador hace la primera vez: la red es confiable, la latencia es cero, el ancho de banda es infinito, la red es segura, la topología no cambia, hay un solo administrador, el transporte no cuesta nada (James Gosling agregó después la octava: la red es homogénea).</p><p>La pregunta del diagrama es la más incómoda. Si <code>consultar_pedido</code> tarda demasiado y el cliente se cansa de esperar, no sabe si la llamada llegó y se perdió la respuesta, o si nunca llegó. Para una consulta da igual: se repite. Para <code>cobrar_pedido</code>, repetirla puede cobrar dos veces. Una función local nunca deja esa duda. La respuesta moderna, la <b>idempotencia</b>, es el tema del <a href="16-idempotencia.html">capítulo 16</a>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Una función de otra máquina que parece local, hasta que la red se pone lenta</h3></div><p>Vas a usar XML-RPC, el abuelo sencillo de SOAP, que viene en la biblioteca estándar de Python, para llamar a <code>consultar_pedido</code> en un servidor aparte. Necesitas el proyecto con su entorno virtual activado y dos terminales en la carpeta <code>pedidos-ejemplo</code>. En la primera, levanta el servidor XML-RPC (puerto 8000, o el de <code>PUERTO</code>):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap12_antes_de_rest.rpc</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda, abre Python con <code>python</code> y escribe estas líneas una por una:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import xmlrpc.client</span>
+<span class="ln">servicio = xmlrpc.client.ServerProxy("http://127.0.0.1:8000/RPC2")</span>
+<span class="ln">servicio.consultar_pedido(59521)</span>
+<span class="ln">servicio.consultar_pedido(99999)</span>
+<span class="ln">servicio.system.listMethods()</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps"><li><span>Mira qué devuelve cada llamada y cómo se ve la tercera línea: como cualquier llamada a una función.</span></li><li><span>Detén el servidor con Ctrl+C en la primera terminal y vuelve a escribir <code>servicio.consultar_pedido(59521)</code> en la segunda.</span></li><li><span>Sal de Python con <code>exit()</code>.</span></li></ol><p><b>Qué observar:</b> la llamada devuelve un diccionario con el pedido de Renata, con <code>'estado': 'entregado'</code> y <code>'total': {'monto': '173.70', 'moneda': 'USD'}</code>, y la del 99999 devuelve <code>None</code>, como lo haría una función local. <code>listMethods</code> muestra lo que el servidor anuncia, incluido <code>consultar_pedido</code>. Con el servidor apagado, la misma línea lanza <code>ConnectionRefusedError</code>: una excepción que ninguna función local de tu programa lanzaría. La demo del capítulo muestra el otro caso, el más traicionero: un servidor lento y un <code>TimeoutError</code>, después del cual no sabes si la función se ejecutó.</p></div></section>
+<section><h2>SOAP y WSDL: contratos en XML</h2><div class="prose"><p>A fines de los noventa, dos cosas habían cambiado. HTTP estaba en todas partes y pasaba por todos los cortafuegos, y el XML, publicado por el W3C en 1998, prometía un formato de texto que cualquier lenguaje podía leer. La combinación era evidente: llamadas remotas en XML, sobre HTTP. En 1998, Dave Winer, de UserLand, publicó XML-RPC, simple y pequeño. El mismo grupo, con Don Box y otros ingenieros de Microsoft y DevelopMentor, siguió trabajando en una versión más completa: <b>SOAP</b>, que el W3C publicó como nota en mayo de 2000 (SOAP 1.1, con el apoyo de IBM y Microsoft, entre otros) y como recomendación en junio de 2003 (SOAP 1.2). Al principio sus siglas querían decir <i>Simple Object Access Protocol</i>; la versión 1.2 dejó de explicarlas, en parte porque ya no era simple ni trataba de objetos.</p><p>Un mensaje SOAP es un sobre XML. El <b>sobre</b> (<code>Envelope</code>) envuelve todo; una <b>cabecera</b> opcional (<code>Header</code>) lleva lo que no es del negocio, como la seguridad o un identificador de transacción; y el <b>cuerpo</b> (<code>Body</code>) lleva la operación con sus datos. En SOAP 1.1, todo viaja por <code>POST</code> a una sola dirección, y la cabecera HTTP <code>SOAPAction</code> dice qué operación se pide. La consulta del pedido de Renata, tal como la arma <code>soap.py</code>, ocupa 279 bytes:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">&lt;?xml version="1.0" encoding="utf-8"?&gt;</span>
+<span class="ln">&lt;soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:p="urn:tienda-ejemplo:pedidos"&gt;</span>
+<span class="ln">  &lt;soap:Body&gt;</span>
+<span class="ln">    &lt;p:ConsultarPedido&gt;</span>
+<span class="ln">      &lt;p:pedidoId&gt;59521&lt;/p:pedidoId&gt;</span>
+<span class="ln">    &lt;/p:ConsultarPedido&gt;</span>
+<span class="ln">  &lt;/soap:Body&gt;</span>
+<span class="ln">&lt;/soap:Envelope&gt;</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Si algo sale mal, el cuerpo lleva una <b>falla</b> (<code>Fault</code>) con un <code>faultcode</code> (<code>soap:Client</code> si la culpa es de quien pide, <code>soap:Server</code> si es del servidor), un <code>faultstring</code> legible y un <code>detail</code> libre. Y, por regla de SOAP 1.1, la respuesta HTTP es un <code>500</code>, aunque la culpa sea del cliente.</p><p>La otra mitad de SOAP es el contrato. <b>WSDL</b> (<i>Web Services Description Language</i>, lenguaje de descripción de servicios web), publicado como nota del W3C en marzo de 2001 (la versión 1.1, la que más se usó; la 2.0 llegó en 2007), describe un servicio en XML con cinco partes, de lo abstracto a lo concreto: los tipos de datos (<code>types</code>, con un esquema XML), los mensajes que entran y salen (<code>message</code>), las operaciones (<code>portType</code>), cómo viajan (<code>binding</code>, SOAP sobre HTTP) y dónde está el servicio (<code>service</code>). El proyecto trae el de la consulta del pedido, <code>pedidos.wsdl</code>.</p></div><figure class="fig fig-esquema" id="12-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 460" style="min-width:760px" role="img" aria-label="SOAP y WSDL por dentro. A la izquierda, un mensaje SOAP 1.1 como cajas anidadas: la petición HTTP POST /soap con la cabecera SOAPAction; dentro, el Envelope, el sobre, con su espacio de nombres; dentro, un Header opcional para lo que no es del negocio, como la seguridad de WS-Security o un identificador de transacción; y el Body, con la operación ConsultarPedido y su pedidoId 59521. Si algo falla, el Body lleva un Fault con faultcode, faultstring y detail. A la derecha, las cinco partes del WSDL 1.1, de lo abstracto a lo concreto: types, el esquema XML de los datos; message, lo que entra y sale; portType, las operaciones; binding, cómo viajan, SOAP sobre HTTP en estilo document literal; y service, la dirección. Una flecha indica que de ese archivo las herramientas generan el stub del cliente.">
+<defs>
+<marker id="f12d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="14" y="24" class="t t-b">Un mensaje SOAP 1.1</text>
+<rect x="14" y="36" width="420" height="390" rx="10" class="d-inet"/>
+<text x="28" y="56" class="t t-xs t-mono">POST /soap HTTP/1.1</text>
+<text x="28" y="72" class="t t-xs t-mono">Content-Type: text/xml; charset=utf-8</text>
+<text x="28" y="88" class="t t-xs t-mono">SOAPAction: "urn:tienda-ejemplo:pedidos/ConsultarPedido"</text>
+<rect x="30" y="102" width="388" height="312" rx="10" class="c-tra"/>
+<text x="44" y="122" class="t t-s t-b t-mono k-tra">soap:Envelope</text>
+<text x="44" y="138" class="t t-xs t-m">EL SOBRE · xmlns:soap=…/soap/envelope/</text>
+<rect x="46" y="150" width="356" height="64" rx="8" class="caja"/>
+<text x="60" y="170" class="t t-s t-b t-mono">soap:Header (opcional)</text>
+<text x="60" y="188" class="t t-xs">lo que no es del negocio: seguridad</text>
+<text x="60" y="204" class="t t-xs">(WS-Security), transacción, enrutamiento</text>
+<rect x="46" y="224" width="356" height="174" rx="8" class="c-red"/>
+<text x="60" y="244" class="t t-s t-b t-mono k-red">soap:Body</text>
+<text x="60" y="268" class="t t-xs t-mono">&lt;p:ConsultarPedido&gt;</text>
+<text x="76" y="284" class="t t-xs t-mono">&lt;p:pedidoId&gt;59521&lt;/p:pedidoId&gt;</text>
+<text x="60" y="300" class="t t-xs t-mono">&lt;/p:ConsultarPedido&gt;</text>
+<text x="60" y="322" class="t t-xs t-m">O, SI ALGO FALLA:</text>
+<text x="60" y="342" class="t t-xs t-mono">&lt;soap:Fault&gt; faultcode · faultstring ·</text>
+<text x="60" y="358" class="t t-xs t-mono">detail &lt;/soap:Fault&gt;  (con HTTP 500)</text>
+<text x="60" y="384" class="t t-xs">la operación viaja DENTRO del mensaje</text>
+<text x="470" y="24" class="t t-b">El contrato: WSDL 1.1, cinco partes</text>
+<rect x="470" y="40" width="300" height="56" rx="8" class="caja"/>
+<text x="486" y="62" class="t t-s t-b t-mono">types</text>
+<text x="486" y="82" class="t t-xs">el esquema XML: Pedido, Linea, Dinero</text>
+<rect x="470" y="104" width="300" height="56" rx="8" class="caja"/>
+<text x="486" y="126" class="t t-s t-b t-mono">message</text>
+<text x="486" y="146" class="t t-xs">ConsultarPedidoEntrada y …Salida</text>
+<rect x="470" y="168" width="300" height="56" rx="8" class="c-red"/>
+<text x="486" y="190" class="t t-s t-b t-mono k-red">portType</text>
+<text x="486" y="210" class="t t-xs">las operaciones: ConsultarPedido</text>
+<rect x="470" y="232" width="300" height="56" rx="8" class="c-tra"/>
+<text x="486" y="254" class="t t-s t-b t-mono k-tra">binding</text>
+<text x="486" y="274" class="t t-xs">SOAP sobre HTTP, document/literal</text>
+<rect x="470" y="296" width="300" height="56" rx="8" class="c-enl"/>
+<text x="486" y="318" class="t t-s t-b t-mono k-enl">service</text>
+<text x="486" y="338" class="t t-xs t-mono">http://localhost:8000/soap</text>
+<path d="M790 50V340" class="ln" marker-end="url(#f12d5-a)"/>
+<text x="800" y="120" class="t t-xs t-m">DE LO</text>
+<text x="800" y="134" class="t t-xs t-m">ABSTRACTO</text>
+<text x="800" y="290" class="t t-xs t-m">A LO</text>
+<text x="800" y="304" class="t t-xs t-m">CONCRETO</text>
+<rect x="470" y="372" width="416" height="54" rx="8" class="caja"/>
+<text x="486" y="394" class="t t-s">De este archivo, las herramientas generan el stub:</text>
+<text x="486" y="412" class="t t-xs t-mono">wsimport (Java) · svcutil (.NET) · zeep (Python)</text>
+</svg></div><figcaption><b>SOAP y WSDL por dentro.</b> A la izquierda, un mensaje SOAP 1.1 como cajas anidadas: la petición HTTP (<code>POST /soap</code>, <code>Content-Type: text/xml</code> y <code>SOAPAction</code>); dentro, en morado, el <code>soap:Envelope</code> con su espacio de nombres; dentro, el <code>soap:Header</code> opcional (seguridad con WS-Security, transacción, enrutamiento) y, en azul, el <code>soap:Body</code> con <code>ConsultarPedido</code> y su <code>pedidoId</code> 59521, o, si algo falla, un <code>soap:Fault</code> con <code>faultcode</code>, <code>faultstring</code> y <code>detail</code>, con HTTP 500. La nota: la operación viaja dentro del mensaje. A la derecha, las cinco partes del WSDL 1.1 en cajas apiladas, de lo abstracto a lo concreto: <code>types</code>, <code>message</code>, <code>portType</code> (azul), <code>binding</code> (morado) y <code>service</code> (verde, con <code>http://localhost:8000/soap</code>). Abajo, de ese archivo las herramientas generan el stub: wsimport, svcutil, zeep.</figcaption></figure><div class="prose"><p>Con el WSDL, SOAP cumplió lo que RPC prometía: un contrato formal, legible por máquinas, del que cada lenguaje genera su cliente. En Java, <code>wsimport</code> lo convierte en clases; en .NET, Visual Studio agregaba una «referencia de servicio» con un clic; en Python, la biblioteca zeep lo lee y arma el cliente en tiempo de ejecución. A su alrededor creció una familia de normas, conocidas en conjunto como <b>WS-\</b>*: WS-Security (OASIS, 2004) para firmar y cifrar partes del mensaje, WS-ReliableMessaging para la entrega garantizada, WS-AtomicTransaction para transacciones entre servicios, UDDI para publicar y descubrir servicios en un registro. Y el consorcio WS-I publicó perfiles, como el Basic Profile de 2004, para que las implementaciones de distintos fabricantes se entendieran.</p><p>SOAP no murió. Sigue en los bancos, en las aseguradoras, en las integraciones con sistemas empresariales grandes y en muchos servicios de gobierno: varias administraciones tributarias de la región reciben las facturas electrónicas por servicios SOAP. Un backend de hoy se lo puede encontrar del lado de los clientes, al integrarse con alguno de esos sistemas. Lo que perdió fue el lugar de forma por omisión para integrar.</p></div><div class="lab" id="12-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La misma consulta de un pedido en SOAP y en REST, lado a lado</h3></div><p class="hint">Mira lo que viaja de verdad en cada estilo para consultar el pedido 59521: la petición y la respuesta, con o sin las cabeceras HTTP, y los bytes de cada cuerpo. Cambia al pedido 99999, que no existe, y compara cómo se expresa el error. Después mira «el contrato»: un extracto del WSDL junto al de OpenAPI.</p><style>
+[id="12-lab-1"] .b12s-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;margin:10px 0}
+[id="12-lab-1"] .b12s-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="12-lab-1"] .b12s-col h4{margin:0 0 2px;font:700 .95rem var(--f-body)}
+[id="12-lab-1"] .b12s-col .b12s-sub{display:block;font:500 .74rem var(--f-mono);color:var(--muted);margin-bottom:6px}
+[id="12-lab-1"] pre.b12s-raw{margin:6px 0;font:500 .72rem/1.45 var(--f-mono);background:var(--paper);border-radius:8px;padding:8px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto}
+[id="12-lab-1"] pre.b12s-raw .cab{color:var(--muted)}
+[id="12-lab-1"] pre.b12s-raw .op{background:var(--mark);color:var(--ink)}
+[id="12-lab-1"] .b12s-et{font:700 .7rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);display:block;margin-top:6px}
+[id="12-lab-1"] .b12s-barras{display:grid;gap:6px;margin:10px 0}
+[id="12-lab-1"] .b12s-fila{display:grid;grid-template-columns:4.2em 1fr 5.5em;align-items:center;gap:8px;font:500 .8rem var(--f-mono)}
+[id="12-lab-1"] .b12s-pista{background:var(--paper);border-radius:6px;height:18px;position:relative;overflow:hidden}
+[id="12-lab-1"] .b12s-pista i{position:absolute;top:0;bottom:0;left:0;border-radius:6px}
+[id="12-lab-1"] .b12s-pista i.pet{background:var(--warm);opacity:.8}
+[id="12-lab-1"] .b12s-pista i.res{background:var(--accent)}
+[id="12-lab-1"] .b12s-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 6px}
+[id="12-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Lo que viaja de verdad cuando el servicio de pedidos responde por SOAP 1.1 y por REST: los mismos textos que imprime <code>python -m cap12_antes_de_rest.cliente</code>, byte por byte. El resaltado marca dónde va el nombre de la operación.</p>
+<div class="ctls">
+  <label class="ctl" for="b12s-ped">Pedido que se consulta
+    <select id="b12s-ped">
+      <option value="59521">59521 (el de Renata)</option>
+      <option value="99999">99999 (no existe)</option>
+    </select>
+  </label>
+</div>
+<span class="b12s-rot">Qué mostrar</span>
+<div class="btns" id="b12s-ver" role="group" aria-label="Qué mostrar">
+  <button type="button" data-v="cuerpos" aria-pressed="true">solo los cuerpos</button>
+  <button type="button" data-v="http" aria-pressed="false">con las cabeceras HTTP</button>
+  <button type="button" data-v="contrato" aria-pressed="false">el contrato</button>
+</div>
+<div class="b12s-cols">
+  <div class="b12s-col"><h4>SOAP 1.1</h4><span class="b12s-sub" id="b12s-ssub"></span><div id="b12s-soap"></div></div>
+  <div class="b12s-col"><h4>REST con JSON</h4><span class="b12s-sub" id="b12s-rsub"></span><div id="b12s-rest"></div></div>
+</div>
+<span class="b12s-rot">Bytes de los cuerpos</span>
+<div class="b12s-barras" id="b12s-bar"></div>
+<div class="legend"><span><i style="background:var(--warm)"></i>petición</span><span><i style="background:var(--accent)"></i>respuesta</span></div>
+<div class="readout texto" id="b12s-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El mismo pedido por SOAP y por REST, en tu máquina</h3></div><p>Vas a levantar el servidor del capítulo, que expone la consulta del pedido de las dos maneras, y a pedirla con el cliente del proyecto y con <code>curl</code>. Necesitas el proyecto con su entorno virtual activado y dos terminales en la carpeta <code>pedidos-ejemplo</code>. En la primera (puerto 8000, o el de <code>PUERTO</code>):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap12_antes_de_rest.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python -m cap12_antes_de_rest.cliente</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap12_antes_de_rest.cliente 99999</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -X POST http://127.0.0.1:8000/soap -H "Content-Type: text/xml; charset=utf-8" --data-binary "@cap12_antes_de_rest/peticion.xml"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe http://127.0.0.1:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe "http://127.0.0.1:8000/soap?wsdl"</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python -m cap12_antes_de_rest.cliente</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap12_antes_de_rest.cliente 99999</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -X POST http://127.0.0.1:8000/soap -H "Content-Type: text/xml; charset=utf-8" --data-binary @cap12_antes_de_rest/peticion.xml</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl http://127.0.0.1:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl "http://127.0.0.1:8000/soap?wsdl"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la salida del primer comando, compara la respuesta SOAP con la REST: ¿qué datos trae cada una?</span></li><li><span>En la del segundo, compara el <code>soap:Fault</code> con el error REST.</span></li><li><span>En el WSDL, busca <code>portType</code> y <code>soap:address</code>.</span></li></ol><p><b>Qué observar:</b> las dos respuestas traen el mismo pedido (59521, <code>entregado</code>, 173.70 USD, dos líneas), pero el cliente imprime al final <code>SOAP: petición 279 + respuesta 869 = 1148</code> y <code>REST: petición 0 + respuesta 355 = 355</code>, las mismas cifras del laboratorio. En SOAP, la operación <code>ConsultarPedido</code> va dentro del sobre y todo es <code>POST /soap</code>; en REST, la URL dice qué recurso se pide y la petición <code>GET</code> no lleva cuerpo. Con el pedido inexistente, SOAP responde <code>500</code> con <code>faultcode</code> <code>soap:Client</code>, y REST <code>404</code> con <code>pedido-no-encontrado</code> y su <code>traceId</code>. El servidor de ejemplo no exige la cabecera <code>SOAPAction</code>, aunque muchos servidores SOAP sí.</p></div></section>
+<section><h2>Por qué la web ganó como forma de integrar</h2><div class="prose"><p>El mismo año de SOAP 1.1, en 2000, Roy Fielding presentó en la Universidad de California en Irvine su tesis doctoral, <i>Architectural Styles and the Design of Network-based Software Architectures</i>. Fielding había sido uno de los autores de HTTP/1.1, y en el capítulo 5 de su tesis describió el estilo de arquitectura que hacía funcionar a la web, y que llamó <b>REST</b> (<i>Representational State Transfer</i>, transferencia de estado representacional). REST no proponía otra capa encima de HTTP, como SOAP: proponía usar HTTP como lo que era, un protocolo de aplicación con recursos, verbos, códigos de estado y caché. Qué es REST de verdad, restricción por restricción, es el tema del <a href="13-rest-de-verdad.html">capítulo 13</a>.</p></div><figure class="fig fig-mapa" id="12-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:780px" role="img" aria-label="Línea de tiempo de la integración entre sistemas, de los años setenta a 2007. Archivos y lotes: el intercambio electrónico de datos EDI, con el comité ANSI X12 de 1979, y FTP, normalizado en RFC 959 de 1985. RPC: el artículo de Birrell y Nelson de 1984 y Sun RPC en RFC 1057 de 1988. Objetos distribuidos: CORBA 1.0 en 1991, DCOM en 1996 y Java RMI en 1997. Servicios web en XML: XML-RPC en 1998, SOAP 1.1 como nota del W3C en mayo de 2000, WSDL 1.1 en marzo de 2001, SOAP 1.2 como recomendación en junio de 2003 y WSDL 2.0 en 2007. La web: la tesis de Roy Fielding que define REST, en 2000. Debajo, la idea que se repite: cada generación intentó que llamar a otra máquina pareciera local, y la web ganó por lo contrario: no esconder la red.">
+<path d="M40 190H880" class="ln" style="stroke-width:2"/>
+<path d="M40 184V196M180 184V196M320 184V196M460 184V196M600 184V196M740 184V196M880 184V196" class="ln"/>
+<text x="40" y="214" class="t t-xs t-m" text-anchor="middle">1975</text>
+<text x="180" y="214" class="t t-xs t-m" text-anchor="middle">1980</text>
+<text x="320" y="214" class="t t-xs t-m" text-anchor="middle">1985</text>
+<text x="460" y="214" class="t t-xs t-m" text-anchor="middle">1990</text>
+<text x="600" y="214" class="t t-xs t-m" text-anchor="middle">1995</text>
+<text x="740" y="214" class="t t-xs t-m" text-anchor="middle">2000</text>
+<text x="880" y="214" class="t t-xs t-m" text-anchor="middle">2005</text>
+<circle cx="152" cy="190" r="6" class="d-sis"/>
+<path d="M152 184V72" class="ln ln-d"/>
+<text x="152" y="50" class="t t-s t-b" text-anchor="middle">1979</text>
+<text x="152" y="66" class="t t-xs" text-anchor="middle">EDI: ANSI X12</text>
+<circle cx="292" cy="190" r="6" class="c-red"/>
+<path d="M292 184V122" class="ln ln-d"/>
+<text x="292" y="100" class="t t-s t-b" text-anchor="middle">1984</text>
+<text x="292" y="116" class="t t-xs" text-anchor="middle">RPC: Birrell y Nelson</text>
+<circle cx="320" cy="190" r="6" class="d-sis"/>
+<path d="M320 222V244" class="ln ln-d"/>
+<text x="320" y="260" class="t t-s t-b" text-anchor="middle">1985</text>
+<text x="320" y="276" class="t t-xs" text-anchor="middle">FTP: RFC 959</text>
+<circle cx="404" cy="190" r="6" class="c-red"/>
+<path d="M404 184V72" class="ln ln-d"/>
+<text x="404" y="50" class="t t-s t-b" text-anchor="middle">1988</text>
+<text x="404" y="66" class="t t-xs" text-anchor="middle">Sun RPC: RFC 1057</text>
+<circle cx="488" cy="190" r="6" class="c-tra"/>
+<path d="M488 222V294" class="ln ln-d"/>
+<text x="488" y="310" class="t t-s t-b" text-anchor="middle">1991</text>
+<text x="488" y="326" class="t t-xs" text-anchor="middle">CORBA 1.0</text>
+<circle cx="628" cy="190" r="6" class="c-tra"/>
+<path d="M628 184V122" class="ln ln-d"/>
+<text x="618" y="100" class="t t-s t-b" text-anchor="middle">1996 · 1997</text>
+<text x="618" y="116" class="t t-xs" text-anchor="middle">DCOM · Java RMI</text>
+<circle cx="684" cy="190" r="6" class="c-apl"/>
+<path d="M684 222V244" class="ln ln-d"/>
+<text x="670" y="260" class="t t-s t-b" text-anchor="middle">1998</text>
+<text x="670" y="276" class="t t-xs" text-anchor="middle">XML-RPC</text>
+<circle cx="740" cy="190" r="6" class="c-apl"/>
+<path d="M740 184V72" class="ln ln-d"/>
+<text x="740" y="50" class="t t-s t-b" text-anchor="middle">2000</text>
+<text x="740" y="66" class="t t-xs" text-anchor="middle">SOAP 1.1 · tesis de Fielding</text>
+<circle cx="768" cy="190" r="6" class="c-apl"/>
+<path d="M768 222V294" class="ln ln-d"/>
+<text x="768" y="310" class="t t-s t-b" text-anchor="middle">2001</text>
+<text x="768" y="326" class="t t-xs" text-anchor="middle">WSDL 1.1</text>
+<circle cx="824" cy="190" r="6" class="c-apl"/>
+<path d="M824 184V122" class="ln ln-d"/>
+<text x="824" y="100" class="t t-s t-b" text-anchor="middle">2003</text>
+<text x="824" y="116" class="t t-xs" text-anchor="middle">SOAP 1.2</text>
+<text x="870" y="260" class="t t-s t-b" text-anchor="end">2007</text>
+<text x="870" y="276" class="t t-xs" text-anchor="end">WSDL 2.0 →</text>
+<rect x="40" y="342" width="11" height="11" rx="2" class="d-sis"/>
+<text x="56" y="352" class="t t-xs">archivos y lotes</text>
+<rect x="170" y="342" width="11" height="11" rx="2" class="c-red"/>
+<text x="186" y="352" class="t t-xs">RPC</text>
+<rect x="230" y="342" width="11" height="11" rx="2" class="c-tra"/>
+<text x="246" y="352" class="t t-xs">objetos distribuidos</text>
+<rect x="380" y="342" width="11" height="11" rx="2" class="c-apl"/>
+<text x="396" y="352" class="t t-xs">servicios web en XML y la web</text>
+<text x="40" y="374" class="t t-s t-m">Cada generación intentó que la otra máquina pareciera local. La web ganó por lo contrario: no esconder la red.</text>
+</svg></div><figcaption><b>Línea de tiempo de la integración entre sistemas, de 1975 a 2005.</b> Sobre un eje con marcas cada cinco años, puntos de colores con su fecha: en naranja, archivos y lotes (1979, EDI con ANSI X12; 1985, FTP en <a href="https://www.rfc-editor.org/rfc/rfc959" target="_blank" rel="noopener">RFC 959</a>); en azul, RPC (1984, Birrell y Nelson; 1988, Sun RPC en <a href="https://www.rfc-editor.org/rfc/rfc1057" target="_blank" rel="noopener">RFC 1057</a>); en morado, objetos distribuidos (1991, CORBA 1.0; 1996 y 1997, DCOM y Java RMI); en rosa, los servicios web en XML y la web (1998, XML-RPC; 2000, SOAP 1.1 y la tesis de Fielding; 2001, WSDL 1.1; 2003, SOAP 1.2; y, fuera del eje, 2007, WSDL 2.0). Abajo, la idea que se repite: cada generación intentó que la otra máquina pareciera local, y la web ganó por lo contrario, no esconder la red.</figcaption></figure><div class="prose"><p>Durante la década siguiente, las APIs públicas se movieron hacia ese estilo, por razones más prácticas que teóricas:</p><ul><li><b>HTTP ya estaba en todos lados.</b> Cada lenguaje tenía un cliente HTTP, cada cortafuegos lo dejaba pasar, y para probar una API bastaba un navegador o <code>curl</code>. Con SOAP hacía falta generar un cliente desde el WSDL antes de la primera llamada.</li><li><b>Lo simple se adoptaba solo.</b> Para consultar un pedido, <code>GET /api/v1/pedidos/59521</code> y un JSON de 355 bytes, contra 1.148 bytes de XML y un sobre que hay que entender. Cuando Salesforce y eBay abrieron sus APIs en 2000, y después Amazon, Flickr y Twitter, los programadores eligieron con los pies, y las variantes simples ganaron uso.</li><li><b>JSON y el navegador.</b> Douglas Crockford describió JSON a principios de los 2000 como un subconjunto de JavaScript, y con la llegada de Ajax, en 2005, el navegador se volvió el cliente más importante: leer JSON era una línea, leer un sobre SOAP no. JSON se normalizó en <a href="https://www.rfc-editor.org/rfc/rfc4627" target="_blank" rel="noopener">RFC 4627</a> (2006) y en ECMA-404 (2013).</li><li><b>La caché y los intermediarios.</b> Un <code>GET</code> se puede guardar en el navegador, en un CDN o en un proxy, como se vio en el <a href="10-caches-y-segundo-plano.html">capítulo 10</a>. Un <code>POST</code> de SOAP, todos a la misma URL, no.</li><li><b>No esconder la red.</b> REST no finge que el servidor es un objeto local: cada petición es explícitamente una petición, con su código de estado. Es, en el fondo, lo que pedían Waldo y Deutsch.</li></ul><p>Hay una anécdota que se cuenta en todos los cursos de APIs. En 2011, Steve Yegge, que había trabajado en Amazon, publicó por error un texto interno en el que contaba que, hacia 2002, Jeff Bezos había ordenado que todos los equipos de Amazon expusieran sus datos y funciones solo a través de interfaces de servicio, sin leer la base de otro equipo ni compartir memoria, y diseñadas como si fueran a usarlas clientes externos. Sea exacta o no la historia, describe bien la decisión de este capítulo: integrar por contrato, no por base compartida.</p><p>La historia no terminó en REST. Cuando se necesitaba algo que REST no daba bien, volvieron las ideas de antes con forma nueva: <b>gRPC</b> (Google, 2015) es RPC con contrato en un <code>.proto</code>, stubs generados y un formato binario, y <b>GraphQL</b> (Facebook, 2015) le deja al cliente pedir exactamente los campos que quiere. Los dos están en el <a href="19-otras-formas-de-api.html">capítulo 19</a>. La lección que deja la historia no es «REST siempre», sino lo que sobrevivió a todas las épocas: un contrato explícito y sin dependencias de cómo está hecho el otro lado.</p></div><div class="ml"><b>En la práctica</b><p>Casi ningún backend de hoy usa una sola de estas formas. Un mismo servicio de pedidos puede exponer una API REST para la app y la web, recibir de un socio grande un archivo nocturno de devoluciones por SFTP, consultar la facturación electrónica del gobierno por SOAP, y darle al equipo de datos una réplica de solo lectura para sus cargas. Lo que distingue a un buen equipo no es usar la forma de moda, sino saber qué contrato hay detrás de cada integración, quién es su dueño y qué se rompe si cambia. Una lista escrita de las integraciones de un sistema, con su estilo, su dueño y su contrato, ahorra muchas sorpresas.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Integrar por contrato y no por base de datos compartida.</b> El problema era que dos sistemas que necesitan hablarse terminan sabiendo demasiado el uno del otro. Una API es un contrato: qué se puede pedir, con qué forma, qué pasa si sale mal, qué garantías y cómo cambia, y esconde todo lo demás. Los archivos nocturnos funcionan con cualquier sistema, pero llegan tarde y su formato es un acuerdo de palabra. La base compartida está siempre al día, pero convierte cada columna en una promesa a lectores que nadie conoce. RPC, CORBA, DCOM y RMI hicieron que la otra máquina pareciera local, y por eso tropezaron con la red que querían esconder. SOAP y WSDL trajeron por fin un contrato formal en XML, pesado de usar. La web ganó porque HTTP ya estaba en todas partes, porque lo simple se adoptó solo y porque no escondía la red. En el capítulo siguiente, qué significa de verdad que una API sea REST.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué cinco preguntas responde un buen contrato de API?</summary><p>Qué se puede pedir (operaciones o recursos), con qué forma (los formatos), qué pasa si sale mal (los errores), qué garantías hay (tiempos, límites, seguridad) y cómo cambia (las versiones).</p></details><details><summary>En el lote nocturno del proyecto, ¿por qué el lector por posición devuelve <code>'total': 'web'</code> sin ningún error?</summary><p>Porque lee la tercera columna como el total sin mirar el encabezado. Al agregar <code>canal</code> en medio, la tercera columna pasó a ser el canal. El formato era un acuerdo de palabra, y nadie avisó.</p></details><details><summary>¿Por qué se rompió el reporte de ventas si el equipo de pedidos actualizó todo su código?</summary><p>Porque el reporte era de otro equipo y leía la tabla de pedidos directamente, con el nombre <code>total</code>. La tabla se había vuelto un contrato con lectores que el dueño no conocía.</p></details><details><summary>¿Qué hacen el stub y el skeleton en una llamada RPC?</summary><p>El stub, del lado del cliente, tiene la firma de la función real; empaqueta el nombre y los argumentos (marshalling) y los manda por la red. El skeleton, del lado del servidor, desempaqueta el mensaje y llama a la función de verdad. La respuesta hace el camino inverso.</p></details><details><summary>¿Por qué la duda «si se agotó el tiempo, ¿se ejecutó o no?» es más grave en <code>cobrar_pedido</code> que en <code>consultar_pedido</code>?</summary><p>Porque una consulta se puede repetir sin efectos, pero repetir un cobro puede cobrar dos veces. Por eso las operaciones que cambian algo necesitan idempotencia.</p></details><details><summary>En SOAP 1.1, ¿dónde va el nombre de la operación y qué código HTTP acompaña a un <code>Fault</code>?</summary><p>La operación va dentro del cuerpo del sobre (<code>ConsultarPedido</code>) y en la cabecera <code>SOAPAction</code>, y todo viaja por <code>POST</code> a una sola URL. Un <code>Fault</code> se responde con HTTP <code>500</code>, aunque la culpa sea del cliente.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es AS2 y por qué muchas cadenas de comercio la usan para intercambiar documentos EDI por Internet?<small>Pista: busca «AS2 EDI <a href="https://www.rfc-editor.org/rfc/rfc4130" target="_blank" rel="noopener">RFC 4130</a>».</small></li><li>¿Qué diferencia hay entre los estilos «RPC/encoded» y «document/literal» de un WSDL, y por qué el segundo terminó siendo el recomendado?<small>Pista: busca «WSDL document literal vs rpc encoded WS-I».</small></li><li>¿Qué es MTOM y cómo resolvió SOAP el envío de archivos binarios grandes dentro de un sobre XML?<small>Pista: busca «SOAP MTOM XOP».</small></li><li>¿Qué es un ataque de entidad externa XML (XXE) y por qué un servidor SOAP mal configurado puede ser vulnerable?<small>Pista: busca «XXE OWASP» y «defusedxml».</small></li><li>¿Qué es el patrón de captura de datos de cambios (CDC) y cómo reemplaza a la base compartida para que otros sistemas sigan los cambios de una tabla?<small>Pista: busca «change data capture Debezium».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.enterpriseintegrationpatterns.com/patterns/messaging/IntegrationStylesIntro.html" target="_blank" rel="noopener">Introduction to Integration Styles <small>las cuatro formas de integrar (archivos, base compartida, RPC y mensajería) según Hohpe y Woolf, en inglés</small></a><a class="vid" href="https://web.eecs.umich.edu/~mosharaf/Readings/RPC.pdf" target="_blank" rel="noopener">Implementing Remote Procedure Calls <small>el artículo de Birrell y Nelson (1984) que dio forma a RPC, con los stubs y el problema de las fallas, en inglés</small></a><a class="vid" href="https://www.w3.org/TR/2000/NOTE-SOAP-20000508/" target="_blank" rel="noopener">Simple Object Access Protocol (SOAP) 1.1 <small>la nota del W3C de mayo de 2000, con el sobre, la falla y la regla del HTTP 500, en inglés</small></a><a class="vid" href="https://www.w3.org/TR/2001/NOTE-wsdl-20010315" target="_blank" rel="noopener">Web Services Description Language (WSDL) 1.1 <small>la nota del W3C de marzo de 2001 con las cinco partes de un WSDL, en inglés</small></a><a class="vid" href="https://ics.uci.edu/~fielding/pubs/dissertation/top.htm" target="_blank" rel="noopener">La tesis de Roy Fielding <small><i>Architectural Styles and the Design of Network-based Software Architectures</i> (2000); el capítulo 5 define REST, en inglés</small></a><a class="vid" href="https://docs.python.org/3/library/xmlrpc.html" target="_blank" rel="noopener">xmlrpc <small>la documentación del paquete de la biblioteca estándar de Python con el cliente y el servidor XML-RPC de la práctica, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="12-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const D={"soapReq": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:p=\"urn:tienda-ejemplo:pedidos\">\n  <soap:Body>\n    <p:ConsultarPedido>\n      <p:pedidoId>59521<\/p:pedidoId>\n    <\/p:ConsultarPedido>\n  <\/soap:Body>\n<\/soap:Envelope>\n", "soapReq9": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:p=\"urn:tienda-ejemplo:pedidos\">\n  <soap:Body>\n    <p:ConsultarPedido>\n      <p:pedidoId>99999<\/p:pedidoId>\n    <\/p:ConsultarPedido>\n  <\/soap:Body>\n<\/soap:Envelope>\n", "soapRes": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:p=\"urn:tienda-ejemplo:pedidos\">\n  <soap:Body>\n    <p:ConsultarPedidoRespuesta>\n      <p:pedido>\n        <p:pedidoId>59521<\/p:pedidoId>\n        <p:clienteId>1042<\/p:clienteId>\n        <p:estado>entregado<\/p:estado>\n        <p:creadoEn>2026-10-14T19:32:05-05:00<\/p:creadoEn>\n        <p:total moneda=\"USD\">173.70<\/p:total>\n        <p:linea>\n          <p:sku>SKU-00017<\/p:sku>\n          <p:cantidad>1<\/p:cantidad>\n          <p:precioUnitario moneda=\"USD\">13.90<\/p:precioUnitario>\n        <\/p:linea>\n        <p:linea>\n          <p:sku>SKU-00088<\/p:sku>\n          <p:cantidad>2<\/p:cantidad>\n          <p:precioUnitario moneda=\"USD\">79.90<\/p:precioUnitario>\n        <\/p:linea>\n      <\/p:pedido>\n    <\/p:ConsultarPedidoRespuesta>\n  <\/soap:Body>\n<\/soap:Envelope>\n", "soapFault": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:p=\"urn:tienda-ejemplo:pedidos\">\n  <soap:Body>\n    <soap:Fault>\n      <faultcode>soap:Client<\/faultcode>\n      <faultstring>No existe el pedido 99999.<\/faultstring>\n      <detail>\n        <p:error><p:codigo>pedido-no-encontrado<\/p:codigo><\/p:error>\n      <\/detail>\n    <\/soap:Fault>\n  <\/soap:Body>\n<\/soap:Envelope>\n", "rest": "{\"data\": {\"pedidoId\": 59521, \"clienteId\": 1042, \"estado\": \"entregado\", \"creadoEn\": \"2026-10-14T19:32:05-05:00\", \"total\": {\"monto\": \"173.70\", \"moneda\": \"USD\"}, \"lineas\": [{\"sku\": \"SKU-00017\", \"cantidad\": 1, \"precioUnitario\": {\"monto\": \"13.90\", \"moneda\": \"USD\"}}, {\"sku\": \"SKU-00088\", \"cantidad\": 2, \"precioUnitario\": {\"monto\": \"79.90\", \"moneda\": \"USD\"}}]}}", "rest404": "{\"error\": {\"codigo\": \"pedido-no-encontrado\", \"mensaje\": \"No existe el pedido 99999.\"}, \"traceId\": \"7f3a9c2e5b1d4f60\"}"};
+  const enc=new TextEncoder(), B=s=>enc.encode(s).length;
+  const WSDL='<portType name="PedidosPortType">\n  <operation name="ConsultarPedido">\n    <input message="p:ConsultarPedidoEntrada"/>\n    <output message="p:ConsultarPedidoSalida"/>\n  </operation>\n</portType>\n<binding name="PedidosSoap" type="p:PedidosPortType">\n  <soap:binding style="document"\n    transport="http://schemas.xmlsoap.org/soap/http"/>\n  …\n</binding>\n<service name="ServicioPedidos">\n  <port name="PedidosPort" binding="p:PedidosSoap">\n    <soap:address location="http://localhost:8000/soap"/>\n  </port>\n</service>';
+  const OAS='paths:\n  /api/v1/pedidos/{pedidoId}:\n    get:\n      operationId: consultarPedido\n      parameters:\n        - name: pedidoId\n          in: path\n          required: true\n          schema: {type: integer}\n      responses:\n        "200": {description: El pedido, dentro de data}\n        "404": {description: pedido-no-encontrado}';
+  let ver='cuerpos';
+  function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+  function marcar(s,palabras){let h=esc(s);palabras.forEach(p=>{h=h.split(esc(p)).join('<span class="op">'+esc(p)+'</span>');});return h;}
+  function pre(et,cab,cuerpo,palabras){return '<span class="b12s-et">'+et+'</span><pre class="b12s-raw">'+(cab?'<span class="cab">'+esc(cab)+'</span>\n':'')+(cuerpo?marcar(cuerpo,palabras||[]):'<span class="cab">(sin cuerpo)</span>')+'</pre>';}
+  function pintar(){
+    const id=$('#b12s-ped').value, existe=id==='59521';
+    const sReq=existe?D.soapReq:D.soapReq9, sRes=existe?D.soapRes:D.soapFault, rRes=existe?D.rest:D.rest404;
+    const sEst=existe?'200 OK':'500 Internal Server Error', rEst=existe?'200 OK':'404 Not Found';
+    $('#b12s-ssub').textContent='POST /soap · '+sEst;
+    $('#b12s-rsub').textContent='GET /api/v1/pedidos/'+id+' · '+rEst;
+    if(ver==='contrato'){
+      $('#b12s-soap').innerHTML=pre('WSDL 1.1 (extracto de pedidos.wsdl)','',WSDL,['ConsultarPedido']);
+      $('#b12s-rest').innerHTML=pre('OpenAPI (extracto; el capítulo 15 lo arma completo)','',OAS,['get:','/api/v1/pedidos/{pedidoId}']);
+    }else{
+      const http=ver==='http';
+      const sCabReq=http?'POST /soap HTTP/1.1\nHost: 127.0.0.1:8000\nContent-Type: text/xml; charset=utf-8\nSOAPAction: "urn:tienda-ejemplo:pedidos/ConsultarPedido"\nContent-Length: '+B(sReq)+'\n':'';
+      const sCabRes=http?'HTTP/1.1 '+sEst+'\nContent-Type: text/xml; charset=utf-8\nContent-Length: '+B(sRes)+'\n':'';
+      const rCabRes=http?'HTTP/1.1 '+rEst+'\nContent-Type: application/json; charset=utf-8\nContent-Length: '+B(rRes)+'\n':'';
+      $('#b12s-soap').innerHTML=pre('Petición ('+B(sReq)+' bytes de cuerpo)',sCabReq,sReq,['ConsultarPedido','"urn:tienda-ejemplo:pedidos/ConsultarPedido"'])+pre('Respuesta ('+B(sRes)+' bytes de cuerpo)',sCabRes,sRes,['ConsultarPedidoRespuesta','soap:Fault']);
+      const linea='<span class="op">GET</span> <span class="op">/api/v1/pedidos/'+id+'</span>'+(http?' HTTP/1.1\n<span class="cab">Host: 127.0.0.1:8000\nAccept: application/json</span>':'')+'\n<span class="cab">(sin cuerpo)</span>';
+      $('#b12s-rest').innerHTML='<span class="b12s-et">Petición (0 bytes de cuerpo)</span><pre class="b12s-raw">'+linea+'</pre>'+pre('Respuesta ('+B(rRes)+' bytes de cuerpo)',rCabRes,rRes,[]);
+    }
+    const filas=[['SOAP',B(sReq),B(sRes)],['REST',0,B(rRes)]],max=Math.max(...filas.map(f=>f[1]+f[2]));
+    $('#b12s-bar').innerHTML=filas.map(f=>'<div class="b12s-fila"><span>'+f[0]+'</span><span class="b12s-pista"><i class="res" style="width:'+((f[1]+f[2])/max*100).toFixed(1)+'%"></i><i class="pet" style="width:'+(f[1]/max*100).toFixed(1)+'%"></i></span><span>'+(f[1]+f[2]).toLocaleString('es')+' B</span></div>').join('');
+    const total=B(sReq)+B(sRes), r=B(rRes);
+    let txt='SOAP mueve <b>'+total.toLocaleString('es')+' bytes</b> de cuerpo ('+B(sReq)+' + '+B(sRes)+') y REST <b>'+r+'</b>: '+(total/r).toFixed(1).replace('.',',')+' veces más, para el mismo dato. ';
+    if(ver==='contrato')txt+='Los dos tienen contrato. El WSDL nombra operaciones (<code>ConsultarPedido</code>) y una sola dirección; OpenAPI describe recursos (una ruta con un verbo) y sus respuestas por código de estado.';
+    else if(existe)txt+='En SOAP, la operación va dentro del sobre y todo viaja por <code>POST</code> a una sola URL, así que ningún intermediario HTTP puede guardar la respuesta en caché. En REST, la URL nombra el recurso y el verbo <code>GET</code> dice que es una lectura segura y cacheable.';
+    else txt+='SOAP 1.1 responde el error con un <code>500</code> y un <code>soap:Fault</code> (aunque la culpa sea del cliente: <code>faultcode</code> = <code>soap:Client</code>); REST usa el código de estado de HTTP, <code>404</code>, y el sobre de error del curso con su <code>traceId</code>.';
+    $('#b12s-out').innerHTML=txt;
+  }
+  $('#b12s-ped').addEventListener('change',pintar);
+  $('#b12s-ver').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;ver=b.dataset.v;$('#b12s-ver').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));pintar();});
+  pintar();
+})();
+</script>
+</body>
+</html>

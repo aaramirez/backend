@@ -1,0 +1,849 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Asíncronas y webhooks · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="asincronas-y-webhooks">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 17 DE 25</span><h1>Operaciones asíncronas, SSE y webhooks</h1><p class="lede">La conciliación de pagos de Tienda Ejemplo revisa uno por uno los cobros de la Pasarela Ejemplo contra los pagos registrados, y tarda minutos: ninguna petición HTTP debería esperar tanto. Este capítulo convierte ese trabajo largo en un recurso con estado: la API responde 202 Accepted con un Location, el cliente consulta el avance o lo recibe en vivo con Server-Sent Events, y al terminar un webhook avisa al sistema que lo necesita. Ese aviso va firmado con HMAC-SHA256, con una marca de tiempo que impide repetirlo, se reintenta con esperas que crecen cuando el receptor no contesta, y llega a un receptor que responde rápido y no procesa dos veces el mismo mensaje.</p></header>
+<section><h2>Cuando la respuesta tarda: <code>202 Accepted</code> con <code>Location</code></h2><div class="prose"><p>En el capítulo anterior, la versión ingenua del servicio de pagos le cobró tres veces a Renata Ortiz el pedido 60234. Diego Paz lo corrigió con la clave de idempotencia, pero el daño de ese día ya estaba hecho, y alguien tenía que encontrarlo. Para eso existe la <b>conciliación de pagos</b> (<i>payment reconciliation</i>): comparar, al final del día, los cobros que la Pasarela Ejemplo dice haber hecho con los pagos que el servicio registró. Cada diferencia es un problema: un cobro sin pago es dinero que hay que devolver; un pago sin cobro, dinero que no entró. La conciliación del 2 de diciembre de 2026 encuentra los dos cobros de más del pedido 60234: 181,60 USD para reembolsar.</p><p>En el proyecto del curso, la conciliación tiene cinco pasos (descargar la liquidación de la pasarela, revisar cada uno de los tres cobros y armar el informe) y tarda un segundo por paso. En una tienda de verdad, con miles de cobros, tarda minutos. Y una petición HTTP no puede quedarse abierta minutos: los navegadores, los <i>proxies</i> y los balanceadores de carga cortan las conexiones inactivas mucho antes (es habitual un límite de 30 a 60 segundos), el usuario cierra la pestaña, y mientras tanto el servidor tiene un hilo o una conexión ocupada sin hacer nada útil.</p></div><div class="analogia"><b>Imagínalo así</b><p>Llevas un traje a la tintorería. Nadie espera parado en el mostrador las 48 horas que tarda el lavado en seco: te dan un comprobante con un número y te dicen «vuelva el jueves». Con ese número puedes llamar para preguntar si ya está, o dejar tu teléfono para que te avisen. El comprobante no es el traje limpio: es la prueba de que lo recibieron y la forma de encontrarlo después.</p></div><div class="prose"><p>HTTP tiene un código para ese comprobante: <b><code>202 Accepted</code></b>. La <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a> lo define como «la petición fue aceptada para procesarse, pero el procesamiento no terminó», y aclara que es intencionalmente evasivo: no promete que el trabajo vaya a salir bien. Lo que sí pide es que la respuesta describa el estado actual del trabajo y apunte a un lugar donde seguirlo. Ese lugar es un recurso nuevo, el <b>recurso de estado</b> (<i>status resource</i>), y la forma habitual de apuntarlo es la cabecera <code>Location</code> (las APIs de Azure usan una propia, <code>Operation-Location</code>, con la misma idea):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">POST /api/v1/conciliaciones HTTP/1.1</span>
+<span class="ln">Content-Type: application/json</span>
+<span class="ln"></span>
+<span class="ln">{"fecha": "2026-12-02"}</span>
+<span class="ln"></span>
+<span class="ln">HTTP/1.0 202 Accepted</span>
+<span class="ln">Location: /api/v1/conciliaciones/conc-0001</span>
+<span class="ln">Retry-After: 1</span>
+<span class="ln">Content-Type: application/json; charset=utf-8</span>
+<span class="ln"></span>
+<span class="ln">{"data": {"conciliacionId": "conc-0001", "fecha": "2026-12-02", "estado": "en-cola", "avance": 0,</span>
+<span class="ln">          "paso": "", "enlaces": {"estado": "/api/v1/conciliaciones/conc-0001",</span>
+<span class="ln">                                  "eventos": "/api/v1/conciliaciones/conc-0001/eventos"}}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>Retry-After: 1</code> le sugiere al cliente cuántos segundos esperar antes de preguntar. El cuerpo sigue el sobre del <a href="14-lineamientos.html">capítulo 14</a> y trae los enlaces para seguir el trabajo, un pequeño ejemplo de HATEOAS, del <a href="13-rest-de-verdad.html">capítulo 13</a>. Fíjate en la diferencia con un <code>201 Created</code>: el <code>201</code> dice «el recurso ya existe y está en <code>Location</code>»; el <code>202</code> dice «empecé; el resultado todavía no existe». En el servidor, <code>POST</code> crea el trabajo, lo lanza en un hilo aparte y responde de inmediato. El trabajo en segundo plano y las colas de tareas como Celery se vieron en el <a href="10-caches-y-segundo-plano.html">capítulo 10</a>; aquí importa cómo se le presenta al cliente.</p></div><figure class="fig fig-flujo" id="17-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Un trabajo largo como recurso: 202, Location y el resultado. Tres participantes: el cliente, el panel de finanzas; la API de conciliaciones y el trabajador en segundo plano. Uno, el cliente manda POST /api/v1/conciliaciones con la fecha. Dos, la API crea conc-0001 en estado en-cola, se lo pasa al trabajador y responde enseguida 202 Accepted con Location /api/v1/conciliaciones/conc-0001 y Retry-After 1; la conexión se cierra. Tres, el trabajador avanza paso a paso, 20, 40 hasta 100 por ciento, y actualiza el estado. Cuatro, el cliente pregunta GET conc-0001 y recibe en-proceso, 60 por ciento. Cinco, al final recibe terminada con el resultado: dos cobros sin pago, 181.60 USD para reembolsar. A la derecha, la conexión del POST dura milisegundos; el trabajo, cinco segundos o minutos en producción.">
+<defs>
+<marker id="f17d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f17d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f17d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="15" y="14" width="170" height="40" rx="8" class="caja" />
+<text x="100" y="39" class="t t-s t-b" text-anchor="middle">panel de finanzas</text>
+<path d="M100 54V440" class="vida"/>
+<rect x="245" y="14" width="170" height="40" rx="8" class="d-sis" />
+<text x="330" y="39" class="t t-s t-b k-sis" text-anchor="middle">API de conciliaciones</text>
+<path d="M330 54V440" class="vida"/>
+<rect x="475" y="14" width="170" height="40" rx="8" class="c-tra" />
+<text x="560" y="39" class="t t-s t-b k-tra" text-anchor="middle">trabajador</text>
+<path d="M560 54V440" class="vida"/>
+<path d="M100 90H326" class="ln" marker-end="url(#f17d1-a)"/>
+<text x="108" y="84" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">①</tspan> POST /api/v1/conciliaciones</text>
+<text x="340" y="112" class="t t-s t-mono">crea conc-0001 «en-cola»</text>
+<path d="M330 128H556" class="ln ln-d" marker-end="url(#f17d1-a)"/>
+<text x="340" y="146" class="t t-xs t-m">encola el trabajo</text>
+<path d="M330 170H104" class="ln" style="stroke:var(--good)" marker-end="url(#f17d1-g)"/>
+<text x="108" y="164" class="t t-s t-b" style="fill:var(--good)">② 202 Accepted</text>
+<text x="108" y="188" class="t t-s t-mono">Location: …/conc-0001</text>
+<text x="108" y="204" class="t t-s t-mono">Retry-After: 1</text>
+<text x="90" y="224" class="t t-xs t-m">la conexión se cierra</text>
+<rect x="552" y="160" width="16" height="240" rx="3" class="c-tra" />
+<text x="576" y="184" class="t t-s k-tra">③ 20 %</text>
+<text x="576" y="230" class="t t-s k-tra">40 %</text>
+<text x="576" y="276" class="t t-s k-tra">60 %</text>
+<text x="576" y="322" class="t t-s k-tra">80 %</text>
+<text x="576" y="368" class="t t-s k-tra">100 %</text>
+<path d="M100 270H326" class="ln" marker-end="url(#f17d1-a)"/>
+<text x="108" y="264" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">④</tspan> GET …/conc-0001</text>
+<path d="M330 296H104" class="ln" marker-end="url(#f17d1-a)"/>
+<text x="108" y="290" class="t t-s t-mono">200 · «en-proceso», 60 %</text>
+<path d="M100 360H326" class="ln" marker-end="url(#f17d1-a)"/>
+<text x="108" y="354" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">⑤</tspan> GET …/conc-0001</text>
+<path d="M330 386H104" class="ln" style="stroke:var(--good)" marker-end="url(#f17d1-g)"/>
+<text x="108" y="406" class="t t-s t-b" style="fill:var(--good)">200 · «terminada»: 2 cobros sin pago,</text>
+<text x="108" y="424" class="t t-s t-b" style="fill:var(--good)">181.60 USD para reembolsar</text>
+<rect x="680" y="70" width="200" height="220" rx="8" class="caja" />
+<text x="694" y="94" class="t t-xs t-m">CUÁNTO DURA CADA COSA</text>
+<text x="694" y="124" class="t t-s">la conexión del POST</text>
+<rect x="694" y="132" width="6" height="16" rx="2" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="708" y="145" class="t t-s t-b" style="fill:var(--good)">milisegundos</text>
+<text x="694" y="184" class="t t-s">el trabajo</text>
+<rect x="694" y="192" width="172" height="16" rx="2" class="c-tra" />
+<text x="694" y="228" class="t t-s t-b k-tra">5 s en el proyecto</text>
+<text x="694" y="246" class="t t-s t-m">(minutos en producción)</text>
+<text x="694" y="274" class="t t-s t-m">nadie espera parado</text>
+</svg></div><figcaption><b>Un trabajo largo como recurso: <code>202</code>, <code>Location</code> y el resultado.</b> Tres participantes: el cliente (el panel de finanzas), la API de conciliaciones y el trabajador en segundo plano. ① El cliente manda <code>POST /api/v1/conciliaciones</code> con la fecha. ② La API crea <code>conc-0001</code> en estado «en-cola», se lo pasa al trabajador y responde enseguida <code>202 Accepted</code> con <code>Location: /api/v1/conciliaciones/conc-0001</code> y <code>Retry-After: 1</code>; la conexión se cierra. ③ El trabajador avanza paso a paso (20 %, 40 %… 100 %) y actualiza el estado. ④ El cliente pregunta <code>GET …/conc-0001</code> y recibe «en-proceso, 60 %». ⑤ Al final recibe «terminada» con el resultado: dos cobros sin pago, 181.60 USD para reembolsar. A la derecha, una barra que compara: la conexión del <code>POST</code> dura milisegundos; el trabajo, cinco segundos (o minutos, en producción).</figcaption></figure></section>
+<section><h2>El recurso de estado y la consulta periódica</h2><div class="prose"><p>El recurso de estado es un recurso como cualquier otro: tiene su URL, se lee con <code>GET</code> y su representación cambia con el tiempo. La del servicio de Diego tiene un <code>estado</code> que recorre una pequeña máquina de estados (<code>en-cola</code>, <code>en-proceso</code>, <code>terminada</code>; en un sistema real, también <code>fallida</code> y <code>cancelada</code>), un <code>avance</code> de 0 a 100, el <code>paso</code> en curso y, al final, el <code>resultado</code>. Mientras no termina, la respuesta lleva <code>Retry-After: 1</code>; cuando termina, ya no.</p><p>La forma más simple de seguirlo es la <b>consulta periódica</b> (<i>polling</i>): el cliente pregunta cada tanto, hasta que el estado es <code>terminada</code>. Es fácil de programar, funciona con cualquier cliente HTTP y atraviesa cualquier proxy. Su costo es el desperdicio: si el trabajo tarda cinco minutos y el cliente pregunta cada segundo, hace trescientas peticiones para enterarse de una sola noticia. Y si para ahorrar pregunta cada minuto, se entera del final con hasta un minuto de atraso. Entre esos dos extremos, <code>Retry-After</code> le permite al servidor marcar el ritmo: puede pedir que le pregunten más despacio cuando el trabajo va para largo.</p><p>Cuando el trabajo termina, hay dos estilos para entregar el resultado. El del servicio de Diego lo incluye en la representación del estado, porque es pequeño. Otras APIs crean un recurso aparte para el resultado (<code>/api/v1/informes/inf-0001</code>) y, al consultar el estado terminado, responden <code>303 See Other</code> con un <code>Location</code> hacia él; es lo natural cuando el resultado es grande, o cuando es un recurso que sigue viviendo después (un informe, un archivo exportado). Y si el trabajo falla, el estado <code>fallida</code> lleva el error con el mismo sobre de siempre, <code>{"codigo", "mensaje", "detalles"}</code>: la petición <code>GET</code> salió bien (es un <code>200</code>), lo que falló fue el trabajo.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Seguir una conciliación: 202, estado y eventos en vivo</h3></div><p>Vas a lanzar la conciliación del 2 de diciembre y a seguirla de las dos formas del capítulo: preguntando por su estado y escuchando sus eventos. Si ya tienes <code>pedidos-ejemplo</code> con su entorno virtual de un capítulo anterior, actívalo y empieza por la línea que levanta el servidor.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>$env:DEMORA = "3"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.servidor</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>DEMORA=3 python -m cap17_asincronas_y_webhooks.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Con <code>DEMORA=3</code>, cada uno de los cinco pasos tarda tres segundos, y la conciliación completa, quince. Abre una segunda terminal en <code>pedidos-ejemplo</code> y escribe, una tras otra y sin esperar entre ellas:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -i -X POST http://localhost:8000/api/v1/conciliaciones -H "Content-Type: application/json" -d "@cap17_asincronas_y_webhooks/conciliacion.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe http://localhost:8000/api/v1/conciliaciones/conc-0001</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -N http://localhost:8000/api/v1/conciliaciones/conc-0001/eventos</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -i -X POST http://localhost:8000/api/v1/conciliaciones -H "Content-Type: application/json" -d "@cap17_asincronas_y_webhooks/conciliacion.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl http://localhost:8000/api/v1/conciliaciones/conc-0001</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -N http://localhost:8000/api/v1/conciliaciones/conc-0001/eventos</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la respuesta del <code>POST</code>, busca el código, <code>Location</code> y <code>Retry-After</code>.</span></li><li><span>En la segunda, lee <code>estado</code> y <code>avance</code>.</span></li><li><span>La tercera se queda abierta: mira cómo aparecen los eventos sin que tú hagas nada, y cómo se cierra sola al final.</span></li><li><span>Deja el servidor levantado si vas a seguir con la práctica de los webhooks.</span></li></ol><p><b>Qué observar:</b> el <code>POST</code> responde <code>202 Accepted</code> en milisegundos, con <code>Location: /api/v1/conciliaciones/conc-0001</code> y <code>Retry-After: 1</code>, aunque el trabajo va a tardar quince segundos. La consulta muestra <code>"estado": "en-cola"</code> o <code>"en-proceso"</code> con un avance parcial (depende de cuánto tardaste en escribirla). La tercera empieza con <code>retry: 2000</code> y va imprimiendo bloques <code>id</code>, <code>event: avance</code> y <code>data</code> cada tres segundos, hasta <code>event: terminada</code> con el resultado: dos diferencias del tipo <code>cobro-sin-pago</code> y <code>"aReembolsar": {"monto": "181.60", "moneda": "USD"}</code>. La opción <code>-N</code> le pide a curl que no guarde la salida en un búfer: sin ella, verías todos los eventos juntos al final.</p></div></section>
+<section><h2>SSE para avisar el final al cliente</h2><div class="prose"><p>La consulta periódica es el cliente preguntando «¿ya?» una y otra vez. Lo natural sería que el servidor avisara cuando hay novedades. Para eso los navegadores traen, desde hace más de una década, <b>Server-Sent Events</b> (SSE, eventos enviados por el servidor): una respuesta HTTP que <b>no termina</b>. El cliente hace un <code>GET</code> común y el servidor contesta con <code>Content-Type: text/event-stream</code>, deja la conexión abierta y va escribiendo eventos a medida que ocurren. La norma está en el estándar HTML del WHATWG, y del lado del navegador la usa la interfaz <code>EventSource</code>.</p><p>El formato es texto plano, una línea por campo y una línea en blanco al final de cada evento:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">retry: 2000</span>
+<span class="ln"></span>
+<span class="ln">id: 3</span>
+<span class="ln">event: avance</span>
+<span class="ln">data: {"avance": 60, "paso": "revisar el cobro PE-7F3A22"}</span>
+<span class="ln"></span>
+<span class="ln">id: 6</span>
+<span class="ln">event: terminada</span>
+<span class="ln">data: {"estado": "terminada", "resultado": {"aReembolsar": {"monto": "181.60", "moneda": "USD"}, ...}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Hay cuatro campos. <code>data</code> es el contenido (si ocupa varias líneas, se repite el campo). <code>event</code> es el tipo, para que el cliente escuche cada uno por separado; sin él, el evento se llama <code>message</code>. <code>id</code> numera el evento. Y <code>retry</code> le dice al navegador cuántos milisegundos esperar para reconectarse si la conexión se corta. Una línea que empieza con dos puntos es un comentario: el servidor de Diego escribe <code>: sigo aqui</code> cuando pasa un rato sin eventos, para que ningún proxy cierre la conexión por inactiva.</p><p>El campo <code>id</code> tiene una función que lo hace valioso: si la conexión se corta, el navegador se reconecta solo y manda la cabecera <b><code>Last-Event-ID</code></b> con el último identificador que recibió. El servidor responde desde el siguiente, y el cliente no pierde nada. En el navegador, todo eso cabe en unas líneas:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">const fuente = new EventSource('/api/v1/conciliaciones/conc-0001/eventos');</span>
+<span class="ln">fuente.addEventListener('avance', (e) =&gt; mostrarAvance(JSON.parse(e.data).avance));</span>
+<span class="ln">fuente.addEventListener('terminada', (e) =&gt; {</span>
+<span class="ln">  mostrarResultado(JSON.parse(e.data).resultado);</span>
+<span class="ln">  fuente.close();                     // si no se cierra, el navegador se reconecta</span>
+<span class="ln">});</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="17-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Una conexión SSE que se corta y se retoma. Dos participantes: el navegador con EventSource y el servidor. Uno, el navegador hace GET conc-0001/eventos. Dos, el servidor responde 200 con Content-Type text/event-stream y no cierra: llegan retry 2000, el evento 1, 20 por ciento, el 2, 40, y el 3, 60, cada uno con su id. Tres, la conexión se corta. Cuatro, dos segundos después, el navegador se reconecta solo con la cabecera Last-Event-ID 3. Cinco, el servidor sigue desde el evento 4, 80 por ciento, el 5, 100, y el 6, event terminada, y cierra. A la derecha, la anatomía de un evento: las líneas id 3, event avance, data y la línea en blanco que lo termina.">
+<defs>
+<marker id="f17d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f17d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f17d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="20" y="14" width="180" height="40" rx="8" class="caja" />
+<text x="110" y="39" class="t t-s t-b" text-anchor="middle">navegador (EventSource)</text>
+<rect x="380" y="14" width="180" height="40" rx="8" class="d-sis" />
+<text x="470" y="39" class="t t-s t-b k-sis" text-anchor="middle">servidor</text>
+<path d="M110 54V445" class="vida"/>
+<path d="M470 54V445" class="vida"/>
+<path d="M110 84H466" class="ln" marker-end="url(#f17d2-a)"/>
+<text x="118" y="78" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">①</tspan> GET …/conc-0001/eventos</text>
+<text x="118" y="106" class="t t-s t-b">② 200 · text/event-stream (no cierra)</text>
+<path d="M470 128H114" class="ln" marker-end="url(#f17d2-a)"/>
+<text x="230" y="123" class="t t-s t-mono">retry: 2000</text>
+<path d="M470 156H114" class="ln" marker-end="url(#f17d2-a)"/>
+<text x="230" y="151" class="t t-s t-mono">id: 1 · avance 20 %</text>
+<path d="M470 184H114" class="ln" marker-end="url(#f17d2-a)"/>
+<text x="230" y="179" class="t t-s t-mono">id: 2 · avance 40 %</text>
+<path d="M470 212H114" class="ln" marker-end="url(#f17d2-a)"/>
+<text x="230" y="207" class="t t-s t-mono">id: 3 · avance 60 %</text>
+<path d="M470 240H300" class="ln ln-d" style="stroke:var(--warm)"/>
+<path d="M283 233L297 247M297 233L283 247" class="ln" style="stroke:var(--warm);stroke-width:2.5"/>
+<text x="290" y="262" class="t t-s" text-anchor="middle" style="fill:var(--warm)">③ la conexión se corta</text>
+<text x="118" y="284" class="t t-xs t-m">espera 2 s (retry)</text>
+<path d="M110 306H466" class="ln" style="stroke:var(--good)" marker-end="url(#f17d2-g)"/>
+<text x="118" y="300" class="t t-s t-mono" style="fill:var(--good)"><tspan style="font-family:var(--f-display)">④</tspan> GET … + Last-Event-ID: 3</text>
+<path d="M470 338H114" class="ln" marker-end="url(#f17d2-a)"/>
+<text x="230" y="333" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">⑤</tspan> id: 4 · avance 80 %</text>
+<path d="M470 366H114" class="ln" marker-end="url(#f17d2-a)"/>
+<text x="230" y="361" class="t t-s t-mono">id: 5 · avance 100 %</text>
+<path d="M470 394H114" class="ln" marker-end="url(#f17d2-a)"/>
+<text x="230" y="389" class="t t-s t-mono">id: 6 · event: terminada</text>
+<text x="462" y="424" class="t t-xs t-m" text-anchor="end">cierra</text>
+<rect x="610" y="90" width="270" height="170" rx="8" class="caja" />
+<text x="626" y="114" class="t t-xs t-m">UN EVENTO, LÍNEA POR LÍNEA</text>
+<text x="626" y="142" class="t t-s t-mono">id: 3</text>
+<text x="626" y="164" class="t t-s t-mono">event: avance</text>
+<text x="626" y="186" class="t t-s t-mono">data: {"avance": 60, …}</text>
+<path d="M626 202H864" class="ln ln-d"/>
+<text x="626" y="222" class="t t-s t-m">(línea en blanco: fin del evento)</text>
+<text x="626" y="244" class="t t-xs t-m">sin «event», el tipo es «message»</text>
+</svg></div><figcaption><b>Una conexión SSE que se corta y se retoma.</b> Dos participantes: el navegador con <code>EventSource</code> y el servidor. ① El navegador hace <code>GET …/conc-0001/eventos</code>. ② El servidor responde <code>200</code> con <code>Content-Type: text/event-stream</code> y no cierra: llegan <code>retry: 2000</code>, el evento 1 (20 %), el 2 (40 %) y el 3 (60 %), cada uno con su <code>id</code>. ③ La conexión se corta (cruz naranja). ④ Dos segundos después, el navegador se reconecta solo con la cabecera <code>Last-Event-ID: 3</code>. ⑤ El servidor sigue desde el evento 4 (80 %), el 5 (100 %) y el 6 (<code>event: terminada</code>), y cierra. A la derecha, la anatomía de un evento en un recuadro: las líneas <code>id: 3</code>, <code>event: avance</code>, <code>data: {…}</code> y la línea en blanco que lo termina.</figcaption></figure><div class="prose"><p>SSE tiene límites que conviene conocer. Va en un solo sentido: del servidor al cliente; si el cliente necesita hablar, usa peticiones normales. Solo transporta texto. Y en HTTP/1.1 cada flujo ocupa una conexión, y los navegadores permiten pocas conexiones simultáneas por dominio (seis, en los principales), así que diez pestañas abiertas con SSE se estorban; con HTTP/2, que multiplexa muchos flujos en una conexión (<a href="02-http-a-fondo.html">capítulo 2</a>), el problema desaparece. Cuando hace falta hablar en los dos sentidos, como en un chat o un juego, la herramienta es WebSocket, que se compara con SSE en el <a href="19-otras-formas-de-api.html">capítulo 19</a>. Para avisar el avance y el final de un trabajo, SSE alcanza y sobra: es HTTP común, pasa por los mismos proxies, usa la misma autenticación y se prueba con <code>curl</code>. Las APIs de los grandes modelos de lenguaje usan este mismo mecanismo para mandar la respuesta a medida que se genera.</p></div><figure class="fig fig-comparacion" id="17-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Tres formas de enterarse de que el trabajo terminó. Tres columnas con una línea de tiempo de 0 a 15 segundos y el trabajo terminando en el segundo 15. Consulta periódica: una petición por segundo, 15 peticiones, la noticia llega con hasta un segundo de atraso. SSE: una sola petición con una conexión abierta y seis flechas del servidor al cliente, una por evento; la noticia llega al instante; quien escucha es un navegador o una app. Webhook: ninguna petición del cliente; al final, una sola flecha del servidor de la tienda al servidor de otro sistema, firmada. Debajo: simple, pero desperdicia; en vivo, para personas; para sistemas, sin nadie mirando.">
+<defs>
+<marker id="f17d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f17d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f17d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="30" y="14" width="260" height="400" rx="10" class="caja" />
+<text x="160" y="42" class="t t-b" text-anchor="middle">Consulta periódica</text>
+<path d="M90 70V330" class="vida"/>
+<path d="M230 70V330" class="vida"/>
+<path d="M50 330H270" class="ln" style="stroke:var(--warm);stroke-dasharray:4 3"/>
+<text x="270" y="344" class="t t-xs" text-anchor="end" style="fill:var(--warm)">termina (15 s)</text>
+<rect x="320" y="14" width="260" height="400" rx="10" class="caja" />
+<text x="450" y="42" class="t t-b" text-anchor="middle">SSE</text>
+<path d="M380 70V330" class="vida"/>
+<path d="M520 70V330" class="vida"/>
+<path d="M340 330H560" class="ln" style="stroke:var(--warm);stroke-dasharray:4 3"/>
+<text x="560" y="344" class="t t-xs" text-anchor="end" style="fill:var(--warm)">termina (15 s)</text>
+<rect x="610" y="14" width="260" height="400" rx="10" class="caja" />
+<text x="740" y="42" class="t t-b" text-anchor="middle">Webhook</text>
+<path d="M670 70V330" class="vida"/>
+<path d="M810 70V330" class="vida"/>
+<path d="M630 330H850" class="ln" style="stroke:var(--warm);stroke-dasharray:4 3"/>
+<text x="850" y="344" class="t t-xs" text-anchor="end" style="fill:var(--warm)">termina (15 s)</text>
+<text x="90" y="64" class="t t-xs t-m" text-anchor="middle">cliente</text>
+<text x="230" y="64" class="t t-xs t-m" text-anchor="middle">servidor</text>
+<path d="M90 82H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 99H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 116H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 133H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 150H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 167H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 184H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 201H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 218H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 235H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 252H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 269H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 286H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 303H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<path d="M90 320H226" class="ln" marker-end="url(#f17d3-a)" style="stroke-width:.8"/>
+<text x="160" y="362" class="t t-s t-b" text-anchor="middle">15 peticiones</text>
+<text x="160" y="380" class="t t-s" text-anchor="middle">hasta 1 s de atraso</text>
+<text x="160" y="400" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">simple, pero desperdicia</text>
+<text x="380" y="64" class="t t-xs t-m" text-anchor="middle">navegador</text>
+<text x="520" y="64" class="t t-xs t-m" text-anchor="middle">servidor</text>
+<path d="M380 80H516" class="ln" marker-end="url(#f17d3-a)"/>
+<rect x="376" y="86" width="148" height="240" rx="4" class="ln ln-d" style="fill:none"/>
+<path d="M520 120H384" class="ln" style="stroke:var(--good)" marker-end="url(#f17d3-g)"/>
+<path d="M520 160H384" class="ln" style="stroke:var(--good)" marker-end="url(#f17d3-g)"/>
+<path d="M520 200H384" class="ln" style="stroke:var(--good)" marker-end="url(#f17d3-g)"/>
+<path d="M520 240H384" class="ln" style="stroke:var(--good)" marker-end="url(#f17d3-g)"/>
+<path d="M520 280H384" class="ln" style="stroke:var(--good)" marker-end="url(#f17d3-g)"/>
+<path d="M520 320H384" class="ln" style="stroke:var(--good)" marker-end="url(#f17d3-g)"/>
+<text x="450" y="362" class="t t-s t-b" text-anchor="middle">1 petición, 6 eventos</text>
+<text x="450" y="380" class="t t-s" text-anchor="middle">la noticia llega al instante</text>
+<text x="450" y="400" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">en vivo, para personas</text>
+<text x="670" y="64" class="t t-xs t-m" text-anchor="middle">otro sistema</text>
+<text x="810" y="64" class="t t-xs t-m" text-anchor="middle">tienda</text>
+<path d="M810 316H674" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f17d3-g)"/>
+<text x="740" y="308" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">POST firmado</text>
+<text x="740" y="180" class="t t-s t-m" text-anchor="middle">ninguna petición</text>
+<text x="740" y="196" class="t t-s t-m" text-anchor="middle">del cliente</text>
+<text x="740" y="362" class="t t-s t-b" text-anchor="middle">1 aviso, al final</text>
+<text x="740" y="380" class="t t-s" text-anchor="middle">de servidor a servidor</text>
+<text x="740" y="400" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">para sistemas, sin nadie mirando</text>
+</svg></div><figcaption><b>Tres formas de enterarse de que el trabajo terminó.</b> Tres columnas, cada una con una línea de tiempo de 0 a 15 segundos y el trabajo terminando en el segundo 15. «Consulta periódica»: muchas flechas cortas del cliente al servidor, una por segundo, 15 peticiones, y la noticia llega con hasta un segundo de atraso. «SSE»: una sola petición con una conexión que queda abierta y seis flechas del servidor al cliente, una por evento, y la noticia llega al instante; quien escucha es un navegador o una app. «Webhook»: ninguna petición del cliente; al final, una sola flecha del servidor de la tienda hacia el servidor de otro sistema, firmada. Debajo de cada columna: «simple, pero desperdicia», «en vivo, para personas», «para sistemas, sin nadie mirando».</figcaption></figure><div class="lab" id="17-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una conciliación de pagos larga seguida en vivo: <code>202</code>, consulta de estado y aviso por SSE</h3></div><p class="hint">Lanza la conciliación del 2 de diciembre y elige cómo seguirla: con consulta periódica (y cada cuántos segundos preguntar) o con SSE. Mira la línea de tiempo de las peticiones, la barra de avance, cuántas peticiones hizo el cliente, cuántas fueron inútiles y con cuánto atraso se enteró del final. Corta la conexión SSE a la mitad y mira la reconexión con <code>Last-Event-ID</code>. Simulado: los cinco pasos y sus tiempos son los del proyecto con <code>DEMORA=3</code>.</p><style>
+[id="17-lab-1"] .b17l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="17-lab-1"] .b17l1-ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px 16px;align-items:end}
+[id="17-lab-1"] .b17l1-cas{display:flex;gap:8px;align-items:center;font:500 .86rem var(--f-body)}
+[id="17-lab-1"] .b17l1-cas.apagado{opacity:.45}
+[id="17-lab-1"] .b17l1-linea{position:relative;height:30px;border-radius:6px;background:var(--paper);border:1px solid var(--line);margin:4px 0 2px;overflow:hidden}
+[id="17-lab-1"] .b17l1-linea span{position:absolute;top:4px;bottom:4px;border-radius:3px}
+[id="17-lab-1"] .b17l1-paso{background:var(--accent-soft);border:1px solid var(--accent)}
+[id="17-lab-1"] .b17l1-paso.hecho{background:var(--accent);border-color:var(--accent)}
+[id="17-lab-1"] .b17l1-m{width:6px;margin-left:-3px}
+[id="17-lab-1"] .b17l1-m.post{background:var(--accent)}
+[id="17-lab-1"] .b17l1-m.util{background:var(--good)}
+[id="17-lab-1"] .b17l1-m.inutil{background:var(--muted);opacity:.6}
+[id="17-lab-1"] .b17l1-m.ev{background:var(--good);width:8px;margin-left:-4px;border-radius:50%;top:9px;bottom:9px}
+[id="17-lab-1"] .b17l1-m.abre{background:var(--accent);width:4px;margin-left:-2px}
+[id="17-lab-1"] .b17l1-m.corte{background:var(--warm);width:4px;margin-left:-2px}
+[id="17-lab-1"] .b17l1-m.futuro{opacity:.18}
+[id="17-lab-1"] .b17l1-ahora{position:absolute;top:0;bottom:0;width:2px;background:var(--warm);margin-left:-1px}
+[id="17-lab-1"] .b17l1-eje{display:flex;justify-content:space-between;font:500 .7rem var(--f-mono);color:var(--muted)}
+[id="17-lab-1"] .b17l1-ley{display:flex;flex-wrap:wrap;gap:4px 14px;font:500 .74rem var(--f-body);color:var(--muted);margin-top:6px}
+[id="17-lab-1"] .b17l1-ley i{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+[id="17-lab-1"] .b17l1-barras{display:grid;gap:6px;margin-top:10px}
+[id="17-lab-1"] .b17l1-barra{display:grid;grid-template-columns:minmax(0,9.5em) 1fr 3.2em;gap:8px;align-items:center;font:500 .8rem var(--f-body)}
+[id="17-lab-1"] .b17l1-barra div{height:12px;border-radius:6px;background:var(--line);overflow:hidden}
+[id="17-lab-1"] .b17l1-barra b{display:block;height:100%;background:var(--accent);transition:width .2s}
+[id="17-lab-1"] .b17l1-barra.cli b{background:var(--good)}
+[id="17-lab-1"] .b17l1-barra code{font:500 .76rem var(--f-mono);text-align:right}
+[id="17-lab-1"] .b17l1-reg{margin:10px 0 0;padding:8px 10px;list-style:none;border-radius:8px;background:var(--paper);font:500 .74rem/1.5 var(--f-mono);max-height:220px;overflow:auto}
+[id="17-lab-1"] .b17l1-reg li{overflow-wrap:anywhere;border-bottom:1px dashed var(--line);padding:2px 0}
+[id="17-lab-1"] .b17l1-reg li:last-child{border-bottom:0}
+[id="17-lab-1"] .b17l1-reg .t{color:var(--muted)}
+[id="17-lab-1"] .b17l1-reg .ok{color:var(--good)}
+[id="17-lab-1"] .b17l1-reg .mal{color:var(--warm)}
+[id="17-lab-1"] .b17l1-cont{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px;margin-top:10px}
+[id="17-lab-1"] .b17l1-cont div{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 10px;font:500 .78rem var(--f-body);color:var(--muted)}
+[id="17-lab-1"] .b17l1-cont b{display:block;font:700 1.15rem var(--f-mono);color:var(--ink,inherit)}
+[id="17-lab-1"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+@media (prefers-reduced-motion: reduce){[id="17-lab-1"] .b17l1-barra b{transition:none}}
+</style>
+<p class="hint">La conciliación <code>conc-0001</code> del 2 de diciembre: cinco pasos de 3 segundos (como el proyecto con <code>DEMORA=3</code>). Simulado, con un reloj que avanzas tú: nada corre solo.</p>
+<span class="b17l1-rot">¿Cómo sigue el cliente el trabajo?</span>
+<div class="btns" id="b17l1-modo" role="group" aria-label="Forma de seguir el trabajo">
+  <button type="button" data-m="poll" aria-pressed="true">consulta periódica</button>
+  <button type="button" data-m="sse" aria-pressed="false">SSE</button>
+</div>
+<div class="b17l1-ctrls">
+  <label class="ctl">Preguntar cada (s) <output id="b17l1-oiv">1</output><input type="range" id="b17l1-iv" min="0.5" max="10" step="0.5" value="1"></label>
+  <label class="b17l1-cas" id="b17l1-lcorte"><input type="checkbox" id="b17l1-corte"> cortar la conexión SSE en el segundo 7</label>
+</div>
+<div class="btns" id="b17l1-reloj" role="group" aria-label="Reloj simulado">
+  <button type="button" data-a="lanzar">Lanzar (POST)</button>
+  <button type="button" data-a="mas">Avanzar 1 s</button>
+  <button type="button" data-a="fin">Hasta el final</button>
+  <button type="button" data-a="reiniciar">Reiniciar</button>
+</div>
+<span class="b17l1-rot">Trabajo en el servidor</span>
+<div class="b17l1-linea" id="b17l1-trab" aria-hidden="true"></div>
+<span class="b17l1-rot">Lo que hace el cliente</span>
+<div class="b17l1-linea" id="b17l1-cli" aria-hidden="true"></div>
+<div class="b17l1-eje" id="b17l1-eje"></div>
+<div class="b17l1-ley">
+  <span><i style="background:var(--accent)"></i>POST o conexión SSE</span>
+  <span><i style="background:var(--good)"></i>consulta con novedad / evento</span>
+  <span><i style="background:var(--muted)"></i>consulta inútil</span>
+  <span><i style="background:var(--warm)"></i>corte y «ahora»</span>
+</div>
+<div class="b17l1-barras">
+  <div class="b17l1-barra"><span>Avance real</span><div><b id="b17l1-breal" style="width:0"></b></div><code id="b17l1-nreal">0 %</code></div>
+  <div class="b17l1-barra cli"><span>Lo que sabe el cliente</span><div><b id="b17l1-bcli" style="width:0"></b></div><code id="b17l1-ncli">0 %</code></div>
+</div>
+<div class="b17l1-cont">
+  <div>peticiones GET del cliente<b id="b17l1-cpet">0</b></div>
+  <div>consultas inútiles<b id="b17l1-cinu">0</b></div>
+  <div>atraso al enterarse del final<b id="b17l1-catr">—</b></div>
+</div>
+<ul class="b17l1-reg" id="b17l1-reg" aria-label="Registro de peticiones y eventos"></ul>
+<div class="readout texto" id="b17l1-out" aria-live="polite"></div></div></section>
+<section><h2>Webhooks: el servidor llama al sistema del cliente</h2><div class="prose"><p>SSE sirve cuando del otro lado hay una persona mirando una pantalla. Pero muchas veces quien necesita enterarse es <b>otro sistema</b>: el de contabilidad, que tiene que registrar el reembolso de 181,60 USD, o el de un comercio que cobra a través de una pasarela y quiere saber cuándo se aprobó un pago. Ese sistema no tiene una pestaña abierta; es un servidor que corre solo. Para él existe el <b>webhook</b> (<i>webhook</i>): una petición HTTP que el servidor que tiene la noticia le hace al servidor que la necesita, a una URL que este registró de antemano. El término lo popularizó Jeff Lindsay en 2007, y hoy lo usan casi todas las plataformas: las pasarelas de pagos avisan los cobros, GitHub avisa los <i>push</i> y los <i>pull requests</i>, los servicios de mensajería avisan los mensajes entregados.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es la diferencia entre llamar a la tintorería todos los días para preguntar si el traje está listo, y dejarles tu número para que te llamen ellos. El webhook es la segunda opción. Pero tiene un riesgo nuevo: cuando suena el teléfono y alguien dice «soy la tintorería, su traje está listo, pase a pagar», ¿cómo sabes que es la tintorería y no un estafador? La tintorería y tú tienen que haber acordado algo de antemano: una contraseña que solo ustedes conocen.</p></div><div class="prose"><p>Un webhook tiene tres momentos. La <b>suscripción</b>: el sistema receptor registra una URL (por ejemplo, la ruta <code>/webhooks/tienda</code> de su propio dominio) y los tipos de evento que le interesan, y recibe un <b>secreto</b> compartido. El <b>evento</b>: cuando ocurre algo (la conciliación termina), el emisor arma un mensaje con un identificador único y lo manda por <code>POST</code> a la URL registrada. Y la <b>respuesta</b>: el receptor contesta <code>2xx</code> si lo recibió; cualquier otra cosa, o ninguna respuesta, es un fallo, y el emisor reintentará. El cuerpo del aviso de la conciliación es pequeño, en JSON compacto:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{"tipo":"conciliacion.terminada","creadoEn":"2026-12-02T23:05:00-05:00","data":{"conciliacionId":"conc-0001","fecha":"2026-12-02","estado":"terminada","aReembolsar":{"monto":"181.60","moneda":"USD"}}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Hay un debate de diseño sobre cuánto debe llevar el aviso. Un aviso «gordo» trae todos los datos y el receptor no necesita hacer nada más. Un aviso «flaco» (<i>thin event</i>) trae solo el tipo y el identificador, y el receptor consulta la API para obtener el estado actual; es más seguro, porque los datos sensibles no viajan a una URL de terceros, y nunca queda desactualizado si los avisos llegan en otro orden. Stripe, por ejemplo, ofrece las dos variantes. Sea cual sea el tamaño, la URL registrada es un dato que viene de afuera: un emisor que acepta cualquier URL puede terminar haciendo peticiones a su propia red interna por encargo de un atacante. Es la falsificación de peticiones del lado del servidor (SSRF), uno de los riesgos del <a href="18-seguridad-de-apis.html">capítulo 18</a>.</p></div></section>
+<section><h2>Firmar con HMAC-SHA256 y verificar: secreto, marca de tiempo y repetición</h2><div class="prose"><p>El receptor expone una URL pública que cualquiera en internet puede llamar con un <code>POST</code>. Si acepta todo lo que llega, un atacante le manda un aviso falso de «reembolso aprobado» y listo. El receptor necesita comprobar dos cosas: que el mensaje lo mandó quien dice (<b>autenticidad</b>) y que nadie lo cambió en el camino (<b>integridad</b>). HTTPS protege el viaje, pero no dice quién llamó. La herramienta es un <b>código de autenticación de mensajes basado en hash</b> (<i>HMAC</i>, <i>Hash-based Message Authentication Code</i>), definido en la <a href="https://www.rfc-editor.org/rfc/rfc2104" target="_blank" rel="noopener">RFC 2104</a> (1997): una función que toma el mensaje y el secreto compartido y produce un valor de 32 bytes (con SHA-256) que solo puede calcular quien conoce el secreto. Si cambia un solo byte del mensaje, o se usa otro secreto, el valor cambia por completo. Qué es un hash criptográfico y por qué es imposible de invertir en la práctica se explica en <a href="https://aaramirez.github.io/proteccion-de-datos/temario.html" target="_blank" rel="noopener">Protección de datos</a>.</p><p>El servicio de Diego firma siguiendo la forma de <b>Standard Webhooks</b>, una especificación abierta presentada a fines de 2023 por personas de varias empresas que emiten webhooks (Svix, Zapier, Twilio, Kong y otras) para que todos firmen igual. Usa tres cabeceras: <code>webhook-id</code> (un identificador único del mensaje), <code>webhook-timestamp</code> (la marca de tiempo, en segundos desde 1970) y <code>webhook-signature</code>. Lo que se firma no es solo el cuerpo, sino los tres datos unidos por puntos:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def firmar(secreto: bytes, msg_id: str, marca: int, cuerpo: bytes) -&gt; str:</span>
+<span class="ln">    contenido = f"{msg_id}.{marca}.".encode() + cuerpo         # id.marca.cuerpo</span>
+<span class="ln">    mac = hmac.new(secreto, contenido, hashlib.sha256).digest()</span>
+<span class="ln">    return "v1," + base64.b64encode(mac).decode()</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con el secreto de ejemplo (obviamente falso: <code>secreto-de-ejemplo-no-usar-en-produccion</code>), el identificador <code>msg_conc-0001-terminada</code>, la marca <code>1796270700</code> (el 2 de diciembre de 2026 a las 23:05 de Quito) y el cuerpo de arriba, la firma es:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">webhook-signature: v1,Q0Hzmzc+R9x3iGAPtdJTixLPdHzUUqViB23UsNLb6+g=</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El prefijo <code>v1</code> dice qué esquema de firma se usó: si un día hay que cambiar de algoritmo, el receptor sabe cuál verificar. El receptor hace el mismo cálculo con su copia del secreto y compara. La verificación de <code>webhooks.py</code> tiene cuatro pasos, y cada uno cierra una puerta:</p><ol class="steps"><li><span><b>Que estén las tres cabeceras.</b> Si falta alguna, <code>400 faltan-cabeceras</code>.</span></li><li><span><b>Que la marca sea reciente.</b> Si difiere del reloj del receptor en más de cinco minutos, hacia atrás o hacia adelante, <code>400 marca-fuera-de-tolerancia</code>. Esto frena el <b>ataque de repetición</b> (<i>replay attack</i>): alguien que capturó un mensaje válido de ayer no puede volver a mandarlo hoy, porque la marca es parte de lo firmado y no la puede cambiar sin romper la firma. Stripe usa la misma tolerancia de cinco minutos por defecto.</span></li><li><span><b>Que la firma coincida, comparando en tiempo constante.</b> Con <code>hmac.compare_digest</code>, nunca con <code>==</code>. Una comparación común se detiene en el primer carácter distinto, y un atacante paciente puede medir esos microsegundos para adivinar la firma carácter por carácter: es un <b>ataque de tiempo</b> (<i>timing attack</i>). GitHub, en su guía para validar sus webhooks, pide lo mismo.</span></li><li><span><b>Que el identificador no se haya visto.</b> Dentro de los cinco minutos, la marca no alcanza: un mensaje repetido al instante pasa. Por eso el receptor anota cada <code>webhook-id</code> y no procesa dos veces el mismo, como se ve en la última sección.</span></li></ol><p>La verificación se hace sobre los <b>bytes crudos</b> del cuerpo, tal como llegaron. Si el framework del receptor lee el JSON, lo convierte en un diccionario y lo vuelve a serializar para verificar, un espacio o el orden de las claves cambian y la firma ya no coincide. Es el error más común al integrar webhooks, y la documentación de Stripe lo advierte en mayúsculas.</p></div><figure class="fig fig-flujo" id="17-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 520" style="min-width:780px" role="img" aria-label="La firma del webhook, de un lado y del otro. A la izquierda el emisor, a la derecha el receptor; arriba, una llave: secreto compartido, se entregó al suscribirse. Del lado del emisor, tres cajas que se unen con puntos: msg_conc-0001-terminada, 1796270700 y el cuerpo JSON; entran, con la llave, a HMAC-SHA256 y sale v1,Q0Hzmzc...6+g=. La petición viaja con las tres cabeceras webhook-id, webhook-timestamp y webhook-signature, y el cuerpo. Del lado del receptor, cuatro controles, cada uno con su rechazo: están las tres cabeceras, si no faltan-cabeceras; la marca tiene menos de 5 minutos, si no marca-fuera-de-tolerancia; la firma recalculada coincide con compare_digest, si no firma-invalida; el id es nuevo, si no 200 duplicado, no se procesa. Al final, procesar.">
+<defs>
+<marker id="f17d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f17d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f17d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="300" y="14" width="300" height="44" rx="8" class="c-apl" />
+<text x="450" y="34" class="t t-s t-b k-apl" text-anchor="middle">secreto compartido</text>
+<text x="450" y="50" class="t t-xs t-m" text-anchor="middle">se entregó al suscribirse</text>
+<path d="M340 58C300 80 250 90 230 110" class="ln ln-d"/>
+<path d="M560 58C640 70 760 80 800 108" class="ln ln-d"/>
+<text x="30" y="100" class="t t-xs t-m">EMISOR</text>
+<rect x="30" y="112" width="230" height="30" rx="5" class="caja" />
+<text x="42" y="132" class="t t-s t-mono">msg_conc-0001-terminada</text>
+<rect x="30" y="152" width="230" height="30" rx="5" class="caja" />
+<text x="42" y="172" class="t t-s t-mono">1796270700</text>
+<rect x="30" y="192" width="230" height="30" rx="5" class="caja" />
+<text x="42" y="212" class="t t-s t-mono">{"tipo":…cuerpo…}</text>
+<text x="160" y="252" class="t t-xs t-m">se unen: id.marca.cuerpo</text>
+<path d="M145 232V258" class="ln" marker-end="url(#f17d4-a)"/>
+<rect x="60" y="260" width="170" height="38" rx="8" class="c-apl" />
+<text x="145" y="284" class="t t-s t-b k-apl" text-anchor="middle">HMAC-SHA256</text>
+<path d="M145 298V322" class="ln" marker-end="url(#f17d4-a)"/>
+<rect x="20" y="324" width="250" height="34" rx="6" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="145" y="346" class="t t-s t-b t-mono" text-anchor="middle">v1,Q0Hzmzc…6+g=</text>
+<rect x="300" y="130" width="260" height="120" rx="8" class="d-sis" />
+<text x="314" y="152" class="t t-s t-b t-mono k-sis">POST /webhooks/tienda</text>
+<text x="314" y="174" class="t t-s t-mono">webhook-id: msg_conc-0001-…</text>
+<text x="314" y="194" class="t t-s t-mono">webhook-timestamp: 1796270700</text>
+<text x="314" y="214" class="t t-s t-mono">webhook-signature: v1,my+g…</text>
+<text x="314" y="236" class="t t-s t-m">(cuerpo: los bytes tal cual)</text>
+<path d="M270 340C285 300 290 270 300 250" class="ln ln-d"/>
+<path d="M560 190H596" class="ln" marker-end="url(#f17d4-a)"/>
+<text x="600" y="100" class="t t-xs t-m">RECEPTOR</text>
+<rect x="600" y="112" width="286" height="34" rx="6" class="caja" />
+<text x="612" y="134" class="t t-s t-b">¿están las tres cabeceras?</text>
+<text x="612" y="164" class="t t-s t-mono" style="fill:var(--warm)">no → faltan-cabeceras</text>
+<path d="M880 146V182" class="ln" marker-end="url(#f17d4-a)"/>
+<rect x="600" y="192" width="286" height="34" rx="6" class="caja" />
+<text x="612" y="214" class="t t-s t-b">¿la marca tiene menos de 5 min?</text>
+<text x="612" y="244" class="t t-s t-mono" style="fill:var(--warm)">no → marca-fuera-de-tolerancia</text>
+<path d="M880 226V262" class="ln" marker-end="url(#f17d4-a)"/>
+<rect x="600" y="272" width="286" height="34" rx="6" class="caja" />
+<text x="612" y="294" class="t t-s t-b">¿la firma coincide? (compare_digest)</text>
+<text x="612" y="324" class="t t-s t-mono" style="fill:var(--warm)">no → firma-invalida</text>
+<path d="M880 306V342" class="ln" marker-end="url(#f17d4-a)"/>
+<rect x="600" y="352" width="286" height="34" rx="6" class="caja" />
+<text x="612" y="374" class="t t-s t-b">¿el id es nuevo?</text>
+<text x="612" y="404" class="t t-s t-mono">no → 200 duplicado: no se procesa</text>
+<rect x="600" y="432" width="286" height="38" rx="8" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="743" y="456" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">sí → procesar</text>
+<path d="M880 386V428" class="ln" style="stroke:var(--good)" marker-end="url(#f17d4-g)"/>
+<text x="20" y="400" class="t t-s t-m">Cada intento de entrega firma de nuevo:</text>
+<text x="20" y="418" class="t t-s t-m">marca nueva, firma nueva, el mismo id.</text>
+</svg></div><figcaption><b>La firma del webhook, de un lado y del otro.</b> A la izquierda, el emisor; a la derecha, el receptor; arriba, entre los dos, una llave con el rótulo «secreto compartido (se entregó al suscribirse)». Del lado del emisor, tres cajas que se unen con puntos: <code>msg_conc-0001-terminada</code>, <code>1796270700</code> y el cuerpo JSON; entran, junto con la llave, a una caja «HMAC-SHA256» y sale <code>v1,Q0Hzmzc…6+g=</code>. La petición viaja con las tres cabeceras (<code>webhook-id</code>, <code>webhook-timestamp</code>, <code>webhook-signature</code>) y el cuerpo. Del lado del receptor, cuatro controles en fila, cada uno con su rechazo en naranja: «¿están las tres cabeceras?» → <code>faltan-cabeceras</code>; «¿la marca tiene menos de 5 minutos?» → <code>marca-fuera-de-tolerancia</code>; «¿la firma recalculada coincide? (<code>compare_digest</code>)» → <code>firma-invalida</code>; «¿el id es nuevo?» → «200, duplicado: no se procesa». Al final, en verde, «procesar».</figcaption></figure><div class="prose"><p>Dos detalles operativos completan el cuadro. El secreto se <b>rota</b>: durante el cambio, el emisor firma con el secreto viejo y con el nuevo, y manda las dos firmas separadas por un espacio; el receptor acepta si cualquiera coincide. Así se cambia el secreto sin perder avisos. Y cada plataforma tiene su variante del mismo esquema: Stripe manda <code>Stripe-Signature: t=…,v1=…</code> y firma <code>marca.cuerpo</code>; GitHub manda <code>X-Hub-Signature-256: sha256=…</code> en hexadecimal y firma solo el cuerpo, sin marca de tiempo. Standard Webhooks existe para que esas diferencias dejen de importar.</p></div><div class="lab" id="17-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Firmar y verificar un webhook: altera un byte del cuerpo o la marca de tiempo y mira el rechazo</h3></div><p class="hint">El laboratorio calcula la firma HMAC-SHA256 de verdad, en tu navegador, con los mismos valores de la demo del proyecto: con los valores iniciales obtienes la misma firma de la demo, la que empieza con <code>v1,Q0Hzmzc</code>. Cambia un carácter del cuerpo, el secreto o la marca de tiempo, adelanta el reloj del receptor o manda el mismo mensaje dos veces, y mira cuál de los cuatro controles lo rechaza y por qué.</p><style>
+[id="17-lab-2"] .b17l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="17-lab-2"] .b17l2-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+[id="17-lab-2"] .b17l2-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="17-lab-2"] .b17l2-col h4{margin:0 0 6px;font:700 .95rem var(--f-body)}
+[id="17-lab-2"] .b17l2-kv{display:grid;gap:6px;font:500 .78rem var(--f-body)}
+[id="17-lab-2"] .b17l2-kv label{display:grid;gap:2px}
+[id="17-lab-2"] .b17l2-kv span{color:var(--muted);font-size:.74rem}
+[id="17-lab-2"] .b17l2-kv input[type=text],[id="17-lab-2"] textarea{width:100%;box-sizing:border-box;font:500 .76rem var(--f-mono);border:1px solid var(--line);border-radius:6px;background:var(--paper);color:inherit;padding:5px 7px}
+[id="17-lab-2"] textarea{min-height:92px;resize:vertical}
+[id="17-lab-2"] .b17l2-fijo{font:500 .76rem/1.45 var(--f-mono);background:var(--paper);border-radius:6px;padding:5px 7px;overflow-wrap:anywhere;white-space:pre-wrap}
+[id="17-lab-2"] .b17l2-cas{display:flex;flex-wrap:wrap;gap:6px 16px;font:500 .84rem var(--f-body);margin:8px 0}
+[id="17-lab-2"] .b17l2-cas label{display:flex;gap:6px;align-items:center}
+[id="17-lab-2"] .b17l2-firmas{display:grid;gap:4px;margin-top:10px;font:500 .76rem/1.45 var(--f-mono)}
+[id="17-lab-2"] .b17l2-firmas div{border-radius:6px;padding:5px 8px;background:var(--paper);overflow-wrap:anywhere}
+[id="17-lab-2"] .b17l2-firmas div.si{background:var(--good-soft)}
+[id="17-lab-2"] .b17l2-firmas div.no{background:var(--warm-soft)}
+[id="17-lab-2"] .b17l2-firmas small{display:block;font:600 .68rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+[id="17-lab-2"] ol.b17l2-ctl{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:5px}
+[id="17-lab-2"] ol.b17l2-ctl li{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;border:1px solid var(--line);border-left-width:4px;border-radius:6px;padding:5px 8px;font:500 .8rem var(--f-body)}
+[id="17-lab-2"] ol.b17l2-ctl li small{grid-column:1 / -1;font:400 .74rem/1.4 var(--f-mono);color:var(--muted);overflow-wrap:anywhere}
+[id="17-lab-2"] .b17l2-est{font:700 .68rem var(--f-display);letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap}
+[id="17-lab-2"] li.ok{border-left-color:var(--good)} [id="17-lab-2"] li.ok .b17l2-est{background:var(--good-soft);color:var(--good)}
+[id="17-lab-2"] li.mal{border-left-color:var(--warm);background:var(--warm-soft)} [id="17-lab-2"] li.mal .b17l2-est{background:var(--warm);color:var(--paper)}
+[id="17-lab-2"] li.salta{opacity:.45;border-style:dashed}
+[id="17-lab-2"] li.dup{border-left-color:var(--accent)} [id="17-lab-2"] li.dup .b17l2-est{background:var(--accent-soft);color:var(--accent)}
+[id="17-lab-2"] .b17l2-resp{margin-top:8px;border-radius:8px;background:var(--paper);padding:8px 10px;font:500 .76rem/1.5 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="17-lab-2"] .b17l2-resp b{font-size:.9rem}
+[id="17-lab-2"] .b17l2-resp.bien b{color:var(--good)} [id="17-lab-2"] .b17l2-resp.malr b{color:var(--warm)}
+[id="17-lab-2"] .b17l2-reg{margin:8px 0 0;padding:0 0 0 18px;font:500 .74rem/1.5 var(--f-mono);overflow-wrap:anywhere}
+[id="17-lab-2"] .hint code{overflow-wrap:anywhere;word-break:break-all}
+[id="17-lab-2"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<p class="hint">La firma se calcula de verdad en tu navegador (HMAC-SHA256 escrito en JavaScript, igual que <code>webhooks.py</code>): se firma <code>id.marca.cuerpo</code> y la firma va en base64 con el prefijo <code>v1,</code>. El secreto es de ejemplo y obviamente falso.</p>
+<div class="b17l2-cols">
+  <div class="b17l2-col">
+    <h4>El emisor firma</h4>
+    <div class="b17l2-kv">
+      <div><span>secreto</span><div class="b17l2-fijo">secreto-de-ejemplo-no-usar-en-produccion</div></div>
+      <div><span>webhook-id</span><div class="b17l2-fijo">msg_conc-0001-terminada</div></div>
+      <div><span>webhook-timestamp (2026-12-02 23:05 en Quito)</span><div class="b17l2-fijo">1796270700</div></div>
+      <div><span>webhook-signature</span><div class="b17l2-fijo" id="b17l2-firmaemi"></div></div>
+    </div>
+  </div>
+  <div class="b17l2-col">
+    <h4>Lo que llega al receptor</h4>
+    <div class="b17l2-kv">
+      <label><span>cuerpo recibido (bytes crudos)</span><textarea id="b17l2-cuerpo" spellcheck="false" aria-label="Cuerpo recibido"></textarea></label>
+      <label><span>webhook-timestamp recibido (cámbialo sin volver a firmar)</span><input type="text" id="b17l2-marca" inputmode="numeric" value="1796270700"></label>
+      <label><span>secreto que tiene el receptor</span><input type="text" id="b17l2-secreto" value="secreto-de-ejemplo-no-usar-en-produccion"></label>
+    </div>
+    <div class="b17l2-cas">
+      <label><input type="checkbox" id="b17l2-alterar"> alterar un byte (181.60 → 181.61)</label>
+      <label><input type="checkbox" id="b17l2-sinid"> sin webhook-id</label>
+    </div>
+  </div>
+</div>
+<div class="ctls">
+  <label class="ctl">Reloj del receptor respecto de la marca <output id="b17l2-orel">+20 s</output><input type="range" id="b17l2-rel" min="-600" max="600" step="10" value="20"></label>
+</div>
+<div class="btns" id="b17l2-acc" role="group" aria-label="Acciones">
+  <button type="button" data-a="mandar">Mandar (otra vez)</button>
+  <button type="button" data-a="reiniciar">Reiniciar receptor</button>
+  <button type="button" data-a="original">Volver a los valores iniciales</button>
+</div>
+<div class="b17l2-firmas">
+  <div id="b17l2-frec"></div>
+  <div id="b17l2-fcal"></div>
+</div>
+<span class="b17l2-rot">Los cuatro controles del receptor, en orden (si se mandara ahora)</span>
+<ol class="b17l2-ctl" id="b17l2-ctl"></ol>
+<div class="b17l2-resp" id="b17l2-resp"></div>
+<span class="b17l2-rot">Registro del receptor</span>
+<ol class="b17l2-reg" id="b17l2-reg"></ol>
+<div class="readout texto" id="b17l2-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un webhook firmado, uno alterado, uno viejo y uno repetido</h3></div><p>Vas a levantar el receptor de webhooks y a mandarle cuatro avisos de la conciliación con el emisor del proyecto: uno bien firmado, uno con un byte cambiado después de firmar, uno con una marca de hace diez minutos y otra vez el primero. Necesitas el proyecto con el entorno virtual activado. El receptor usa el puerto 8001 para poder convivir con el servidor de conciliaciones. En una terminal:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.receptor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En otra terminal, desde <code>pedidos-ejemplo</code> y con el entorno activado:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.emisor</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.emisor --alterar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.emisor --marca-vieja</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.emisor</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Cada comando imprime las tres cabeceras que mandó y la respuesta del receptor.</span></li><li><span>Compara las marcas y las firmas de los cuatro envíos.</span></li><li><span>Mira en la terminal del receptor qué peticiones procesó de verdad.</span></li></ol><p><b>Qué observar:</b> el primero responde <code>200</code> con <code>"duplicado": false</code>, y el receptor imprime una línea <code>procesado</code> con el identificador <code>msg_conc-0001-terminada</code>. El segundo, <code>400 firma-invalida</code>: el emisor firmó <code>"181.60"</code> y después cambió un solo byte, a <code>"181.61"</code>, y la firma recalculada ya no coincide. El tercero, <code>400 marca-fuera-de-tolerancia</code>, con el mensaje «La marca de tiempo difiere 600 s del reloj» (o uno o dos segundos más): la firma es válida, pero vieja. El cuarto es el mismo aviso con una marca nueva: la firma vale y la marca también, pero el receptor responde <code>200</code> con <code>"duplicado": true</code> y no lo procesa otra vez. Las marcas y las firmas cambian en cada corrida porque usan la hora de tu reloj; por eso no coinciden con la del laboratorio, que usa una marca fija.</p></div></section>
+<section><h2>Reintentos exponenciales y entrega al menos una vez</h2><div class="prose"><p>¿Qué hace el emisor si el receptor no contesta, o contesta <code>503</code>? No puede dejar que el aviso se pierda, porque nadie más va a decirle a contabilidad que hay 181,60 USD para reembolsar. Así que reintenta. Pero no de inmediato ni sin fin: si el receptor está caído, insistir cada segundo no lo levanta, y si está sobrecargado, lo hunde más. La solución es la misma del capítulo anterior, a otra escala de tiempo: <b>esperas que crecen de forma exponencial</b>. El <code>Entregador</code> de <code>emisor.py</code> espera, después del intento <i>n</i>, la base multiplicada por 2 elevado a <i>n</i>, más una variación al azar de hasta un 10 % para que los reintentos de muchos avisos no coincidan:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def espera(intento: int, base: float, rng, variacion: float = 0.1) -&gt; float:</span>
+<span class="ln">    return base * 2 ** intento * (1 + rng.uniform(0, variacion))</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con una base de 60 segundos, las esperas son de 1, 2, 4, 8… minutos, y con diez intentos el último ocurre unas 8,7 horas después del primero. Si los diez fallan, el aviso no se borra: pasa a una <b>cola de entregas fallidas</b> (<i>dead letter queue</i>), donde una persona puede revisarlo y reenviarlo, y muchas plataformas además desactivan la suscripción y le escriben al dueño. Las plataformas públicas eligen calendarios parecidos: Stripe reintenta durante hasta tres días con espera exponencial; la especificación Standard Webhooks sugiere uno que va de 5 segundos a 24 horas y termina unas 75 horas después del primer intento; GitHub, en cambio, no reintenta solo y deja el reenvío en manos del usuario. Cada intento lleva <b>una marca nueva y una firma nueva</b> (si no, a partir del quinto minuto el receptor rechazaría los reintentos por viejos), pero <b>el mismo <code>webhook-id</code></b>, que es lo que permite reconocerlos como el mismo mensaje.</p></div><figure class="fig fig-flujo" id="17-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:780px" role="img" aria-label="Los reintentos de un aviso, con la espera que crece. Línea de tiempo de 0 a 8 minutos. Cuatro intentos: en 0 segundos, 503; en 1,1 minutos, 503; en 3,2 minutos, 503; en 7,6 minutos, 200. Entre cada par, la espera: 1,1 minutos, 2,2 minutos y 4,4 minutos, cada una el doble de la anterior. Debajo de cada intento, el mismo webhook-id msg_conc-0001-terminada en los cuatro, y una webhook-timestamp y una firma distintas en cada uno. A la derecha: si fallan los 10 intentos, unas 8,7 horas con base de 60 segundos, cola de entregas fallidas.">
+<defs>
+<marker id="f17d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f17d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f17d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<path d="M50 200H684" class="ln" marker-end="url(#f17d5-a)"/>
+<path d="M50 196V204" class="ln"/>
+<text x="50" y="222" class="t t-xs t-m" text-anchor="middle">0 min</text>
+<path d="M128 196V204" class="ln"/>
+<text x="128" y="222" class="t t-xs t-m" text-anchor="middle">1 min</text>
+<path d="M206 196V204" class="ln"/>
+<text x="206" y="222" class="t t-xs t-m" text-anchor="middle">2 min</text>
+<path d="M284 196V204" class="ln"/>
+<text x="284" y="222" class="t t-xs t-m" text-anchor="middle">3 min</text>
+<path d="M362 196V204" class="ln"/>
+<text x="362" y="222" class="t t-xs t-m" text-anchor="middle">4 min</text>
+<path d="M440 196V204" class="ln"/>
+<text x="440" y="222" class="t t-xs t-m" text-anchor="middle">5 min</text>
+<path d="M518 196V204" class="ln"/>
+<text x="518" y="222" class="t t-xs t-m" text-anchor="middle">6 min</text>
+<path d="M596 196V204" class="ln"/>
+<text x="596" y="222" class="t t-xs t-m" text-anchor="middle">7 min</text>
+<path d="M674 196V204" class="ln"/>
+<text x="674" y="222" class="t t-xs t-m" text-anchor="middle">8 min</text>
+<path d="M50 160V196" class="ln" style="stroke:var(--warm)" marker-end="url(#f17d5-w)"/>
+<text x="50" y="150" class="t t-s t-b" text-anchor="middle">intento 1</text>
+<text x="50" y="130" class="t t-b" text-anchor="middle" style="fill:var(--warm)">503</text>
+<rect x="42" y="250" width="156" height="74" rx="5" class="caja" />
+<text x="120" y="268" class="t t-xs t-m" text-anchor="middle">intento 1</text>
+<text x="120" y="286" class="t t-xs t-mono" text-anchor="middle">id: msg_conc-0001-…</text>
+<text x="120" y="302" class="t t-xs t-mono" text-anchor="middle">ts: 1796270700</text>
+<text x="120" y="318" class="t t-xs t-mono" text-anchor="middle" style="fill:var(--warm)">firma nueva #1</text>
+<path d="M135.8 160V196" class="ln" style="stroke:var(--warm)" marker-end="url(#f17d5-w)"/>
+<text x="135.8" y="150" class="t t-s t-b" text-anchor="middle">intento 2</text>
+<text x="135.8" y="130" class="t t-b" text-anchor="middle" style="fill:var(--warm)">503</text>
+<rect x="212" y="250" width="156" height="74" rx="5" class="caja" />
+<text x="290" y="268" class="t t-xs t-m" text-anchor="middle">intento 2</text>
+<text x="290" y="286" class="t t-xs t-mono" text-anchor="middle">id: msg_conc-0001-…</text>
+<text x="290" y="302" class="t t-xs t-mono" text-anchor="middle">ts: 1796270766</text>
+<text x="290" y="318" class="t t-xs t-mono" text-anchor="middle" style="fill:var(--warm)">firma nueva #2</text>
+<path d="M299.6 160V196" class="ln" style="stroke:var(--warm)" marker-end="url(#f17d5-w)"/>
+<text x="299.6" y="150" class="t t-s t-b" text-anchor="middle">intento 3</text>
+<text x="299.6" y="130" class="t t-b" text-anchor="middle" style="fill:var(--warm)">503</text>
+<rect x="382" y="250" width="156" height="74" rx="5" class="caja" />
+<text x="460" y="268" class="t t-xs t-m" text-anchor="middle">intento 3</text>
+<text x="460" y="286" class="t t-xs t-mono" text-anchor="middle">id: msg_conc-0001-…</text>
+<text x="460" y="302" class="t t-xs t-mono" text-anchor="middle">ts: 1796270892</text>
+<text x="460" y="318" class="t t-xs t-mono" text-anchor="middle" style="fill:var(--warm)">firma nueva #3</text>
+<path d="M642.8 160V196" class="ln" style="stroke:var(--good)" marker-end="url(#f17d5-g)"/>
+<text x="642.8" y="150" class="t t-s t-b" text-anchor="middle">intento 4</text>
+<text x="642.8" y="130" class="t t-b" text-anchor="middle" style="fill:var(--good)">200</text>
+<rect x="552" y="250" width="156" height="74" rx="5" class="caja" />
+<text x="630" y="268" class="t t-xs t-m" text-anchor="middle">intento 4</text>
+<text x="630" y="286" class="t t-xs t-mono" text-anchor="middle">id: msg_conc-0001-…</text>
+<text x="630" y="302" class="t t-xs t-mono" text-anchor="middle">ts: 1796271156</text>
+<text x="630" y="318" class="t t-xs t-mono" text-anchor="middle" style="fill:var(--good)">firma nueva #4</text>
+<path d="M54 90Q92.9 64 131.8 90" class="ln ln-d"/>
+<text x="92.9" y="70" class="t t-s t-b" text-anchor="middle">1,1 min</text>
+<path d="M139.8 90Q217.70000000000002 64 295.6 90" class="ln ln-d"/>
+<text x="217.70000000000002" y="70" class="t t-s t-b" text-anchor="middle">2,2 min</text>
+<path d="M303.6 90Q471.2 64 638.8 90" class="ln ln-d"/>
+<text x="471.2" y="70" class="t t-s t-b" text-anchor="middle">4,4 min</text>
+<text x="42" y="352" class="t t-s">El mismo webhook-id en los cuatro intentos; la marca y la firma cambian en cada uno.</text>
+<text x="42" y="372" class="t t-s t-m">Cada espera es el doble de la anterior (base 60 s × 2ⁿ), más hasta un 10 % al azar.</text>
+<rect x="720" y="20" width="170" height="96" rx="8" class="caja apagado" />
+<text x="732" y="44" class="t t-s t-b">si fallan los 10</text>
+<text x="732" y="62" class="t t-s">(unas 8,7 h con</text>
+<text x="732" y="80" class="t t-s">base de 60 s): cola de</text>
+<text x="732" y="98" class="t t-s t-b">entregas fallidas</text>
+</svg></div><figcaption><b>Los reintentos de un aviso, con la espera que crece.</b> Una línea de tiempo horizontal de 0 a 8 minutos. Cuatro intentos marcados como flechas del emisor al receptor: en 0 s, <code>503</code>; en 1,1 min, <code>503</code>; en 3,2 min, <code>503</code>; en 7,6 min, <code>200</code> en verde. Entre cada par, una llave con la espera: 1,1 min, 2,2 min y 4,4 min, cada una el doble de la anterior. Debajo de cada flecha, las cabeceras de ese intento: el mismo <code>webhook-id: msg_conc-0001-terminada</code> en las cuatro, y una <code>webhook-timestamp</code> y una firma distintas en cada una. A la derecha, una caja gris: «si fallan los 10 intentos (unas 8,7 h con base de 60 s): cola de entregas fallidas».</figcaption></figure><div class="prose"><p>Ese diseño tiene una consecuencia que el receptor no puede ignorar. Supón que el receptor procesó el aviso y respondió <code>200</code>, pero el <code>200</code> se perdió, o tardó más que la paciencia del emisor (GitHub, por ejemplo, da por fallida una entrega que tarda más de 10 segundos en responder). Para el emisor, el intento falló, y reintenta. El receptor recibe el <b>mismo aviso dos veces</b>. No es un error del emisor: es la garantía de <b>entrega al menos una vez</b> (<i>at-least-once delivery</i>), la única que se puede dar sobre una red que pierde respuestas, como se vio en el capítulo 16. La entrega exactamente una vez se construye del otro lado.</p></div><div class="lab" id="17-lab-3"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un receptor que falla: mira la cola de reintentos y la espera que crece</h3></div><p class="hint">Elige cuántas veces falla el receptor antes de recuperarse (o si no se recupera nunca), la espera base, el máximo de intentos y si las esperas llevan variación al azar. Mira la línea de tiempo de los intentos, la tabla con la marca, el código y la espera de cada uno, y si el aviso termina entregado o en la cola de entregas fallidas. Con los valores iniciales da las cifras de la demo del proyecto: tres <code>503</code> y un <code>200</code> a los 7,6 minutos. Simulado, con semilla fija.</p><style>
+[id="17-lab-3"] .b17l3-ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px 16px}
+[id="17-lab-3"] .b17l3-cas{display:flex;gap:8px;align-items:center;font:500 .86rem var(--f-body);margin:6px 0}
+[id="17-lab-3"] .b17l3-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="17-lab-3"] .b17l3-linea{position:relative;height:42px;border-radius:6px;background:var(--paper);border:1px solid var(--line);overflow:hidden}
+[id="17-lab-3"] .b17l3-linea span{position:absolute;top:8px;width:12px;height:24px;margin-left:-6px;border-radius:4px}
+[id="17-lab-3"] .b17l3-linea span.f{background:var(--warm)}
+[id="17-lab-3"] .b17l3-linea span.ok{background:var(--good)}
+[id="17-lab-3"] .b17l3-linea i{position:absolute;top:19px;height:2px;background:var(--line)}
+[id="17-lab-3"] .b17l3-eje{display:flex;justify-content:space-between;font:500 .7rem var(--f-mono);color:var(--muted)}
+[id="17-lab-3"] .b17l3-tabla{width:100%;border-collapse:collapse;margin-top:10px;font:500 .78rem var(--f-body)}
+[id="17-lab-3"] .b17l3-tabla th,[id="17-lab-3"] .b17l3-tabla td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left}
+[id="17-lab-3"] .b17l3-tabla th{font:700 .68rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+[id="17-lab-3"] .b17l3-tabla td.f{color:var(--warm);font-weight:700}
+[id="17-lab-3"] .b17l3-tabla td.ok{color:var(--good);font-weight:700}
+[id="17-lab-3"] .b17l3-tabla code{font:500 .74rem var(--f-mono)}
+[id="17-lab-3"] .b17l3-env{overflow-x:auto}
+[id="17-lab-3"] .b17l3-res{margin-top:10px;border-radius:8px;padding:8px 10px;font:600 .84rem var(--f-body)}
+[id="17-lab-3"] .b17l3-res.ok{background:var(--good-soft);color:var(--good)}
+[id="17-lab-3"] .b17l3-res.f{background:var(--warm-soft);color:var(--warm)}
+[id="17-lab-3"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<p class="hint">El emisor de <code>emisor.py</code>: después del intento <i>n</i> espera base·2<sup>n</sup>, más hasta un 10 % al azar. Cada intento lleva el mismo <code>webhook-id</code> y una marca y una firma nuevas. Simulado, con semilla fija.</p>
+<div class="b17l3-ctrls">
+  <label class="ctl">El receptor falla las primeras <output id="b17l3-of">3</output><input type="range" id="b17l3-fallos" min="0" max="13" step="1" value="3" aria-label="Fallos del receptor (13 = nunca se recupera)"></label>
+  <label class="ctl">Espera base (s) <output id="b17l3-ob">60</output><input type="range" id="b17l3-base" min="1" max="300" step="1" value="60"></label>
+  <label class="ctl">Máximo de intentos <output id="b17l3-om">10</output><input type="range" id="b17l3-max" min="1" max="12" step="1" value="10"></label>
+</div>
+<label class="b17l3-cas"><input type="checkbox" id="b17l3-var" checked> variación al azar de hasta un 10 % en cada espera</label>
+<span class="b17l3-rot">Intentos en el tiempo</span>
+<div class="b17l3-linea" id="b17l3-linea" aria-hidden="true"></div>
+<div class="b17l3-eje" id="b17l3-eje"></div>
+<div class="b17l3-env">
+<table class="b17l3-tabla">
+  <thead><tr><th>Intento</th><th>Momento</th><th>Respuesta</th><th>Espera siguiente</th></tr></thead>
+  <tbody id="b17l3-filas"></tbody>
+</table>
+</div>
+<div class="b17l3-res" id="b17l3-res"></div>
+<div class="readout texto" id="b17l3-out" aria-live="polite"></div></div></section>
+<section><h2>El lado del receptor: responder rápido y procesar sin duplicar</h2><div class="prose"><p>Del otro lado, el receptor tiene tres obligaciones, y el <code>Receptor</code> de <code>receptor.py</code> las cumple en ese orden.</p><p><b>Verificar antes de todo.</b> La firma, sobre los bytes crudos, antes de leer un solo campo del JSON. Un aviso que no verifica se rechaza con <code>400</code> y no toca nada más.</p><p><b>Responder rápido.</b> El emisor espera la respuesta con un plazo corto, y si el receptor se pone a hacer el trabajo pesado (registrar el asiento contable, mandar un correo, llamar a otro sistema) antes de responder, cualquier demora se convierte en un timeout y en un reintento. La regla de todas las plataformas es la misma: anotar el aviso, ponerlo en una <b>cola</b> y responder <code>200</code> en milisegundos; el trabajo se hace después, en otro hilo o en otro proceso. El receptor del proyecto usa una <code>queue.Queue</code> y un hilo trabajador; en producción, la cola sería un broker de mensajería como los del <a href="20-mensajeria.html">capítulo 20</a>.</p><p><b>No procesar dos veces.</b> El receptor anota cada <code>webhook-id</code> en una tabla de SQLite cuya clave primaria es justamente ese identificador. Es el mismo truco de la tabla de claves del capítulo anterior: el <code>INSERT</code> atómico decide quién llegó primero, y si el identificador ya estaba, el receptor responde <code>200</code> (para que el emisor deje de reintentar) con <code>"duplicado": true</code>, sin volver a encolarlo:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">try:   # la clave primaria hace el trabajo: un id que ya está no entra dos veces</span>
+<span class="ln">    self._con.execute("INSERT INTO webhooks_recibidos VALUES (?, ?)", (msg_id, self.reloj()))</span>
+<span class="ln">except sqlite3.IntegrityError:</span>
+<span class="ln">    return exito(200, {"webhookId": msg_id, "duplicado": True})</span>
+<span class="ln">self._cola.put({"webhookId": msg_id, "evento": json.loads(cuerpo)})</span>
+<span class="ln">return exito(200, {"webhookId": msg_id, "duplicado": False})</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>A este patrón se lo llama <b>receptor idempotente</b> (<i>idempotent receiver</i>), y vuelve a aparecer, con mensajes de una cola en lugar de webhooks, entre los patrones de integración del <a href="21-patrones-de-integracion.html">capítulo 21</a>. La especificación Standard Webhooks lo recomienda con estas palabras: usar el <code>webhook-id</code> como clave de idempotencia. Stripe sugiere lo mismo con los identificadores de sus eventos, y agrega otra advertencia que el receptor tiene que respetar: los avisos no llegan necesariamente en orden. Un <code>pago.reembolsado</code> puede llegar antes que el <code>pago.aprobado</code> del mismo pago, y el receptor no debe suponer lo contrario; si el orden importa, consulta el estado actual en la API.</p></div><figure class="fig fig-esquema" id="17-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:780px" role="img" aria-label="El receptor: verificar, anotar, responder y procesar después. Un aviso entra por POST /webhooks/tienda. Primera caja: verificar la firma sobre los bytes crudos; si falla, 400. Segunda caja: INSERT del webhook-id en webhooks_recibidos, clave primaria; si ya existía, 200 duplicado, no se encola. Tercera caja: poner en la cola y, en paralelo, la respuesta 200 en milisegundos. Debajo, el hilo trabajador que toma de la cola y hace el trabajo lento: registrar el reembolso de 181.60. Al pie: el emisor espera unos segundos; el trabajo puede tardar lo que haga falta.">
+<defs>
+<marker id="f17d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f17d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f17d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="14" y="70" width="130" height="56" rx="8" class="d-sis" />
+<text x="79" y="94" class="t t-s t-b k-sis" text-anchor="middle">POST</text>
+<text x="79" y="112" class="t t-xs t-mono" text-anchor="middle">/webhooks/tienda</text>
+<path d="M144 98H176" class="ln" marker-end="url(#f17d6-a)"/>
+<rect x="180" y="66" width="200" height="64" rx="8" class="caja" />
+<text x="280" y="92" class="t t-s t-b" text-anchor="middle">verificar la firma</text>
+<text x="280" y="110" class="t t-s" text-anchor="middle">sobre los bytes crudos</text>
+<path d="M280 130V170" class="ln" style="stroke:var(--warm)" marker-end="url(#f17d6-w)"/>
+<rect x="220" y="172" width="120" height="32" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="280" y="193" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">400</text>
+<path d="M380 98H412" class="ln" marker-end="url(#f17d6-a)"/>
+<rect x="416" y="66" width="220" height="64" rx="8" class="c-enl" />
+<text x="526" y="90" class="t t-s t-b t-mono k-enl" text-anchor="middle">INSERT webhook-id</text>
+<text x="526" y="108" class="t t-xs t-mono" text-anchor="middle">en webhooks_recibidos (PK)</text>
+<path d="M526 130V170" class="ln" marker-end="url(#f17d6-a)"/>
+<rect x="436" y="172" width="180" height="40" rx="6" class="caja" />
+<text x="526" y="189" class="t t-s t-m" text-anchor="middle">ya existía: 200 duplicado</text>
+<text x="526" y="205" class="t t-xs t-m" text-anchor="middle">no se encola</text>
+<path d="M636 98H668" class="ln" marker-end="url(#f17d6-a)"/>
+<rect x="672" y="66" width="210" height="64" rx="8" class="caja" />
+<text x="777" y="92" class="t t-s t-b" text-anchor="middle">poner en la cola</text>
+<text x="777" y="110" class="t t-s" text-anchor="middle">y responder</text>
+<path d="M840 66V40" class="ln" style="stroke:var(--good)" marker-end="url(#f17d6-g)"/>
+<rect x="746" y="6" width="140" height="30" rx="6" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="816" y="26" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">200 en milisegundos</text>
+<path d="M14 250H886" class="ln ln-d"/>
+<text x="14" y="272" class="t t-xs t-m">HILO TRABAJADOR (DESPUÉS)</text>
+<path d="M777 130V290" class="ln ln-d" marker-end="url(#f17d6-a)"/>
+<rect x="560" y="292" width="322" height="50" rx="8" class="c-tra" />
+<text x="721" y="314" class="t t-s k-tra" text-anchor="middle">toma de la cola y hace lo lento:</text>
+<text x="721" y="332" class="t t-s t-b k-tra" text-anchor="middle">registrar el reembolso de 181.60</text>
+<text x="14" y="320" class="t t-s t-m">el emisor espera unos segundos;</text>
+<text x="14" y="340" class="t t-s t-m">el trabajo puede tardar lo que haga falta.</text>
+</svg></div><figcaption><b>El receptor: verificar, anotar, responder y procesar después.</b> De izquierda a derecha, un aviso entra por <code>POST /webhooks/tienda</code>. Primera caja: «verificar la firma sobre los bytes crudos»; si falla, salida naranja <code>400</code>. Segunda caja: «<code>INSERT</code> del <code>webhook-id</code> en <code>webhooks_recibidos</code> (clave primaria)»; si ya existía, salida gris «<code>200</code> duplicado: no se encola». Tercera caja: «poner en la cola» y, en paralelo, la respuesta <code>200</code> en verde con el rótulo «en milisegundos». Debajo, separado por una línea punteada, el hilo trabajador que toma de la cola y hace el trabajo lento: «registrar el reembolso de 181.60». Al pie, un reloj: «el emisor espera unos segundos; el trabajo puede tardar lo que haga falta».</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un receptor que se cae tres veces, y la prueba roja del receptor ingenuo</h3></div><p>Vas a ver los reintentos de verdad, con esperas cortas para no aburrirte: un receptor que responde <code>503</code> a las tres primeras peticiones y un emisor que reintenta con una base de un segundo. Después correrás la demo, las pruebas y la prueba roja del capítulo. Necesitas el proyecto con el entorno virtual activado; si el receptor de la práctica anterior sigue levantado, detenlo con Ctrl+C. En la primera terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>$env:FALLAR_PRIMERAS = "3"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.receptor</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>FALLAR_PRIMERAS=3 python -m cap17_asincronas_y_webhooks.receptor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.emisor --reintentos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap17_asincronas_y_webhooks.demo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap17_asincronas_y_webhooks</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap17_asincronas_y_webhooks/rojo_receptor_ingenuo.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Mientras corre el primer comando, mira las dos terminales a la vez.</span></li><li><span>En la demo, compara el caso 4 con lo que acabas de ver: es lo mismo con una base de 60 segundos.</span></li><li><span>Las pruebas deberían terminar con <code>19 passed</code>; lee el mensaje de error de la prueba roja.</span></li></ol><p><b>Qué observar:</b> el emisor imprime tres líneas <code>503</code> con esperas de unos 1, 2 y 4 segundos (un poco más, por la variación al azar), y <code>intento 4: 200</code> con <code>entregado</code>; en la terminal del receptor aparecen tres <code>503</code>, un <code>200</code> y una sola línea <code>procesado</code>. En la demo, el mismo caso con base de 60 segundos entrega a los 7,6 minutos, y el receptor que nunca se recupera agota sus 10 intentos en 8,7 horas y deja el aviso en la cola de entregas fallidas. La prueba roja falla con <code>AssertionError: procesado 2 veces</code>: un receptor que verifica bien la firma pero no anota los identificadores procesa dos veces el mismo aviso reenviado.</p></div><div class="caso"><b>Un caso real</b><p>Las pasarelas de pagos dependen tanto de los webhooks que los tratan como parte del contrato de su API, y su documentación pública es una buena lista de lo que sale mal en la práctica. Stripe pide verificar la firma con el cuerpo sin modificar, responder <code>2xx</code> rápido y antes de cualquier lógica compleja, procesar los eventos con una cola asíncrona para aguantar los picos (como el comienzo de mes, cuando se renuevan todas las suscripciones), anotar los identificadores de los eventos para descartar duplicados y no depender del orden de llegada. También documenta qué pasa si no se cumple: reintentos durante hasta tres días y, si siguen fallando, avisos al dueño de la cuenta. Es el mismo contrato que Diego implementó en pequeño para el aviso de la conciliación: firma, respuesta rápida, cola y receptor idempotente.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Trabajo largo como recurso con estado, y avisos firmados que se reintentan.</b> Una operación que tarda más de lo que una conexión HTTP puede esperar se acepta con <code>202 Accepted</code>, que no promete el resultado, y un <code>Location</code> que apunta a un recurso de estado. El cliente puede consultarlo periódicamente, al ritmo que sugiere <code>Retry-After</code>, o escucharlo en vivo con Server-Sent Events: una respuesta <code>text/event-stream</code> que no termina, con eventos numerados que el navegador retoma solo gracias a <code>Last-Event-ID</code>. Cuando quien necesita la noticia es otro sistema, el servidor lo llama con un webhook, firmado con HMAC-SHA256 sobre el identificador, la marca de tiempo y el cuerpo; el receptor verifica sobre los bytes crudos, compara en tiempo constante, rechaza las marcas de más de cinco minutos y anota los identificadores. El emisor reintenta con esperas que se duplican, con el mismo identificador y una firma nueva, hasta entregar o mandar el aviso a la cola de entregas fallidas: entrega al menos una vez, que el receptor idempotente convierte en un solo efecto. En el capítulo siguiente, esa misma API se mira con ojos de atacante.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué diferencia hay entre responder <code>201 Created</code> y <code>202 Accepted</code> a un <code>POST</code>?</summary><p>El <code>201</code> dice que el recurso ya existe, en la URL de <code>Location</code>. El <code>202</code> dice que el trabajo fue aceptado pero no terminó, y no promete que vaya a salir bien; su <code>Location</code> apunta a un recurso de estado para seguirlo.</p></details><details><summary>¿Para qué sirve el campo <code>id</code> de un evento SSE?</summary><p>Para retomar después de un corte: el navegador se reconecta solo y manda <code>Last-Event-ID</code> con el último identificador recibido, y el servidor sigue desde el siguiente sin que el cliente pierda eventos.</p></details><details><summary>¿Por qué en la firma del webhook entra la marca de tiempo y no solo el cuerpo?</summary><p>Para frenar los ataques de repetición: como la marca es parte de lo firmado, nadie puede cambiarla sin romper la firma, y el receptor rechaza las marcas de más de cinco minutos.</p></details><details><summary>¿Por qué se compara la firma con <code>hmac.compare_digest</code> y no con <code>==</code>?</summary><p>Porque <code>==</code> se detiene en el primer carácter distinto, y midiendo esos tiempos un atacante puede adivinar la firma de a un carácter. <code>compare_digest</code> tarda lo mismo sea cual sea la diferencia.</p></details><details><summary>Si el receptor procesó el aviso y respondió <code>200</code>, ¿por qué puede recibirlo otra vez?</summary><p>Porque el <code>200</code> pudo perderse o llegar tarde, y para el emisor eso es un intento fallido que reintenta. La entrega es al menos una vez; por eso el receptor anota el <code>webhook-id</code> y no procesa los duplicados.</p></details><details><summary>¿Por qué el receptor responde antes de hacer el trabajo pesado?</summary><p>Porque el emisor espera la respuesta con un plazo corto: si el trabajo tarda, se agota el plazo y llega un reintento. Anotar, encolar y responder en milisegundos evita esos reintentos, y el trabajo se hace después.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el «long polling» y en qué se diferencia de la consulta periódica y de SSE?<small>Pista: busca «long polling vs server-sent events».</small></li><li>¿Por qué en HTTP/1.1 los navegadores limitan las conexiones simultáneas a un mismo dominio, y cuál es el límite en los principales navegadores?<small>Pista: busca «max connections per host browser HTTP/1.1».</small></li><li>¿Qué es una firma asimétrica con Ed25519 y qué ventaja tendría sobre HMAC para firmar webhooks?<small>Pista: busca «Standard Webhooks asymmetric signatures v2a».</small></li><li>¿Qué es NTP y por qué la verificación por marca de tiempo exige que los relojes del emisor y del receptor estén sincronizados?<small>Pista: busca «Network Time Protocol clock skew».</small></li><li>¿Cómo funciona la especificación CloudEvents de la CNCF y qué cabeceras define para describir un evento en HTTP?<small>Pista: busca «CloudEvents HTTP binding».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.rfc-editor.org/rfc/rfc9110.html#name-202-accepted" target="_blank" rel="noopener">RFC 9110, sección 15.3.3: 202 Accepted <small>la definición del código y de lo que debe traer su respuesta, en inglés</small></a><a class="vid" href="https://html.spec.whatwg.org/multipage/server-sent-events.html" target="_blank" rel="noopener">Server-sent events <small>la sección del estándar HTML que define <code>text/event-stream</code>, <code>EventSource</code> y <code>Last-Event-ID</code>, en inglés</small></a><a class="vid" href="https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md" target="_blank" rel="noopener">Standard Webhooks <small>la especificación: cabeceras, contenido firmado, rotación de secretos y calendario de reintentos, en inglés</small></a><a class="vid" href="https://docs.stripe.com/webhooks" target="_blank" rel="noopener">Receive Stripe events in your webhook endpoint <small>la guía de Stripe: firma, tolerancia de la marca, reintentos, duplicados y orden de llegada, en inglés</small></a><a class="vid" href="https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries" target="_blank" rel="noopener">Validating webhook deliveries <small>cómo verifica GitHub la cabecera <code>X-Hub-Signature-256</code> y por qué comparar en tiempo constante, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="17-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const PASOS=['descargar la liquidación de Pasarela Ejemplo','revisar el cobro PE-7F3A21','revisar el cobro PE-7F3A22','revisar el cobro PE-7F3A23','armar el informe'];
+  const DUR=3, FIN=15, CORTE=7, RETRY=2;
+  const URL='/api/v1/conciliaciones/conc-0001';
+  let modo='poll', lanzado=false, t=0;
+  const r1=x=>Math.round(x*10)/10;
+  const fs=x=>(Number.isInteger(x)?x:x.toFixed(1))+' s';
+  function avanceEn(x){return Math.min(5,Math.floor(x/DUR+1e-9))*20;}
+  function estadoEn(x){const a=avanceEn(x);return a>=100?'terminada':(a===0?'en-cola':'en-proceso');}
+  // Arma la lista completa de lo que pasa, con su momento
+  function simular(){
+    const iv=parseFloat($('#b17l1-iv').value), corte=$('#b17l1-corte').checked;
+    const ev=[{t:0,tipo:'post',txt:'POST /api/v1/conciliaciones → <span class="ok">202 Accepted</span>, Location: '+URL+', Retry-After: 1'}];
+    let pet=0,inu=0,sabe=0,final=null;
+    const marcas=[{t:0,c:'post'}];
+    if(modo==='poll'){
+      let previo=0;
+      for(let k=1;;k++){
+        const tp=r1(k*iv); const a=avanceEn(tp); const est=estadoEn(tp);
+        pet++; const util=a!==previo; if(!util)inu++;
+        ev.push({t:tp,tipo:'get',util,av:a,txt:'GET '+URL+' → 200 <b>'+est+'</b>, avance '+a+(util?'':' <span class="t">(sin cambios)</span>')});
+        marcas.push({t:tp,c:util?'util':'inutil'});
+        previo=a;
+        if(est==='terminada'){final=tp;break;}
+      }
+    }else{
+      pet=1; ev.push({t:0,tipo:'abre',txt:'GET '+URL+'/eventos → 200 text/event-stream (queda abierta), retry: 2000'});
+      marcas.push({t:0,c:'abre'});
+      let reconecta=null;
+      if(corte){
+        ev.push({t:CORTE,tipo:'corte',txt:'<span class="mal">la conexión se corta</span>'});marcas.push({t:CORTE,c:'corte'});
+        reconecta=CORTE+RETRY; pet=2;
+        ev.push({t:reconecta,tipo:'abre',txt:'el navegador se reconecta solo: GET …/eventos con <b>Last-Event-ID: 2</b>'});marcas.push({t:reconecta,c:'abre'});
+      }
+      for(let i=1;i<=6;i++){
+        const te=Math.min(i,5)*DUR; let tr=te;
+        if(corte&&te>CORTE&&te<reconecta)tr=reconecta;
+        const datos=i<=5?'event: avance · data: {"avance": '+(i*20)+', "paso": "'+PASOS[i-1]+'"}':'event: terminada · data: {"estado": "terminada", "resultado": {"aReembolsar": {"monto": "181.60", "moneda": "USD"}, …}}';
+        ev.push({t:tr,tipo:'ev',av:Math.min(i,5)*20,txt:'<span class="ok">id: '+i+'</span> · '+datos});
+        marcas.push({t:tr,c:'ev'});
+        if(i===6)final=tr;
+      }
+    }
+    ev.sort((a,b)=>a.t-b.t);
+    const tmax=Math.max(16,Math.ceil(final)+1);
+    return {ev,marcas,pet,inu,final,tmax,iv};
+  }
+  function pintar(){
+    $('#b17l1-oiv').textContent=$('#b17l1-iv').value;
+    $('#b17l1-lcorte').classList.toggle('apagado',modo!=='sse');
+    $('#b17l1-corte').disabled=modo!=='sse';
+    $('#b17l1-iv').disabled=modo==='sse';
+    const s=simular(); const tmax=s.tmax; const pc=x=>(100*x/tmax).toFixed(2)+'%';
+    const ver=lanzado?t:-1;
+    // trabajo
+    let h='';
+    for(let i=0;i<5;i++){
+      const a=i*DUR,b=(i+1)*DUR;
+      h+='<span class="b17l1-paso'+(ver>=b?' hecho':'')+'" style="left:'+pc(a)+';width:calc('+pc(b-a)+' - 2px)"></span>';
+    }
+    if(lanzado)h+='<span class="b17l1-ahora" style="left:'+pc(Math.min(t,tmax))+'"></span>';
+    $('#b17l1-trab').innerHTML=h;
+    h='';
+    s.marcas.forEach(m=>{h+='<span class="b17l1-m '+m.c+(m.t>ver?' futuro':'')+'" style="left:'+pc(m.t)+'"></span>';});
+    if(lanzado)h+='<span class="b17l1-ahora" style="left:'+pc(Math.min(t,tmax))+'"></span>';
+    $('#b17l1-cli').innerHTML=h;
+    $('#b17l1-eje').innerHTML='<span>0 s</span><span>'+Math.round(tmax/2)+' s</span><span>'+tmax+' s</span>';
+    // estado a la hora t
+    const visto=s.ev.filter(e=>e.t<=ver);
+    const real=lanzado?avanceEn(t):0;
+    let sabe=0; visto.forEach(e=>{if(e.av!==undefined)sabe=Math.max(sabe,e.av);});
+    $('#b17l1-breal').style.width=real+'%';$('#b17l1-nreal').textContent=real+' %';
+    $('#b17l1-bcli').style.width=sabe+'%';$('#b17l1-ncli').textContent=sabe+' %';
+    const petHasta=visto.filter(e=>e.tipo==='get'||e.tipo==='abre').length;
+    const inuHasta=visto.filter(e=>e.tipo==='get'&&!e.util).length;
+    $('#b17l1-cpet').textContent=petHasta;
+    $('#b17l1-cinu').textContent=modo==='sse'?'—':inuHasta;
+    const terminado=lanzado&&t>=s.final;
+    $('#b17l1-catr').textContent=terminado?fs(r1(s.final-FIN)):'—';
+    $('#b17l1-reg').innerHTML=lanzado?visto.map(e=>'<li><span class="t">['+fs(e.t)+']</span> '+e.txt+'</li>').join(''):'<li class="t">Presiona «Lanzar (POST)» para empezar.</li>';
+    let txt;
+    if(!lanzado){txt='Elige cómo seguir el trabajo y presiona <b>Lanzar</b>. Después avanza el reloj de a un segundo o salta al final.';}
+    else if(!terminado){txt='Segundo '+fs(t)+': el servidor va en '+real+' % y el cliente sabe '+sabe+' %. ';
+      txt+=modo==='poll'?'Cada consulta es una petición completa; las que no traen novedades se cuentan como inútiles.':'Una sola conexión abierta: los eventos llegan cuando ocurren, sin preguntar.';}
+    else{
+      if(modo==='poll')txt='Terminado. Con consultas cada '+fs(s.iv)+', el cliente hizo <b>'+s.pet+' peticiones</b> (además del POST), <b>'+s.inu+' inútiles</b>, y se enteró del final con <b>'+fs(r1(s.final-FIN))+' de atraso</b>. Sube el intervalo: menos peticiones, más atraso.';
+      else txt='Terminado. Con SSE, el cliente hizo <b>'+s.pet+' petición'+(s.pet>1?'es':'')+'</b> y recibió los 6 eventos sin atraso'+($('#b17l1-corte').checked?'; tras el corte, el navegador se reconectó a los 2 s con <code>Last-Event-ID: 2</code> y el servidor siguió desde el evento 3, sin perder ninguno':'')+'. A reembolsar: 181.60 USD.';
+    }
+    $('#b17l1-out').innerHTML=txt;
+    return s;
+  }
+  function reiniciar(){lanzado=false;t=0;}
+  $('#b17l1-modo').addEventListener('click',ev=>{
+    const b=ev.target.closest('button');if(!b)return;
+    modo=b.dataset.m;
+    $('#b17l1-modo').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));
+    reiniciar();pintar();
+  });
+  $('#b17l1-reloj').addEventListener('click',ev=>{
+    const b=ev.target.closest('button');if(!b)return;
+    const s=simular();
+    if(b.dataset.a==='lanzar'){lanzado=true;t=0;}
+    else if(b.dataset.a==='mas'){if(!lanzado){lanzado=true;t=0;}else t=Math.min(s.tmax,t+1);}
+    else if(b.dataset.a==='fin'){lanzado=true;t=s.tmax;}
+    else reiniciar();
+    pintar();
+  });
+  $('#b17l1-iv').addEventListener('input',()=>{if(lanzado)t=Math.min(t,simular().tmax);pintar();});
+  $('#b17l1-corte').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="17-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const SECRETO='secreto-de-ejemplo-no-usar-en-produccion', ID='msg_conc-0001-terminada', MARCA=1796270700, TOL=300;
+  const CUERPO='{"tipo":"conciliacion.terminada","creadoEn":"2026-12-02T23:05:00-05:00","data":{"conciliacionId":"conc-0001","fecha":"2026-12-02","estado":"terminada","aReembolsar":{"monto":"181.60","moneda":"USD"}}}';
+  const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  function utf8(s){return Array.from(new TextEncoder().encode(s));}
+  function sha256(bytes){
+    const H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const m=bytes.slice(), l=bytes.length*8; m.push(0x80); while(m.length%64!==56)m.push(0);
+    for(let i=7;i>=0;i--)m.push(Math.floor(l/Math.pow(2,8*i))&255);
+    const w=new Array(64), r=(x,n)=>(x>>>n)|(x<<(32-n));
+    for(let o=0;o<m.length;o+=64){
+      for(let i=0;i<16;i++)w[i]=(m[o+4*i]<<24)|(m[o+4*i+1]<<16)|(m[o+4*i+2]<<8)|m[o+4*i+3];
+      for(let i=16;i<64;i++){const s0=r(w[i-15],7)^r(w[i-15],18)^(w[i-15]>>>3),s1=r(w[i-2],17)^r(w[i-2],19)^(w[i-2]>>>10);w[i]=(w[i-16]+s0+w[i-7]+s1)|0;}
+      let a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];
+      for(let i=0;i<64;i++){const t1=(h+(r(e,6)^r(e,11)^r(e,25))+((e&f)^(~e&g))+K[i]+w[i])|0,t2=((r(a,2)^r(a,13)^r(a,22))+((a&b)^(a&c)^(b&c)))|0;h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;}
+      H[0]=(H[0]+a)|0;H[1]=(H[1]+b)|0;H[2]=(H[2]+c)|0;H[3]=(H[3]+d)|0;H[4]=(H[4]+e)|0;H[5]=(H[5]+f)|0;H[6]=(H[6]+g)|0;H[7]=(H[7]+h)|0;
+    }
+    const out=[];H.forEach(x=>out.push((x>>>24)&255,(x>>>16)&255,(x>>>8)&255,x&255));return out;
+  }
+  function hmac(key,msg){let k=key.slice();if(k.length>64)k=sha256(k);while(k.length<64)k.push(0);
+    return sha256(k.map(x=>x^0x5c).concat(sha256(k.map(x=>x^0x36).concat(msg))));}
+  function b64(bytes){let s='';bytes.forEach(b=>{s+=String.fromCharCode(b);});return btoa(s);}
+  function firmar(secreto,id,marca,cuerpo){return 'v1,'+b64(hmac(utf8(secreto),utf8(id+'.'+marca+'.'+cuerpo)));}
+  function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+  const FIRMA=firmar(SECRETO,ID,MARCA,CUERPO);   // lo que manda el emisor (calculado una vez)
+  let vistos=new Set(), registro=[];
+  function evaluar(){
+    let cuerpo=$('#b17l2-cuerpo').value;
+    if($('#b17l2-alterar').checked)cuerpo=cuerpo.replace('181.60','181.61');
+    const sinId=$('#b17l2-sinid').checked;
+    const marcaTxt=$('#b17l2-marca').value.trim(), secreto=$('#b17l2-secreto').value;
+    const rel=parseInt($('#b17l2-rel').value,10), ahora=MARCA+rel;
+    const pasos=[]; let res=null;
+    // 1. cabeceras
+    if(sinId){pasos.push(['mal','¿están las tres cabeceras?','falta','no vino webhook-id']);res=[400,'faltan-cabeceras','Faltan webhook-id, -timestamp o -signature.'];}
+    else pasos.push(['ok','¿están las tres cabeceras?','sí','webhook-id, webhook-timestamp y webhook-signature']);
+    // 2. marca
+    const marca=Number(marcaTxt);
+    if(!res){
+      if(!/^-?\d+$/.test(marcaTxt)){pasos.push(['mal','¿la marca es un número reciente?','no','"'+esc(marcaTxt)+'" no es un número']);res=[400,'marca-invalida','webhook-timestamp no es un número.'];}
+      else{const dif=Math.abs(ahora-marca);
+        if(dif>TOL){pasos.push(['mal','¿la marca tiene menos de 5 minutos?','no','|reloj − marca| = '+dif+' s > 300 s']);res=[400,'marca-fuera-de-tolerancia','La marca de tiempo difiere '+dif+' s del reloj.'];}
+        else pasos.push(['ok','¿la marca tiene menos de 5 minutos?','sí','|reloj − marca| = '+dif+' s ≤ 300 s']);}
+    }else pasos.push(['salta','¿la marca tiene menos de 5 minutos?','no se mira','']);
+    // 3. firma
+    const calculada=firmar(secreto,sinId?'':ID,/^-?\d+$/.test(marcaTxt)?marca:marcaTxt,cuerpo);
+    const coincide=calculada===FIRMA;
+    if(!res){
+      if(!coincide){pasos.push(['mal','¿la firma recalculada coincide? (compare_digest)','no','HMAC-SHA256(secreto del receptor, id.marca.cuerpo recibido)']);res=[400,'firma-invalida','La firma no coincide con el cuerpo.'];}
+      else pasos.push(['ok','¿la firma recalculada coincide? (compare_digest)','sí','mismo secreto, misma marca, mismos bytes']);
+    }else pasos.push(['salta','¿la firma recalculada coincide?','no se mira','']);
+    // 4. id visto
+    if(!res){
+      if(vistos.has(ID)){pasos.push(['dup','¿el webhook-id es nuevo?','ya visto','INSERT en webhooks_recibidos choca con la clave primaria']);res=[200,null,'dup'];}
+      else{pasos.push(['ok','¿el webhook-id es nuevo?','sí','se anota en webhooks_recibidos']);res=[200,null,'nuevo'];}
+    }else pasos.push(['salta','¿el webhook-id es nuevo?','no se mira','']);
+    return {pasos,res,calculada,coincide,rel};
+  }
+  function cuerpoResp(res){
+    if(res[0]===200)return '<b>200</b>\n{"data": {"webhookId": "'+ID+'", "duplicado": '+(res[2]==='dup')+'}}';
+    return '<b>'+res[0]+'</b>\n{"error": {"codigo": "'+res[1]+'", "mensaje": "'+res[2]+'"}, "traceId": "4f0c2a9d81b7e356"}';
+  }
+  function pintar(){
+    const e=evaluar();
+    $('#b17l2-firmaemi').textContent=FIRMA;
+    const r=e.rel; $('#b17l2-orel').textContent=(r>=0?'+':'−')+(Math.abs(r)>=60?(Math.abs(r)/60).toFixed(Math.abs(r)%60?1:0)+' min':Math.abs(r)+' s');
+    $('#b17l2-frec').innerHTML='<small>firma recibida (webhook-signature)</small>'+esc(FIRMA);
+    const fc=$('#b17l2-fcal'); fc.className=e.coincide?'si':'no';
+    fc.innerHTML='<small>firma recalculada por el receptor · '+(e.coincide?'coinciden':'no coinciden')+'</small>'+esc(e.calculada);
+    $('#b17l2-ctl').innerHTML=e.pasos.map(p=>'<li class="'+p[0]+'">'+p[1]+'<span class="b17l2-est">'+p[2]+'</span>'+(p[3]?'<small>'+p[3]+'</small>':'')+'</li>').join('');
+    const rr=$('#b17l2-resp'); rr.innerHTML=cuerpoResp(e.res); rr.className='b17l2-resp '+(e.res[0]===200?'bien':'malr');
+    $('#b17l2-reg').innerHTML=registro.length?registro.map(x=>'<li>'+x+'</li>').join(''):'<li>(vacío: todavía no llegó nada)</li>';
+    let txt;
+    if(e.res[0]===200&&e.res[2]==='nuevo')txt='El mensaje es auténtico, reciente y nuevo: el receptor lo anotaría, lo pondría en la cola y respondería 200 en milisegundos. Presiona «Mandar» y después mándalo otra vez.';
+    else if(e.res[0]===200)txt='La firma y la marca valen, pero ese webhook-id ya se procesó: 200 con "duplicado": true, para que el emisor deje de reintentar, sin procesarlo de nuevo. Dentro de los cinco minutos, la marca sola no frena una repetición; el registro de ids sí.';
+    else if(e.res[1]==='firma-invalida')txt='Un solo byte distinto (en el cuerpo, la marca o el secreto) produce una firma completamente distinta: el receptor rechaza con 400 firma-invalida sin leer el JSON.';
+    else if(e.res[1]==='marca-fuera-de-tolerancia')txt='La firma podría ser válida, pero la marca está fuera de la tolerancia de ±5 minutos: así se frena la repetición de un mensaje capturado. Cambiar la marca para «rejuvenecerlo» rompe la firma.';
+    else txt='Sin las tres cabeceras no hay nada que verificar: 400 '+e.res[1]+'.';
+    $('#b17l2-out').innerHTML=txt;
+  }
+  function original(){
+    $('#b17l2-cuerpo').value=CUERPO;$('#b17l2-marca').value=String(MARCA);$('#b17l2-secreto').value=SECRETO;
+    $('#b17l2-alterar').checked=false;$('#b17l2-sinid').checked=false;$('#b17l2-rel').value='20';
+  }
+  $('#b17l2-acc').addEventListener('click',ev=>{
+    const b=ev.target.closest('button');if(!b)return;
+    if(b.dataset.a==='mandar'){
+      const e=evaluar();
+      if(e.res[0]===200&&e.res[2]==='nuevo')vistos.add(ID);
+      registro.push((e.res[0]===200?(e.res[2]==='dup'?'200 duplicado, no se procesa':'200 procesado '+ID):e.res[0]+' '+e.res[1]));
+      if(registro.length>8)registro.shift();
+    }else if(b.dataset.a==='reiniciar'){vistos=new Set();registro=[];}
+    else{original();}
+    pintar();
+  });
+  ['#b17l2-cuerpo','#b17l2-marca','#b17l2-secreto','#b17l2-rel'].forEach(s=>$(s).addEventListener('input',pintar));
+  ['#b17l2-alterar','#b17l2-sinid'].forEach(s=>$(s).addEventListener('change',pintar));
+  original();pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="17-lab-3"]');
+  const $=s=>raiz.querySelector(s);
+  const SEMILLA=227;
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function dur(s){
+    if(s<60)return (Math.round(s*10)/10)+' s';
+    if(s<3600)return (s/60).toFixed(1)+' min';
+    return (s/3600).toFixed(1)+' h';
+  }
+  function pintar(){
+    const fv=parseInt($('#b17l3-fallos').value,10), nunca=fv===13;
+    const base=parseInt($('#b17l3-base').value,10), max=parseInt($('#b17l3-max').value,10);
+    const conVar=$('#b17l3-var').checked;
+    $('#b17l3-of').textContent=nunca?'nunca se recupera':fv;
+    $('#b17l3-ob').textContent=base; $('#b17l3-om').textContent=max;
+    const rng=mulberry32(SEMILLA);
+    const intentos=[]; let t=0, entregado=false;
+    for(let n=0;n<max;n++){
+      const falla=nunca||n<fv;
+      const it={n:n+1,t,estado:falla?503:200,espera:0};
+      intentos.push(it);
+      if(!falla){entregado=true;break;}
+      if(n+1<max){const u=rng();it.espera=base*Math.pow(2,n)*(1+(conVar?u*0.1:0));t+=it.espera;}
+    }
+    const total=intentos[intentos.length-1].t, escala=total>0?total:1;
+    let h='';
+    for(let i=1;i<intentos.length;i++){const a=intentos[i-1].t,b=intentos[i].t;h+='<i style="left:'+(2+96*a/escala)+'%;width:'+(96*(b-a)/escala)+'%"></i>';}
+    intentos.forEach(it=>{h+='<span class="'+(it.estado===200?'ok':'f')+'" style="left:'+(2+96*it.t/escala)+'%" title="intento '+it.n+'"></span>';});
+    $('#b17l3-linea').innerHTML=h;
+    $('#b17l3-eje').innerHTML='<span>0 s</span><span>'+dur(total/2)+'</span><span>'+dur(total)+'</span>';
+    $('#b17l3-filas').innerHTML=intentos.map(it=>'<tr><td>'+it.n+'</td><td><code>'+dur(it.t)+'</code></td><td class="'+(it.estado===200?'ok':'f')+'">'+it.estado+'</td><td><code>'+(it.espera?dur(it.espera):'—')+'</code></td></tr>').join('');
+    const res=$('#b17l3-res');
+    if(entregado){res.className='b17l3-res ok';res.textContent='Entregado en el intento '+intentos.length+', a los '+dur(total)+' del primero.';}
+    else{res.className='b17l3-res f';res.textContent='Los '+max+' intentos fallaron (el último a los '+dur(total)+'): el aviso va a la cola de entregas fallidas.';}
+    let txt='Cada espera duplica la anterior: el receptor caído recibe cada vez menos golpes, y uno que se recupera rápido recibe el aviso pronto. ';
+    txt+=conVar?'La variación al azar desordena un poco los momentos para que los reintentos de muchos avisos no coincidan.':'Sin variación, todos los avisos que fallaron juntos reintentarían en el mismo instante.';
+    if(!entregado&&max===10&&base===60&&conVar)txt+=' Con base de 60 s y 10 intentos, el emisor insiste durante unas 8,7 horas antes de rendirse.';
+    $('#b17l3-out').innerHTML=txt;
+  }
+  ['#b17l3-fallos','#b17l3-base','#b17l3-max'].forEach(s=>$(s).addEventListener('input',pintar));
+  $('#b17l3-var').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+</body>
+</html>

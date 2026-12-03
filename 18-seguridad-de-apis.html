@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Seguridad de APIs · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="seguridad-de-apis">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 18 DE 25</span><h1>Seguridad de APIs</h1><p class="lede">Renata cambia un número en la URL de su pedido y la API le devuelve el pedido de otra clienta, con su correo y una nota interna. No hizo falta ningún ataque sofisticado: la API comprobaba que Renata había iniciado sesión, pero no de quién era el pedido. Este capítulo recorre lo que es propio de la seguridad de las APIs, con el OWASP API Security Top 10 de 2023 como guía: la autorización en cada objeto y en cada función, la asignación masiva y los datos de más, la limitación de tasa con una cubeta de fichas, las claves de API guardadas con hash, la validación en el borde, CORS configurado desde el servidor y el inventario de versiones que nadie apagó. Cada falla se explota y se corrige en tu propia máquina, en localhost.</p></header>
+<section><h2>El OWASP API Top 10</h2><div class="prose"><p>La API de pedidos de Diego Paz ya cobra sin duplicar (<a href="16-idempotencia.html">capítulo 16</a>) y avisa con webhooks firmados (<a href="17-asincronas-y-webhooks.html">capítulo 17</a>). Antes de abrirla a la app móvil y a un marketplace aliado, Diego quiere mirarla como la miraría alguien que busca abusar de ella. Para eso hay una lista de referencia.</p></div><div class="analogia"><b>Imagínalo así</b><p>Un edificio de oficinas puede tener la mejor cerradura en la puerta de la calle y, aun así, estar mal protegido: si una vez adentro cualquier llave abre cualquier oficina, si el ascensor lleva a cualquiera al piso de la gerencia, si nadie cuenta cuántas veces pasa la misma persona por el torniquete o si hay una puerta trasera de la reforma de hace cinco años que nadie cerró. La puerta de la calle es la autenticación. Todo lo demás es lo que este capítulo revisa.</p></div><div class="prose"><p>La <b>OWASP</b> (<i>Open Worldwide Application Security Project</i>, proyecto abierto y mundial de seguridad de aplicaciones) es una fundación sin fines de lucro que publica guías y herramientas libres. Su lista más conocida es el OWASP Top 10 de las aplicaciones web; desde 2019 publica además una propia para APIs, el <b>OWASP API Security Top 10</b>, porque los riesgos de una API no son los mismos que los de una página. La edición vigente es la de 2023:</p><div class="tbl"><table><thead><tr><th></th><th>Riesgo (en inglés)</th><th>En pocas palabras</th><th>Dónde se trata</th></tr></thead><tbody><tr><td>API1</td><td><i>Broken Object Level Authorization</i></td><td>leer o cambiar un objeto ajeno cambiando su identificador</td><td>este capítulo</td></tr><tr><td>API2</td><td><i>Broken Authentication</i></td><td>autenticación débil o mal implementada</td><td><a href="11-autenticacion.html">capítulo 11</a> y Seguridad informática, cap. 8</td></tr><tr><td>API3</td><td><i>Broken Object Property Level Authorization</i></td><td>leer o escribir propiedades que no corresponden</td><td>este capítulo</td></tr><tr><td>API4</td><td><i>Unrestricted Resource Consumption</i></td><td>sin límites de peticiones, tamaño o costo</td><td>este capítulo</td></tr><tr><td>API5</td><td><i>Broken Function Level Authorization</i></td><td>usar funciones de otro rol (de administración, por ejemplo)</td><td>este capítulo</td></tr><tr><td>API6</td><td><i>Unrestricted Access to Sensitive Business Flows</i></td><td>automatizar un flujo de negocio hasta abusarlo</td><td>este capítulo, en una línea</td></tr><tr><td>API7</td><td><i>Server Side Request Forgery</i></td><td>hacer que el servidor pida una URL elegida por el atacante</td><td>Seguridad informática, cap. 7</td></tr><tr><td>API8</td><td><i>Security Misconfiguration</i></td><td>configuración insegura: CORS, cabeceras, errores detallados</td><td>este capítulo (CORS)</td></tr><tr><td>API9</td><td><i>Improper Inventory Management</i></td><td>versiones y rutas viejas o sin documentar que siguen vivas</td><td>este capítulo</td></tr><tr><td>API10</td><td><i>Unsafe Consumption of APIs</i></td><td>confiar a ciegas en las respuestas de APIs de terceros</td><td>este capítulo, en una línea</td></tr></tbody></table></div><p>Dos riesgos de la lista se nombran aquí y se desarrollan en otro lado. La autenticación (API2) se construyó en el <a href="11-autenticacion.html">capítulo 11</a>, y cómo se ataca (robo de sesiones, fuerza bruta, tokens mal validados) está en <a href="https://aaramirez.github.io/seguridad-informatica/temario.html" target="_blank" rel="noopener">Seguridad informática</a>, cap. 8 «Atacar la autenticación y las sesiones». La falsificación de peticiones del lado del servidor (API7) y los ataques web en general, como la inyección de SQL o el XSS, están en ese mismo curso, cap. 7 «Ataques web: inyección, XSS, CSRF y SSRF desde el lado del atacante»; en esta API aparece cada vez que el servidor llama a una URL que vino de afuera, como la de un webhook registrado. API6 es el bot que compra en un segundo todo el stock de una oferta: no rompe ninguna regla técnica, abusa de un flujo legítimo. Y API10 recuerda que la respuesta de la Pasarela Ejemplo también es una entrada que se valida.</p></div><figure class="fig fig-mapa" id="18-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:780px" role="img" aria-label="Dónde vive cada riesgo del OWASP API Top 10 en una petición. La petición recorre el navegador o la app, el borde de la API, la lógica, los datos y, a la derecha, una API de terceros, la Pasarela Ejemplo. En el navegador: API8, CORS. En el borde: API2, autenticación; API4, límites de tasa y tamaño; y la validación de la entrada. En la lógica: API1, el objeto es suyo; API5, la función es para su rol; API6, flujos de negocio. En los datos: API3, qué propiedades se leen y escriben. Hacia afuera: API7, SSRF, la URL de un webhook; y API10, la respuesta de la pasarela. Debajo, una franja gris: API9, el inventario, con una ruta vieja /api/v0 que entra por un costado sin pasar por el borde. Los riesgos que el capítulo explota en localhost llevan un borde grueso: API1, API3, API4, API5, API8 y API9.">
+<defs>
+<marker id="f18d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f18d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f18d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="14" y="40" width="150" height="46" rx="8" class="caja" />
+<text x="89.0" y="68" class="t t-s t-b" text-anchor="middle">navegador o app</text>
+<rect x="184" y="40" width="150" height="46" rx="8" class="d-sis" />
+<text x="259.0" y="68" class="t t-s t-b k-sis" text-anchor="middle">borde de la API</text>
+<rect x="354" y="40" width="150" height="46" rx="8" class="c-red" />
+<text x="429.0" y="68" class="t t-s t-b k-red" text-anchor="middle">lógica</text>
+<rect x="524" y="40" width="150" height="46" rx="8" class="c-enl" />
+<text x="599.0" y="68" class="t t-s t-b k-enl" text-anchor="middle">datos</text>
+<rect x="720" y="40" width="166" height="46" rx="8" class="c-tra" />
+<text x="803.0" y="68" class="t t-s t-b k-tra" text-anchor="middle">Pasarela Ejemplo</text>
+<path d="M164 63H180" class="ln" marker-end="url(#f18d1-a)"/>
+<path d="M334 63H350" class="ln" marker-end="url(#f18d1-a)"/>
+<path d="M504 63H520" class="ln" marker-end="url(#f18d1-a)"/>
+<path d="M674 63H716" class="ln" marker-end="url(#f18d1-a)"/>
+<text x="695" y="56" class="t t-xs t-m" text-anchor="middle">llama</text>
+<rect x="14" y="110" width="150" height="40" rx="6" class="caja" style="stroke-width:2.5"/>
+<text x="24" y="127" class="t t-s t-b t-mono" style="fill:var(--warm)">API8</text>
+<text x="24" y="142" class="t t-xs t-m">CORS</text>
+<rect x="184" y="110" width="150" height="40" rx="6" class="caja" />
+<text x="194" y="127" class="t t-s t-b t-mono">API2</text>
+<text x="194" y="142" class="t t-xs t-m">autenticación</text>
+<rect x="184" y="158" width="150" height="40" rx="6" class="caja" style="stroke-width:2.5"/>
+<text x="194" y="175" class="t t-s t-b t-mono" style="fill:var(--warm)">API4</text>
+<text x="194" y="190" class="t t-xs t-m">límites de tasa y tamaño</text>
+<rect x="184" y="206" width="150" height="40" rx="6" class="caja" />
+<text x="194" y="231" class="t t-s">validar la entrada</text>
+<rect x="354" y="110" width="150" height="40" rx="6" class="caja" style="stroke-width:2.5"/>
+<text x="364" y="127" class="t t-s t-b t-mono" style="fill:var(--warm)">API1</text>
+<text x="364" y="142" class="t t-xs t-m">¿el objeto es suyo?</text>
+<rect x="354" y="158" width="150" height="40" rx="6" class="caja" style="stroke-width:2.5"/>
+<text x="364" y="175" class="t t-s t-b t-mono" style="fill:var(--warm)">API5</text>
+<text x="364" y="190" class="t t-xs t-m">¿la función es de su rol?</text>
+<rect x="354" y="206" width="150" height="40" rx="6" class="caja" />
+<text x="364" y="223" class="t t-s t-b t-mono">API6</text>
+<text x="364" y="238" class="t t-xs t-m">flujos de negocio</text>
+<rect x="524" y="110" width="150" height="40" rx="6" class="caja" style="stroke-width:2.5"/>
+<text x="534" y="127" class="t t-s t-b t-mono" style="fill:var(--warm)">API3</text>
+<text x="534" y="142" class="t t-xs t-m">qué propiedades</text>
+<rect x="720" y="110" width="166" height="40" rx="6" class="caja" />
+<text x="730" y="127" class="t t-s t-b t-mono">API7</text>
+<text x="730" y="142" class="t t-xs t-m">SSRF: URL de un webhook</text>
+<rect x="720" y="158" width="166" height="40" rx="6" class="caja" />
+<text x="730" y="175" class="t t-s t-b t-mono">API10</text>
+<text x="730" y="190" class="t t-xs t-m">respuesta de la pasarela</text>
+<rect x="14" y="290" width="872" height="70" rx="8" class="caja apagado" />
+<rect x="14" y="290" width="872" height="70" rx="8" style="fill:none;stroke:var(--warm);stroke-width:2.5;stroke-dasharray:6 4"/>
+<text x="30" y="316" class="t t-s t-b t-mono" style="fill:var(--warm)">API9 · inventario</text>
+<text x="30" y="340" class="t t-xs t-m">una ruta vieja que nadie apagó</text>
+<rect x="360" y="304" width="150" height="34" rx="6" class="caja" />
+<text x="435" y="326" class="t t-s t-mono" text-anchor="middle">GET /api/v0/pedidos/…</text>
+<path d="M510 321C514 321 514 300 514 92" class="ln" style="stroke:var(--warm)" marker-end="url(#f18d1-w)"/>
+<text x="524" y="272" class="t t-xs" text-anchor="start" style="fill:var(--warm)">entra sin pasar por el borde</text>
+<text x="14" y="392" class="t t-s t-m">Borde grueso: lo que el capítulo explota y corrige en localhost.</text>
+<text x="14" y="412" class="t t-s t-m">API2 y API7: Seguridad informática, caps. 8 y 7.</text>
+</svg></div><figcaption><b>Dónde vive cada riesgo del OWASP API Top 10 en una petición.</b> Una petición recorre de izquierda a derecha: el navegador o la app, el borde de la API, la lógica, los datos y, a la derecha, una API de terceros (la Pasarela Ejemplo). Sobre cada tramo, una etiqueta con los riesgos que se juegan ahí. En el navegador: API8 (CORS). En el borde: API2 (autenticación), API4 (límites de tasa y tamaño) y la validación de la entrada. En la lógica: API1 (¿el objeto es suyo?), API5 (¿la función es para su rol?), API6 (flujos de negocio). En los datos: API3 (qué propiedades se leen y escriben). Hacia afuera: API7 (SSRF, la URL de un webhook) y API10 (la respuesta de la pasarela). Debajo de todo, una franja gris: API9, el inventario, con una ruta vieja <code>/api/v0</code> que entra por un costado sin pasar por el borde. Los riesgos que el capítulo explota en localhost llevan un borde grueso.</figcaption></figure><div class="prose"><p>En el proyecto del curso, la carpeta <code>cap18_seguridad_de_apis</code> tiene la API de pedidos en dos versiones, <code>vulnerable</code> y <code>corregido</code>, con las fallas marcadas en el código por su número del Top 10. <b>Solo se usan en tu máquina.</b> Probar estas técnicas contra una API que no es tuya, aunque «se deje», es un delito en casi todos los países; para practicar sobre sistemas reales existen los programas de recompensas por fallas (<i>bug bounty</i>), que dan permiso por escrito y fijan las reglas.</p></div></section>
+<section><h2>Autorización rota a nivel de objeto (BOLA) y a nivel de función</h2><div class="prose"><p>La falla número uno de la lista es también la más simple. La <b>autorización rota a nivel de objeto</b> (<i>Broken Object Level Authorization</i>, BOLA), que antes se llamaba <b>referencia directa insegura a objetos</b> (<i>Insecure Direct Object Reference</i>, IDOR), ocurre cuando la API comprueba <b>quién</b> es el usuario, pero no si el objeto que pide <b>es suyo</b>. En la versión vulnerable, el manejador de <code>GET /api/v1/pedidos/{pedidoId}</code> hace esto:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">usuario = TOKENS.get(token)</span>
+<span class="ln">if usuario is None:</span>
+<span class="ln">    return error(401, "no-autenticado", "Falta un token válido.")</span>
+<span class="ln">pedido = self.pedidos.get(pid)</span>
+<span class="ln">return exito(200, pedido)          # ¿de quién es el pedido? Nadie lo preguntó</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Renata pide su pedido, el 59521, y funciona. Después cambia el número en la URL por el 59530, el pedido de Martina García, otra clienta, de Lima. También funciona, y la respuesta trae el correo de Martina, su ciudad, la IP desde la que compró y una nota interna de soporte. No hizo falta ninguna herramienta. Los identificadores secuenciales lo facilitan, pero cambiarlos por UUID no corrige nada: solo los hace más difíciles de adivinar, y los identificadores se filtran por mil lados.</p><p>La corrección es una sola condición, y tiene que estar en <b>cada</b> operación que recibe un identificador:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def _leer(self, pedido, pid, usuario):</span>
+<span class="ln">    if not self._es_suyo(pedido, usuario):</span>
+<span class="ln">        return self._no_existe(pid)     # 404, igual que si no existiera</span>
+<span class="ln">    return exito(200, self._publico(pedido))</span>
+<span class="ln"></span>
+<span class="ln">@staticmethod</span>
+<span class="ln">def _es_suyo(pedido, usuario) -&gt; bool:</span>
+<span class="ln">    if pedido is None:</span>
+<span class="ln">        return False</span>
+<span class="ln">    return usuario["rol"] == "soporte" or pedido["clienteId"] == usuario["clienteId"]</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Fíjate en la respuesta: <b>404, no 403</b>. Un <code>403 Forbidden</code> le confirmaría a Renata que el pedido 59530 existe y es de otra persona, y eso ya es información; con un <code>404</code> igual al de un pedido inexistente, no puede distinguir uno de otro. La comprobación va en la capa que conoce el recurso, no en una regla global de rutas: es el patrón del capítulo, «verificar la autorización en cada objeto, no solo en cada ruta», y la razón por la que el <a href="11-autenticacion.html">capítulo 11</a> dejó la autorización «cerca del recurso». Una forma de no olvidarla es buscar directamente entre los pedidos del usuario (<code>WHERE pedido_id = ? AND cliente_id = ?</code>): un pedido ajeno sencillamente no aparece.</p></div><figure class="fig fig-flujo" id="18-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:780px" role="img" aria-label="La BOLA, explotada y corregida. Dos franjas con los mismos tres participantes: Renata con tok-renata-ejemplo, la API y la tabla de pedidos. Arriba, vulnerable: uno, Renata pide GET /api/v1/pedidos/59530. Dos, la API comprueba el token: válido. Tres, la API busca el pedido 59530 y lo devuelve sin preguntar de quién es. Cuatro, 200 con el pedido de Martina, su correo, su IP y la nota interna. Abajo, corregida: uno y dos iguales; tres, la API compara clienteId del pedido, 2318, con el de Renata, 1042: no coinciden; cuatro, 404 pedido-no-encontrado, la misma respuesta que para un pedido que no existe. Nota: autenticado no es autorizado.">
+<defs>
+<marker id="f18d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f18d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f18d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="10" y="14" width="880" height="220" rx="10" class="caja" />
+<text x="26" y="36" class="t t-xs t-m">VULNERABLE</text>
+<rect x="40" y="46" width="140" height="32" rx="6" class="caja" />
+<text x="110" y="67" class="t t-s t-b" text-anchor="middle">Renata</text>
+<path d="M110 78V224" class="vida"/>
+<rect x="310" y="46" width="140" height="32" rx="6" class="d-sis" />
+<text x="380" y="67" class="t t-s t-b k-sis" text-anchor="middle">API</text>
+<path d="M380 78V224" class="vida"/>
+<rect x="550" y="46" width="140" height="32" rx="6" class="c-enl" />
+<text x="620" y="67" class="t t-s t-b k-enl" text-anchor="middle">tabla de pedidos</text>
+<path d="M620 78V224" class="vida"/>
+<text x="110" y="94" class="t t-xs t-mono t-m" text-anchor="middle">tok-renata-ejemplo</text>
+<path d="M110 114H376" class="ln" marker-end="url(#f18d2-a)"/>
+<text x="118" y="108" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">①</tspan> GET /api/v1/pedidos/59530</text>
+<path d="M392 132L397 137L405 126" class="ln" style="stroke:var(--good);stroke-width:2.5;fill:none"/>
+<text x="412" y="136" class="t t-s" style="fill:var(--good)">② token válido</text>
+<path d="M380 154H616" class="ln" marker-end="url(#f18d2-a)"/>
+<text x="500" y="148" class="t t-s">busca 59530</text>
+<path d="M620 172H384" class="ln" marker-end="url(#f18d2-a)"/>
+<text x="388" y="188" class="t t-s">③ lo devuelve sin preguntar de quién es</text>
+<path d="M380 206H114" class="ln" style="stroke:var(--warm)" marker-end="url(#f18d2-w)"/>
+<text x="118" y="200" class="t t-s t-b" style="fill:var(--warm)">④ 200 · pedido de Martina</text>
+<text x="118" y="220" class="t t-xs" style="fill:var(--warm)">correo, IP, nota interna</text>
+<rect x="10" y="250" width="880" height="220" rx="10" class="caja" />
+<text x="26" y="272" class="t t-xs t-m">CORREGIDA</text>
+<rect x="40" y="282" width="140" height="32" rx="6" class="caja" />
+<text x="110" y="303" class="t t-s t-b" text-anchor="middle">Renata</text>
+<path d="M110 314V460" class="vida"/>
+<rect x="310" y="282" width="140" height="32" rx="6" class="d-sis" />
+<text x="380" y="303" class="t t-s t-b k-sis" text-anchor="middle">API</text>
+<path d="M380 314V460" class="vida"/>
+<rect x="550" y="282" width="140" height="32" rx="6" class="c-enl" />
+<text x="620" y="303" class="t t-s t-b k-enl" text-anchor="middle">tabla de pedidos</text>
+<path d="M620 314V460" class="vida"/>
+<text x="110" y="330" class="t t-xs t-mono t-m" text-anchor="middle">tok-renata-ejemplo</text>
+<path d="M110 350H376" class="ln" marker-end="url(#f18d2-a)"/>
+<text x="118" y="344" class="t t-s t-mono"><tspan style="font-family:var(--f-display)">①</tspan> GET /api/v1/pedidos/59530</text>
+<path d="M392 368L397 373L405 362" class="ln" style="stroke:var(--good);stroke-width:2.5;fill:none"/>
+<text x="412" y="372" class="t t-s" style="fill:var(--good)">② token válido</text>
+<path d="M380 390H616" class="ln" marker-end="url(#f18d2-a)"/>
+<text x="500" y="384" class="t t-s">busca 59530</text>
+<path d="M620 408H384" class="ln" marker-end="url(#f18d2-a)"/>
+<path d="M391 419L405 433M405 419L391 433" class="ln" style="stroke:var(--warm);stroke-width:2.5"/>
+<text x="412" y="430" class="t t-s t-b" style="fill:var(--warm)">③ clienteId 2318 ≠ 1042</text>
+<path d="M380 446H114" class="ln" style="stroke:var(--good)" marker-end="url(#f18d2-g)"/>
+<text x="118" y="440" class="t t-s t-b t-mono" style="fill:var(--good)"><tspan style="font-family:var(--f-display)">④</tspan> 404 pedido-no-encontrado</text>
+<text x="118" y="458" class="t t-xs t-m">igual que un pedido que no existe</text>
+<rect x="712" y="110" width="166" height="60" rx="8" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="795" y="136" class="t t-s t-b" text-anchor="middle">autenticado</text>
+<text x="795" y="154" class="t t-s t-b" text-anchor="middle">no es autorizado</text>
+</svg></div><figcaption><b>La BOLA, explotada y corregida.</b> Dos franjas, una sobre otra, con los mismos tres participantes: Renata (con <code>tok-renata-ejemplo</code>), la API y la tabla de pedidos. Arriba, «vulnerable»: ① Renata pide <code>GET /api/v1/pedidos/59530</code>. ② La API comprueba el token: válido (marca verde). ③ La API busca el pedido 59530 y lo devuelve sin preguntar de quién es. ④ <code>200</code> con el pedido de Martina, su correo, su IP y la nota interna, en naranja. Abajo, «corregida»: los pasos ① y ② iguales; ③ la API compara <code>clienteId</code> del pedido (2318) con el de Renata (1042): no coinciden (marca naranja); ④ <code>404 pedido-no-encontrado</code>, la misma respuesta que para un pedido que no existe. A la derecha, una nota: «autenticado no es autorizado».</figcaption></figure><div class="prose"><p>La falla hermana es la <b>autorización rota a nivel de función</b> (<i>Broken Function Level Authorization</i>, API5): ya no es el objeto ajeno, sino la operación ajena. La API tiene una ruta para el equipo de soporte, <code>GET /api/v1/admin/pedidos</code>, que lista todos los pedidos. La versión vulnerable solo pide un token válido, cualquiera; la corregida exige el rol <code>soporte</code> y responde <code>403 permiso-insuficiente</code> a una clienta. Aquí sí corresponde el <code>403</code>: la existencia de la ruta no es un secreto, y esconderla tras un <code>404</code> no agrega seguridad. Estas rutas se descubren solas: en la pestaña Red de las DevTools o probando patrones predecibles (<code>/admin</code>, <code>/internal</code>).</p></div><div class="lab" id="18-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Explotar y corregir una API con autorización rota a nivel de objeto: lee el pedido de otro cliente</h3></div><p class="hint">Inicia sesión como Renata, Martina o alguien de soporte, escribe el número de pedido en la URL (el propio, el de la otra clienta o uno que no existe) y elige entre la versión vulnerable y la corregida. Mira la petición, el camino que recorre el código (qué comprobaciones hace y cuáles se salta) y la respuesta completa. Después prueba la ruta de soporte y marca «responder 403 en lugar de 404» para ver qué información le regala esa respuesta a quien prueba números.</p><style>
+[id="18-lab-1"] .b18l1-rot{font:700 .7rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="18-lab-1"] .b18l1-cas{display:block;font:600 .88rem/1.5 var(--f-body);margin:10px 0 4px}
+[id="18-lab-1"] .b18l1-cas input{vertical-align:-2px;margin-right:6px}
+[id="18-lab-1"] .b18l1-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:10px}
+[id="18-lab-1"] .b18l1-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="18-lab-1"] .b18l1-col h4{margin:0 0 6px;font:700 .92rem var(--f-body)}
+[id="18-lab-1"] pre.b18l1-pre{margin:0;background:var(--paper);border-radius:6px;padding:6px 8px;font:500 .74rem/1.45 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="18-lab-1"] pre.b18l1-pre .f{background:var(--warm-soft);color:var(--warm);font-weight:700}
+[id="18-lab-1"] ol.b18l1-pasos{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:5px}
+[id="18-lab-1"] ol.b18l1-pasos li{border:1px solid var(--line);border-left-width:4px;border-radius:6px;padding:5px 8px;font:500 .8rem/1.4 var(--f-body);min-width:0}
+[id="18-lab-1"] ol.b18l1-pasos li.ok{border-left-color:var(--good)}
+[id="18-lab-1"] ol.b18l1-pasos li.no{border-left-color:var(--warm);background:var(--warm-soft)}
+[id="18-lab-1"] ol.b18l1-pasos li.salta{opacity:.55;border-style:dashed}
+[id="18-lab-1"] ol.b18l1-pasos code{font:500 .74rem var(--f-mono);overflow-wrap:anywhere}
+[id="18-lab-1"] .b18l1-est{display:inline-block;font:700 .9rem var(--f-mono);margin-bottom:4px}
+[id="18-lab-1"] .b18l1-est.bien{color:var(--good)} [id="18-lab-1"] .b18l1-est.malr{color:var(--warm)}
+[id="18-lab-1"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<p class="hint">Las dos versiones de <code>cap18_seguridad_de_apis/api.py</code>, simuladas en tu navegador con sus mismas respuestas. Los tokens son de ejemplo, obviamente falsos.</p>
+<span class="b18l1-rot">Inicia sesión como</span>
+<div class="btns" id="b18l1-quien" role="group" aria-label="Quién inicia sesión">
+  <button type="button" data-v="renata" aria-pressed="true">Renata (1042)</button>
+  <button type="button" data-v="martina" aria-pressed="false">Martina (2318)</button>
+  <button type="button" data-v="soporte" aria-pressed="false">soporte</button>
+</div>
+<span class="b18l1-rot">Pide</span>
+<div class="btns" id="b18l1-ruta" role="group" aria-label="Ruta pedida">
+  <button type="button" data-v="59521" aria-pressed="false">/pedidos/59521</button>
+  <button type="button" data-v="59530" aria-pressed="true">/pedidos/59530</button>
+  <button type="button" data-v="60234" aria-pressed="false">/pedidos/60234</button>
+  <button type="button" data-v="99999" aria-pressed="false">/pedidos/99999</button>
+  <button type="button" data-v="admin" aria-pressed="false">/admin/pedidos</button>
+</div>
+<span class="b18l1-rot">Versión de la API</span>
+<div class="btns" id="b18l1-modo" role="group" aria-label="Versión de la API">
+  <button type="button" data-v="vulnerable" aria-pressed="true">vulnerable</button>
+  <button type="button" data-v="corregido" aria-pressed="false">corregida</button>
+</div>
+<label class="b18l1-cas"><input type="checkbox" id="b18l1-403"> responder 403 en lugar de 404 al pedido ajeno (corregida)</label>
+<div class="b18l1-cols">
+  <div class="b18l1-col">
+    <h4>La petición</h4>
+    <pre class="b18l1-pre" id="b18l1-pet"></pre>
+    <h4 style="margin-top:10px">El camino en el código</h4>
+    <ol class="b18l1-pasos" id="b18l1-pasos" aria-label="Comprobaciones"></ol>
+  </div>
+  <div class="b18l1-col">
+    <h4>La respuesta</h4>
+    <span class="b18l1-est" id="b18l1-est"></span>
+    <pre class="b18l1-pre" id="b18l1-resp"></pre>
+  </div>
+</div>
+<div class="readout texto" id="b18l1-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Leer el pedido de Martina en la versión vulnerable, y no poder en la corregida</h3></div><p>Vas a levantar la API vulnerable en tu máquina, a pedir con el token de Renata su pedido y el de Martina, y a repetir lo mismo contra la versión corregida. Todo ocurre en <code>localhost</code>. Si ya tienes <code>pedidos-ejemplo</code> con su entorno virtual de un capítulo anterior, actívalo y empieza por la línea que levanta el servidor.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>$env:MODO = "vulnerable"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap18_seguridad_de_apis.servidor</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>MODO=vulnerable python -m cap18_seguridad_de_apis.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En una segunda terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe http://localhost:8000/api/v1/pedidos/59521 -H "Authorization: Bearer tok-renata-ejemplo"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe http://localhost:8000/api/v1/pedidos/59530 -H "Authorization: Bearer tok-renata-ejemplo"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe http://localhost:8000/api/v1/admin/pedidos -H "Authorization: Bearer tok-renata-ejemplo"</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl http://localhost:8000/api/v1/pedidos/59521 -H "Authorization: Bearer tok-renata-ejemplo"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl http://localhost:8000/api/v1/pedidos/59530 -H "Authorization: Bearer tok-renata-ejemplo"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl http://localhost:8000/api/v1/admin/pedidos -H "Authorization: Bearer tok-renata-ejemplo"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee la respuesta del pedido 59530: ¿de quién es?</span></li><li><span>Detén el servidor con Ctrl+C y levántalo en la versión corregida: en PowerShell, <code>Remove-Item Env:MODO</code> y luego <code>python -m cap18_seguridad_de_apis.servidor</code>; en macOS y Linux, el mismo comando sin <code>MODO=vulnerable</code>.</span></li><li><span>Repite los tres comandos de la segunda terminal.</span></li></ol><p><b>Qué observar:</b> contra la versión vulnerable, los tres responden <code>200</code>. El segundo trae el pedido de Martina (<code>"clienteId": 2318</code>) con un objeto <code>cliente</code> que incluye <code>martina.garcia2318@ejemplo.com</code> y <code>Lima</code>, y además <code>riesgoFraude</code>, <code>ipCompra</code> y <code>notaInterna</code>, que ni siquiera Martina debería ver. El tercero devuelve la lista de soporte a una clienta. Contra la versión corregida, el primero sigue en <code>200</code> (y trae <code>total</code> en lugar de los campos internos), el segundo responde <code>404</code> con <code>pedido-no-encontrado</code>, exactamente lo mismo que un pedido que no existe, y el tercero <code>403</code> con <code>permiso-insuficiente</code>.</p></div></section>
+<section><h2>Asignación masiva y exposición excesiva de datos</h2><div class="prose"><p>El tercer riesgo de la lista junta dos fallas que en la edición de 2019 iban por separado y que tienen la misma raíz: la API no controla <b>qué propiedades</b> de un objeto se pueden leer y cuáles se pueden escribir.</p><p>La <b>exposición excesiva de datos</b> (<i>excessive data exposure</i>) es la de leer. La versión vulnerable devuelve el registro entero, con <code>riesgoFraude</code>, <code>ipCompra</code> y <code>notaInterna</code>, y confía en que la app «muestre solo lo que corresponde». Pero cualquiera lee la respuesta cruda con <code>curl</code> o con las DevTools. La corrección es una <b>lista de campos permitidos en la salida</b>: la función <code>_publico</code> arma la respuesta campo por campo con <code>pedido_json</code>, y lo que no está en esa lista no sale, aunque mañana alguien agregue a la tabla una columna con datos sensibles. Es la razón de ser de los <b>DTO</b> (<i>Data Transfer Object</i>, objeto de transferencia de datos) o de los esquemas de respuesta de un framework: una forma explícita de lo que la API publica, separada de la forma de la base. Que esa forma coincida con el contrato OpenAPI del <a href="15-openapi.html">capítulo 15</a> se puede comprobar en las pruebas.</p><p>La <b>asignación masiva</b> (<i>mass assignment</i>) es la de escribir. Renata puede cambiar las indicaciones de entrega de su pedido 60234 con un <code>PATCH</code>. La versión vulnerable hace lo más cómodo, copiar todo el cuerpo sobre el objeto:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">pedido.update(cuerpo)     # {"indicacionesEntrega": "Dejar en portería", "estado": "pagado"}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y si el cuerpo trae <code>"estado": "pagado"</code>, el pedido queda pagado sin que nadie pague. Los frameworks que vinculan solos los campos de la petición con los del modelo la hacen muy fácil de cometer. El caso más recordado es de marzo de 2012: Egor Homakov aprovechó la asignación masiva de Ruby on Rails en el formulario de claves públicas de GitHub para asociar su clave a la organización de Rails y publicar un <i>commit</i> en su repositorio. Poco después, Rails cambió el enfoque y adoptó los «parámetros fuertes» (<i>strong parameters</i>), que obligan a declarar qué campos se aceptan.</p></div><figure class="fig fig-comparacion" id="18-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:780px" role="img" aria-label="Lo que entra y lo que sale: listas de permitidos. Arriba, escribir: el cuerpo del PATCH con dos campos, indicacionesEntrega y estado. En la vulnerable, los dos pasan al pedido y el estado cambia de creado a pagado. En la corregida, un filtro con la lista indicacionesEntrega, telefonoContacto deja pasar el primero y rechaza el segundo: 422 datos-invalidos, detalle estado: no se puede cambiar. Abajo, leer: el registro de la base con diez campos. En la vulnerable salen todos, incluidos riesgoFraude, ipCompra, notaInterna y el correo del cliente. En la corregida, un filtro con la lista de salida deja pasar pedidoId, clienteId, creadoEn, estado, canal, lineas y total.">
+<defs>
+<marker id="f18d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f18d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f18d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<text x="14" y="26" class="t t-xs t-m">ESCRIBIR (PATCH /api/v1/pedidos/60234)</text>
+<rect x="14" y="38" width="200" height="64" rx="6" class="caja" />
+<text x="26" y="62" class="t t-s t-mono">indicacionesEntrega</text>
+<text x="26" y="86" class="t t-s t-mono" style="fill:var(--warm)">"estado": "pagado"</text>
+<path d="M214 60H300" class="ln" marker-end="url(#f18d3-a)"/>
+<text x="306" y="52" class="t t-xs t-m">vulnerable</text>
+<rect x="306" y="58" width="260" height="34" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="318" y="80" class="t t-s t-b" style="fill:var(--warm)">pasan los dos: creado → pagado</text>
+<path d="M214 86C250 86 260 150 302 150" class="ln" marker-end="url(#f18d3-a)"/>
+<text x="306" y="116" class="t t-xs t-m">corregida</text>
+<rect x="306" y="122" width="190" height="58" rx="6" class="c-apl" />
+<text x="318" y="140" class="t t-xs k-apl">PERMITIDOS:</text>
+<text x="318" y="156" class="t t-xs t-mono">indicacionesEntrega,</text>
+<text x="318" y="171" class="t t-xs t-mono">telefonoContacto</text>
+<path d="M496 151H540" class="ln" style="stroke:var(--warm)" marker-end="url(#f18d3-w)"/>
+<rect x="544" y="122" width="342" height="58" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="556" y="140" class="t t-s t-b t-mono" style="fill:var(--warm)">422 datos-invalidos</text>
+<text x="556" y="156" class="t t-xs t-mono">{"campo": "estado",</text>
+<text x="556" y="171" class="t t-xs t-mono"> "problema": "no se puede cambiar"}</text>
+<path d="M14 196H886" class="ln ln-d"/>
+<text x="14" y="222" class="t t-xs t-m">LEER (GET /api/v1/pedidos/59521)</text>
+<rect x="14" y="234" width="150" height="250" rx="6" class="c-enl" />
+<text x="26" y="254" class="t t-xs k-enl">registro en la base</text>
+<text x="26" y="276" class="t t-s t-mono">pedidoId</text>
+<text x="26" y="296" class="t t-s t-mono">clienteId</text>
+<text x="26" y="316" class="t t-s t-mono">creadoEn</text>
+<text x="26" y="336" class="t t-s t-mono">estado</text>
+<text x="26" y="356" class="t t-s t-mono">canal</text>
+<text x="26" y="376" class="t t-s t-mono">lineas</text>
+<text x="26" y="396" class="t t-s t-mono" style="fill:var(--warm)">riesgoFraude</text>
+<text x="26" y="416" class="t t-s t-mono" style="fill:var(--warm)">ipCompra</text>
+<text x="26" y="436" class="t t-s t-mono" style="fill:var(--warm)">notaInterna</text>
+<text x="26" y="456" class="t t-s t-mono" style="fill:var(--warm)">cliente.email</text>
+<path d="M164 300H230" class="ln" marker-end="url(#f18d3-a)"/>
+<text x="236" y="260" class="t t-xs t-m">vulnerable: salen todos</text>
+<rect x="236" y="268" width="270" height="70" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="248" y="290" class="t t-s" style="fill:var(--warm)">los 10 campos, incluidos</text>
+<text x="248" y="308" class="t t-s t-mono" style="fill:var(--warm)">riesgoFraude, ipCompra, notaInterna</text>
+<text x="248" y="326" class="t t-s" style="fill:var(--warm)">y el correo del cliente</text>
+<path d="M164 410H230" class="ln" marker-end="url(#f18d3-a)"/>
+<text x="236" y="372" class="t t-xs t-m">corregida: lista de salida</text>
+<rect x="236" y="380" width="270" height="90" rx="6" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="248" y="404" class="t t-s t-mono" style="fill:var(--good)">pedidoId, clienteId, creadoEn,</text>
+<text x="248" y="424" class="t t-s t-mono" style="fill:var(--good)">estado, canal, lineas,</text>
+<text x="248" y="444" class="t t-s t-mono" style="fill:var(--good)">total</text>
+<text x="540" y="300" class="t t-s t-b">Lista de PERMITIDOS, no de prohibidos:</text>
+<text x="540" y="320" class="t t-s">una columna nueva queda cerrada</text>
+<text x="540" y="338" class="t t-s">hasta que alguien la agregue a propósito.</text>
+</svg></div><figcaption><b>Lo que entra y lo que sale: listas de permitidos.</b> Dos mitades. Arriba, «escribir»: el cuerpo del <code>PATCH</code> con dos campos, <code>indicacionesEntrega</code> y <code>estado</code>. En la versión vulnerable, los dos pasan al pedido y el estado cambia de <code>creado</code> a <code>pagado</code> (en naranja). En la corregida, un filtro con la lista <code>indicacionesEntrega</code>, <code>telefonoContacto</code> deja pasar el primero y rechaza el segundo: <code>422 datos-invalidos</code>, detalle <code>estado: no se puede cambiar</code>. Abajo, «leer»: el registro de la base con diez campos. En la vulnerable salen todos, incluidos <code>riesgoFraude</code>, <code>ipCompra</code>, <code>notaInterna</code> y el correo del cliente (en naranja). En la corregida, un filtro con la lista de salida deja pasar <code>pedidoId</code>, <code>clienteId</code>, <code>creadoEn</code>, <code>estado</code>, <code>canal</code>, <code>lineas</code> y <code>total</code>.</figcaption></figure><div class="prose"><p>La corrección es la misma idea al revés: una <b>lista de campos permitidos en la entrada</b>. El esquema de <code>validacion.py</code> dice que de un pedido el cliente solo puede cambiar <code>indicacionesEntrega</code> y <code>telefonoContacto</code>; cualquier otro campo se rechaza con <code>422</code> y un detalle por campo. Rechazar es mejor que ignorar en silencio, porque el cliente se entera de que mandó algo que no corresponde. Y la lista es <b>de permitidos</b>, no de prohibidos: una lista de campos prohibidos (<code>estado</code>, <code>total</code>, <code>clienteId</code>) se queda corta el día que la tabla gana una columna nueva.</p></div></section>
+<section><h2>Limitación de tasa y de recursos</h2><div class="prose"><p>Una API sin límites le entrega su capacidad al primero que la pida. El riesgo API4, <b>consumo de recursos sin restricciones</b> (<i>Unrestricted Resource Consumption</i>), cubre todo lo que se puede gastar: peticiones por segundo, tamaño de los cuerpos, tamaño de las páginas de resultados, tiempo de CPU de una consulta costosa y, cada vez más, dinero, cuando cada petición dispara un mensaje de texto, un correo o una llamada a un servicio que se paga por uso. Sin límites, un error en un cliente (un bucle que no termina) o un ataque tumba el servicio para todos, y una fuerza bruta contra el inicio de sesión puede probar millones de contraseñas.</p><p>La herramienta clásica es la <b>limitación de tasa</b> (<i>rate limiting</i>), y el algoritmo más usado es la <b>cubeta de fichas</b> (<i>token bucket</i>).</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en una máquina de café de oficina que funciona con fichas. Cada persona tiene una cubeta donde caben cinco fichas, y cada cinco segundos le cae una nueva, hasta llenar la cubeta. Cada café cuesta una ficha. Quien llega con la cubeta llena puede servirse cinco cafés seguidos (una ráfaga), pero después tiene que esperar a que caigan fichas: uno cada cinco segundos, como mucho. Nadie puede acaparar la máquina, y quien la usa con calma nunca nota el límite.</p></div><div class="prose"><p>El <code>Limitador</code> de <code>limitador.py</code> da a cada credencial su propia <code>CubetaDeFichas</code>, con capacidad para 5 fichas y una recarga de 0,2 fichas por segundo (una cada 5 segundos, 12 peticiones por minuto sostenidas). Cada petición gasta una ficha; si no hay, la respuesta es <b><code>429 Too Many Requests</code></b>, el código que agregó la <a href="https://www.rfc-editor.org/rfc/rfc6585" target="_blank" rel="noopener">RFC 6585</a> en 2012, con <code>Retry-After</code> diciendo cuántos segundos faltan para la próxima ficha:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def tomar(self) -&gt; Decision:</span>
+<span class="ln">    ahora = self.reloj()</span>
+<span class="ln">    self.fichas = min(self.capacidad, self.fichas + (ahora - self.ultima) * self.recarga)</span>
+<span class="ln">    self.ultima = ahora</span>
+<span class="ln">    if self.fichas &gt;= 1:</span>
+<span class="ln">        self.fichas -= 1</span>
+<span class="ln">        return Decision(True, int(self.fichas), 0, self._llena_en())</span>
+<span class="ln">    return Decision(False, 0, math.ceil((1 - self.fichas) / self.recarga), self._llena_en())</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La cubeta no necesita un temporizador: al recibir cada petición, calcula cuántas fichas cayeron desde la última. Es barata, y la usan productos como el <i>throttling</i> de Amazon API Gateway. Las alternativas son la <b>ventana fija</b> (<i>fixed window</i>), simple pero que deja pasar el doble en el borde entre dos ventanas, la <b>ventana deslizante</b> (<i>sliding window</i>), que lo corrige, y la <b>cubeta con fuga</b> (<i>leaky bucket</i>), que suaviza la salida a un ritmo constante.</p><p>Además de <code>429</code> y <code>Retry-After</code>, la API anuncia sus límites para que los clientes se porten bien antes de chocar con ellos. Durante años cada API inventó sus cabeceras (<code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>); el IETF trabaja en el borrador <i>RateLimit header fields for HTTP</i>, cuya versión 12 (noviembre de 2026) define <code>RateLimit-Policy</code> (la política: cuota y ventana) y <code>RateLimit</code> (lo que queda). El servicio de Diego las manda así, sabiendo que un borrador todavía puede cambiar:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">RateLimit-Policy: "por-credencial";q=5;w=25</span>
+<span class="ln">RateLimit: "por-credencial";a=0;w=25</span>
+<span class="ln">Retry-After: 5</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-esquema" id="18-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:780px" role="img" aria-label="La cubeta de fichas. A la izquierda, una cubeta con capacidad para 5 fichas y un grifo que deja caer una ficha cada 5 segundos, recarga 0,2 por segundo; el sobrante se derrama, no pasa de 5. A la derecha, 8 peticiones seguidas de Renata en el segundo 0: las cinco primeras toman una ficha cada una y responden 200; la sexta, la séptima y la octava encuentran la cubeta vacía y responden 429 con Retry-After 5. Debajo, la curva de fichas: baja de 5 a 0 en un instante y sube en escalones de una ficha cada 5 segundos; en el segundo 10 hay 2 fichas, y de 3 peticiones nuevas pasan 2. La capacidad decide la ráfaga; la recarga, el ritmo sostenido.">
+<defs>
+<marker id="f18d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f18d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f18d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="90" y="16" width="60" height="20" rx="4" class="caja" />
+<path d="M120 36V54" class="ln" style="stroke-width:3"/>
+<circle cx="120" cy="64" r="6" class="c-apl"/>
+<text x="160" y="30" class="t t-s t-b">una ficha cada 5 s</text>
+<text x="160" y="46" class="t t-xs t-m">(recarga 0,2 por segundo)</text>
+<path d="M50 80L66 230H174L190 80" class="ln" style="stroke-width:2;fill:none"/>
+<circle cx="120" cy="212" r="11" class="c-apl"/>
+<circle cx="120" cy="184" r="11" class="c-apl"/>
+<circle cx="120" cy="156" r="11" class="c-apl"/>
+<circle cx="120" cy="128" r="11" class="c-apl"/>
+<circle cx="120" cy="100" r="11" class="c-apl"/>
+<text x="200" y="100" class="t t-s t-b">capacidad: 5</text>
+<text x="200" y="116" class="t t-xs t-m">lo que sobra se derrama</text>
+<text x="120" y="252" class="t t-s" text-anchor="middle">cada petición gasta una ficha</text>
+<text x="380" y="30" class="t t-xs t-m">8 PETICIONES SEGUIDAS DE RENATA (SEGUNDO 0)</text>
+<rect x="380" y="44" width="54" height="34" rx="6" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="407" y="66" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--good)">200</text>
+<rect x="442" y="44" width="54" height="34" rx="6" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="469" y="66" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--good)">200</text>
+<rect x="504" y="44" width="54" height="34" rx="6" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="531" y="66" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--good)">200</text>
+<rect x="566" y="44" width="54" height="34" rx="6" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="593" y="66" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--good)">200</text>
+<rect x="628" y="44" width="54" height="34" rx="6" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="655" y="66" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--good)">200</text>
+<rect x="690" y="44" width="54" height="34" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="717" y="66" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">429</text>
+<rect x="752" y="44" width="54" height="34" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="779" y="66" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">429</text>
+<rect x="814" y="44" width="54" height="34" rx="6" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="841" y="66" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">429</text>
+<text x="690" y="98" class="t t-s t-mono" style="fill:var(--warm)">Retry-After: 5 · cubeta vacía</text>
+<path d="M380 360H860" class="ln" marker-end="url(#f18d4-a)"/>
+<path d="M380 360V146" class="ln"/>
+<text x="372" y="364" class="t t-xs t-m" text-anchor="end">0</text>
+<text x="372" y="324" class="t t-xs t-m" text-anchor="end">1</text>
+<text x="372" y="284" class="t t-xs t-m" text-anchor="end">2</text>
+<text x="372" y="244" class="t t-xs t-m" text-anchor="end">3</text>
+<text x="372" y="204" class="t t-xs t-m" text-anchor="end">4</text>
+<text x="372" y="164" class="t t-xs t-m" text-anchor="end">5</text>
+<text x="380" y="378" class="t t-xs t-m" text-anchor="middle">0 s</text>
+<text x="460" y="378" class="t t-xs t-m" text-anchor="middle">5 s</text>
+<text x="540" y="378" class="t t-xs t-m" text-anchor="middle">10 s</text>
+<text x="620" y="378" class="t t-xs t-m" text-anchor="middle">15 s</text>
+<text x="700" y="378" class="t t-xs t-m" text-anchor="middle">20 s</text>
+<text x="780" y="378" class="t t-xs t-m" text-anchor="middle">25 s</text>
+<text x="354" y="140" class="t t-xs t-m">fichas</text>
+<path d="M380 160V360H460V320H540V280V360H620V320H700V280H780V240H844" class="ln s-apl" style="stroke-width:2.5;fill:none"/>
+<text x="546" y="272" class="t t-xs">segundo 10: 2 fichas;</text>
+<text x="546" y="286" class="t t-xs">de 3 peticiones pasan 2</text>
+<text x="14" y="420" class="t t-s t-b">La capacidad decide la ráfaga (5 seguidas); la recarga, el ritmo sostenido (12 por minuto).</text>
+<text x="14" y="444" class="t t-s t-m">Sin fichas: 429 Too Many Requests con Retry-After (RFC 6585).</text>
+</svg></div><figcaption><b>La cubeta de fichas.</b> A la izquierda, una cubeta con capacidad para 5 fichas y un grifo arriba que deja caer una ficha cada 5 segundos («recarga: 0,2 por segundo»); el sobrante se derrama por el borde («no pasa de 5»). A la derecha, una línea de tiempo con 8 peticiones seguidas de Renata en el segundo 0: las cinco primeras toman una ficha cada una y responden <code>200</code> (verde); la sexta, la séptima y la octava encuentran la cubeta vacía y responden <code>429</code> con <code>Retry-After: 5</code> (naranja). Debajo, la curva de fichas: baja de 5 a 0 en un instante y sube en escalones de una ficha cada 5 segundos; en el segundo 10 hay 2 fichas, y de 3 peticiones nuevas pasan 2. Al pie: «la capacidad decide la ráfaga; la recarga, el ritmo sostenido».</figcaption></figure><div class="prose"><p>Se cuenta por credencial cuando la hay, y por dirección IP para lo anónimo (detrás de una IP puede haber una oficina entera). Los límites van en varias capas: gruesos por cliente en el <b>API gateway</b> del <a href="23-gateway-y-evolucion.html">capítulo 23</a>, finos por operación en el servicio (el inicio de sesión, mucho más estricto que leer un pedido). Con varias réplicas, las cubetas viven en un almacén compartido, como Redis. El otro lado de los límites, cuando el servicio descarta carga para protegerse de su propio éxito, está en el <a href="22-resiliencia.html">capítulo 22</a>. Y no todo es contar peticiones: la API corregida rechaza con <code>413</code> cualquier cuerpo de más de 16 KB sin siquiera leerlo, y una lista sin un tope de página es una forma elegante de pedir la base entera.</p></div><div class="lab" id="18-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un limitador de tasa con cubeta de fichas: ajusta la capacidad y mira los 429</h3></div><p class="hint">Ajusta la capacidad de la cubeta y su recarga, y elige un patrón de tráfico: una ráfaga de 8 peticiones, un cliente constante, un bucle desbocado o un usuario normal con picos. Mira la curva de fichas en el tiempo, cada petición marcada como <code>200</code> o <code>429</code>, el <code>Retry-After</code> de cada rechazo y el total aceptado. Con los valores iniciales (5 fichas, una cada 5 segundos, ráfaga de 8) da las cifras de la práctica: cinco <code>200</code> y tres <code>429</code>.</p><style>
+[id="18-lab-2"] .b18l2-ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px 16px}
+[id="18-lab-2"] .b18l2-rot{font:700 .7rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="18-lab-2"] .b18l2-graf{margin-top:10px;border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:6px}
+[id="18-lab-2"] .b18l2-graf svg{display:block;width:100%;height:auto}
+[id="18-lab-2"] .b18l2-graf .eje{stroke:var(--line);stroke-width:1}
+[id="18-lab-2"] .b18l2-graf .cur{fill:none;stroke:var(--accent);stroke-width:2}
+[id="18-lab-2"] .b18l2-graf .cap{stroke:var(--muted);stroke-width:1;stroke-dasharray:4 3}
+[id="18-lab-2"] .b18l2-graf .ok{fill:var(--good)}
+[id="18-lab-2"] .b18l2-graf .no{fill:var(--warm)}
+[id="18-lab-2"] .b18l2-graf text{font:500 15px var(--f-mono);fill:var(--muted)}
+[id="18-lab-2"] .b18l2-ley{display:flex;flex-wrap:wrap;gap:4px 14px;font:500 .76rem var(--f-display);color:var(--muted);margin-top:6px}
+[id="18-lab-2"] .b18l2-ley i{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px}
+[id="18-lab-2"] .b18l2-lista{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 8px;font:500 .76rem var(--f-mono)}
+[id="18-lab-2"] .b18l2-lista li{border:1px solid var(--line);border-radius:6px;padding:2px 6px;background:var(--paper);white-space:nowrap}
+[id="18-lab-2"] .b18l2-lista li.ok{border-color:var(--good)} [id="18-lab-2"] .b18l2-lista li.no{border-color:var(--warm);background:var(--warm-soft)}
+[id="18-lab-2"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<p class="hint">Una cubeta por credencial, con la misma lógica que <code>CubetaDeFichas</code> de <code>limitador.py</code>: empieza llena, recarga de forma continua sin pasar de la capacidad, y cada petición gasta una ficha; sin ficha, 429 con <code>Retry-After</code>. Treinta segundos de tráfico simulado, con semilla fija.</p>
+<div class="b18l2-ctrls">
+  <label class="ctl">Capacidad (fichas) <output id="b18l2-oc">5</output><input type="range" id="b18l2-cap" min="1" max="20" step="1" value="5"></label>
+  <label class="ctl">Recarga (fichas por segundo) <output id="b18l2-or">0.2</output><input type="range" id="b18l2-rec" min="0.1" max="2" step="0.1" value="0.2"></label>
+</div>
+<span class="b18l2-rot">Patrón de tráfico</span>
+<div class="btns" id="b18l2-pat" role="group" aria-label="Patrón de tráfico">
+  <button type="button" data-v="rafaga" aria-pressed="true">ráfaga de 8</button>
+  <button type="button" data-v="constante" aria-pressed="false">constante (1 cada 2 s)</button>
+  <button type="button" data-v="bucle" aria-pressed="false">bucle desbocado (10/s)</button>
+  <button type="button" data-v="picos" aria-pressed="false">usuario con picos</button>
+</div>
+<div class="b18l2-graf"><svg id="b18l2-svg" viewBox="0 0 600 236" role="img" aria-label="Fichas en la cubeta a lo largo de 30 segundos, con cada petición marcada como 200 o 429"></svg></div>
+<div class="b18l2-ley"><span><i style="background:var(--accent)"></i>fichas en la cubeta</span><span><i style="background:var(--good)"></i>200</span><span><i style="background:var(--warm)"></i>429</span></div>
+<ul class="b18l2-lista" id="b18l2-lista" aria-label="Peticiones"></ul>
+<div class="readout texto" id="b18l2-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Ocho peticiones seguidas contra la cubeta de fichas</h3></div><p>Vas a mandar ocho peticiones seguidas con el token de Renata contra la versión corregida de la API, que limita a cada credencial con una cubeta de 5 fichas que recarga una cada 5 segundos. Necesitas el proyecto con el entorno virtual activado y la API levantada en la versión corregida (como al final de la práctica anterior). En la segunda terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>1..8 | ForEach-Object { curl.exe -s -o NUL -w "%{http_code} " http://localhost:8000/api/v1/pedidos/59521 -H "Authorization: Bearer tok-renata-ejemplo" }</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i http://localhost:8000/api/v1/pedidos/59521 -H "Authorization: Bearer tok-renata-ejemplo"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -o NUL -w "%{http_code}" http://localhost:8000/api/v1/pedidos/59530 -H "Authorization: Bearer tok-martina-ejemplo"</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null -w "%{http_code} " http://localhost:8000/api/v1/pedidos/59521 -H "Authorization: Bearer tok-renata-ejemplo"; done</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i http://localhost:8000/api/v1/pedidos/59521 -H "Authorization: Bearer tok-renata-ejemplo"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/api/v1/pedidos/59530 -H "Authorization: Bearer tok-martina-ejemplo"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>El primer comando imprime solo los ocho códigos de estado.</span></li><li><span>El segundo, una petición más con las cabeceras: busca <code>Retry-After</code>, <code>RateLimit-Policy</code> y <code>RateLimit</code>.</span></li><li><span>El tercero es Martina pidiendo su propio pedido justo después.</span></li><li><span>Espera unos diez segundos y repite el primero.</span></li></ol><p><b>Qué observar:</b> el primero imprime <code>200 200 200 200 200 429 429 429</code>: la ráfaga de cinco pasa entera y después la cubeta está vacía. El segundo es otro <code>429</code> con <code>Retry-After</code> de unos pocos segundos (lo que falta para la próxima ficha), <code>RateLimit-Policy: "por-credencial";q=5;w=25</code> y <code>RateLimit</code> con <code>a=0</code>. El tercero responde <code>200</code>: Martina tiene su propia cubeta, llena, y el abuso de una credencial no castiga a las demás. Diez segundos después caen dos fichas, y la repetición del primer comando muestra dos <code>200</code> antes de volver a los <code>429</code>. Si tu terminal tarda mucho entre petición y petición, puede colarse alguna ficha nueva y verás un <code>200</code> de más.</p></div></section>
+<section><h2>Claves de API: emitirlas, guardarlas con <i>hash</i>, rotarlas y revocarlas</h2><div class="prose"><p>Un marketplace aliado que publica los productos de la tienda consulta y crea pedidos desde su propio servidor, sin nadie que inicie sesión. Para esos casos, la credencial más común es una <b>clave de API</b> (<i>API key</i>): un valor largo y al azar que identifica a la integración y viaja en una cabecera de cada petición. Es menos sofisticada que OAuth (<a href="11-autenticacion.html">capítulo 11</a>), pero simple, y la usan casi todas las APIs públicas entre servidores. Cómo se roban y se abusan las credenciales está en <a href="https://aaramirez.github.io/seguridad-informatica/temario.html" target="_blank" rel="noopener">Seguridad informática</a>, cap. 8 «Atacar la autenticación y las sesiones»; aquí, cómo se administran.</p><p>El <code>Llavero</code> de <code>claves.py</code> sigue cuatro reglas.</p><p><b>Emitir con azar de verdad y un prefijo.</b> La clave es <code>pe_prueba_</code> seguido de 32 bytes de <code>secrets.token_urlsafe</code>, 256 bits de azar. El prefijo dice de qué sistema es y de qué entorno (aquí, «prueba», para que nadie la confunda con una de producción), y sirve para algo más: si alguien sube por error una clave a un repositorio público, los escáneres de secretos la reconocen por el prefijo. GitHub adoptó prefijos en sus tokens en 2021 justamente por eso. La clave completa se muestra <b>una sola vez</b>, al emitirla.</p><p><b>Guardar solo el hash.</b> El servidor guarda el prefijo visible (los primeros 18 caracteres, que identifican la clave y permiten que una persona la reconozca en un panel) y el SHA-256 de la clave completa. Si mañana alguien copia la tabla, no obtiene ninguna clave que funcione. Para autenticar, el servidor busca por el prefijo, calcula el hash de lo que llegó y compara en tiempo constante, como la firma del capítulo anterior. ¿Por qué SHA-256 y no un algoritmo lento como los de las contraseñas? Porque una clave de 256 bits al azar no se puede adivinar probando, por más rápido que sea el hash; las contraseñas que elige una persona sí, y por eso necesitan bcrypt, scrypt o Argon2, como explica <a href="https://aaramirez.github.io/proteccion-de-datos/temario.html" target="_blank" rel="noopener">Protección de datos</a>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def autenticar(self, clave: str) -&gt; str | None:</span>
+<span class="ln">    guardada = self._por_id.get(clave[: len(PREFIJO) + 8])</span>
+<span class="ln">    if guardada is None or guardada.revocada:</span>
+<span class="ln">        return None</span>
+<span class="ln">    if guardada.vence_en is not None and self.reloj() &gt;= guardada.vence_en:</span>
+<span class="ln">        return None</span>
+<span class="ln">    if not hmac.compare_digest(guardada.hash_hex, _hash(clave)):</span>
+<span class="ln">        return None</span>
+<span class="ln">    return guardada.integracion</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><b>Rotar con gracia.</b> Las claves se cambian periódicamente, y siempre que haya sospecha de una filtración. Si el cambio fuera instantáneo, la integración dejaría de funcionar hasta que su dueño copie la clave nueva; por eso <code>rotar</code> emite una nueva y deja la vieja viva siete días. Es la misma idea de las dos firmas durante la rotación del secreto de un webhook.</p><p><b>Revocar al instante.</b> Una clave filtrada se revoca, y desde ese momento ninguna petición con ella pasa. Por eso conviene que cada integración tenga su propia clave (y cada entorno la suya): revocar la del marketplace no debe tumbar a nadie más.</p></div><figure class="fig fig-flujo" id="18-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 320" style="min-width:780px" role="img" aria-label="La vida de una clave de API. Cuatro etapas. Emitir: secrets.token_urlsafe 32 produce pe_prueba_KLqq..., 53 caracteres; se muestra una sola vez al dueño de la integración. Guardar: en la tabla quedan el prefijo pe_prueba_KLqqQZkS y sha256 c130...; la clave completa no está en ningún lado. Usar: en cada petición, buscar por el prefijo, calcular el SHA-256 de lo que llegó y compararlo con compare_digest. Rotar y revocar: una línea de tiempo de 8 días; la clave nueva vale desde el día 0; la vieja, hasta el día 7, gracia; una X marca la revocación, que corta en el acto.">
+<defs>
+<marker id="f18d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f18d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f18d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="14" y="14" width="206" height="34" rx="6" class="d-sis" />
+<text x="117" y="36" class="t t-s t-b k-sis" text-anchor="middle">1 · Emitir</text>
+<rect x="236" y="14" width="206" height="34" rx="6" class="d-sis" />
+<text x="339" y="36" class="t t-s t-b k-sis" text-anchor="middle">2 · Guardar</text>
+<rect x="458" y="14" width="206" height="34" rx="6" class="d-sis" />
+<text x="561" y="36" class="t t-s t-b k-sis" text-anchor="middle">3 · Usar</text>
+<rect x="680" y="14" width="206" height="34" rx="6" class="d-sis" />
+<text x="783" y="36" class="t t-s t-b k-sis" text-anchor="middle">4 · Rotar y revocar</text>
+<path d="M220 31H234" class="ln" marker-end="url(#f18d5-a)"/>
+<path d="M442 31H456" class="ln" marker-end="url(#f18d5-a)"/>
+<path d="M664 31H678" class="ln" marker-end="url(#f18d5-a)"/>
+<rect x="14" y="60" width="206" height="150" rx="6" class="caja" />
+<text x="24" y="82" class="t t-s t-mono">secrets.token_urlsafe(32)</text>
+<text x="24" y="104" class="t t-s t-mono t-b">→ pe_prueba_KLqq…</text>
+<text x="24" y="122" class="t t-xs t-m">53 caracteres, 256 bits</text>
+<text x="24" y="150" class="t t-s t-b" style="fill:var(--warm)">se muestra UNA vez</text>
+<text x="24" y="168" class="t t-s">al dueño de la</text>
+<text x="24" y="186" class="t t-s">integración</text>
+<rect x="236" y="60" width="206" height="150" rx="6" class="c-enl" />
+<text x="246" y="82" class="t t-xs k-enl">tabla de claves</text>
+<text x="246" y="104" class="t t-s t-mono">pe_prueba_KLqqQZkS</text>
+<text x="246" y="124" class="t t-s t-mono">sha256 c130…</text>
+<path d="M246 150H432" class="ln ln-d"/>
+<text x="246" y="172" class="t t-s" style="fill:var(--warm)">texto claro: no está</text>
+<path d="M246 168H372" class="ln" style="stroke:var(--warm);stroke-width:1.5"/>
+<text x="246" y="196" class="t t-xs t-m">copiar la tabla no da claves</text>
+<rect x="458" y="60" width="206" height="150" rx="6" class="caja" />
+<text x="468" y="84" class="t t-s t-b">en cada petición:</text>
+<text x="468" y="106" class="t t-s">1. buscar por el prefijo</text>
+<text x="468" y="128" class="t t-s">2. SHA-256 de lo que llegó</text>
+<text x="468" y="150" class="t t-s">3. compare_digest con</text>
+<text x="468" y="172" class="t t-s">   el hash guardado</text>
+<rect x="680" y="60" width="206" height="150" rx="6" class="caja" />
+<path d="M694 170H870" class="ln"/>
+<text x="694" y="188" class="t t-xs t-m" text-anchor="middle">día 0</text>
+<text x="738" y="188" class="t t-xs t-m" text-anchor="middle">día 2</text>
+<text x="782" y="188" class="t t-xs t-m" text-anchor="middle">día 4</text>
+<text x="826" y="188" class="t t-xs t-m" text-anchor="middle">día 6</text>
+<text x="870" y="188" class="t t-xs t-m" text-anchor="middle">día 8</text>
+<path d="M694 100H848" class="ln" style="stroke-width:5;stroke:var(--warm);opacity:.6"/>
+<text x="694" y="92" class="t t-xs">vieja: hasta el día 7 (gracia)</text>
+<path d="M694 136H804" class="ln" style="stroke-width:5;stroke:var(--good)"/>
+<text x="694" y="128" class="t t-xs">nueva: desde el día 0</text>
+<path d="M807 129L821 143M821 129L807 143" class="ln" style="stroke:var(--warm);stroke-width:2.5"/>
+<text x="826" y="140" class="t t-xs t-b" style="fill:var(--warm)">revocada</text>
+<text x="14" y="250" class="t t-s t-m">Prefijo: dice de qué sistema y entorno es la clave, y permite que los escáneres de secretos</text>
+<text x="14" y="268" class="t t-s t-m">la reconozcan si se filtra. SHA-256 alcanza porque la clave es azar puro (las contraseñas no).</text>
+<text x="14" y="296" class="t t-s t-m">Una clave por integración y por entorno: revocar una no tumba a las demás.</text>
+</svg></div><figcaption><b>La vida de una clave de API.</b> Cuatro etapas de izquierda a derecha. «Emitir»: <code>secrets.token_urlsafe(32)</code> produce <code>pe_prueba_KLqq…</code> (53 caracteres); se muestra una sola vez al dueño de la integración. «Guardar»: en la tabla quedan dos columnas, el prefijo <code>pe_prueba_KLqqQZkS</code> y <code>sha256 c130…</code>; la clave completa no está en ningún lado (un candado tachado sobre «texto claro»). «Usar»: en cada petición, buscar por el prefijo, calcular el SHA-256 de lo que llegó y compararlo con <code>compare_digest</code>. «Rotar y revocar»: una línea de tiempo de 8 días; la clave nueva vale desde el día 0; la vieja, hasta el día 7 (gracia); una X naranja marca la revocación, que corta en el acto.</figcaption></figure></section>
+<section><h2>Validar la entrada en el borde</h2><div class="prose"><p>Todo lo que entra puede venir mal, por error o a propósito. <b>Validar en el borde</b> (<i>validate at the edge</i>) significa rechazar lo inválido en la primera capa que lo toca, antes de que llegue a la lógica de negocio o a la base de datos, con una respuesta clara para quien lo mandó. La validación de <code>validacion.py</code> revisa, en este orden:</p><ol class="steps"><li><span><b>El tamaño</b>, antes de leer: un cuerpo de más de 16 KB recibe <code>413</code> sin que el servidor lo cargue en memoria.</span></li><li><span><b>La forma</b>: que sea JSON y que sea un objeto (<code>400 json-invalido</code> si no).</span></li><li><span><b>Los campos</b>: solo los permitidos (la lista de la asignación masiva).</span></li><li><span><b>Los tipos</b>: que <code>indicacionesEntrega</code> sea un texto, no un número ni un arreglo.</span></li><li><span><b>Los límites y formatos</b>: hasta 200 caracteres, y un teléfono que parezca un teléfono.</span></li></ol><p>Cada problema vuelve como un detalle del sobre de errores del <a href="14-lineamientos.html">capítulo 14</a>, <code>{"campo": "estado", "problema": "no se puede cambiar"}</code>, todos juntos y no de a uno, para que el cliente los corrija de una vez. En un proyecto real, esto no se escribe a mano: lo hace el framework a partir de un esquema (Pydantic en FastAPI, Bean Validation en Spring, Zod en el mundo de TypeScript) o un validador contra el contrato OpenAPI del <a href="15-openapi.html">capítulo 15</a>. Lo importante es que la validación se haga <b>en el servidor</b>, aunque la app ya valide lo mismo: la validación de la app es comodidad para el usuario; la del servidor es seguridad.</p><p>Validar no reemplaza las otras defensas: no evita la inyección de SQL si el texto se concatena después en una consulta (la evitan las consultas parametrizadas del <a href="09-persistencia.html">capítulo 9</a>), ni el XSS si se muestra sin escapar. Cada ataque se defiende donde el dato se usa, y eso es tema de Seguridad informática y de <a href="https://aaramirez.github.io/aplicaciones-web/temario.html" target="_blank" rel="noopener">Aplicaciones web</a>.</p></div></section>
+<section><h2>CORS configurado desde el servidor</h2><div class="prose"><p>El navegador tiene una regla de seguridad de origen antiguo: la <b>política del mismo origen</b> (<i>same-origin policy</i>). Un script de la página <code>https://atacante.ejemplo.net</code> no puede leer las respuestas de <code>https://api.tienda.ejemplo.com</code>, aunque el navegador tenga una sesión abierta con la tienda. Sin esa regla, cualquier página que visitaras podría leer tus pedidos usando tus cookies. Pero la regla también estorba a lo legítimo: la web de la tienda, en <code>https://www.tienda.ejemplo.com</code>, es otro origen que su API. Para eso existe <b>CORS</b> (<i>Cross-Origin Resource Sharing</i>, intercambio de recursos entre orígenes), definido en el estándar Fetch del WHATWG: un mecanismo por el que <b>el servidor</b> le dice al navegador qué otros orígenes pueden leer sus respuestas.</p><p>Para las peticiones que no son «simples» (un <code>PATCH</code>, o cualquiera con la cabecera <code>Authorization</code>), el navegador primero pregunta con una <b>petición de verificación previa</b> (<i>preflight</i>): un <code>OPTIONS</code> con las cabeceras <code>Origin</code> y <code>Access-Control-Request-Method</code>. Solo si la respuesta autoriza ese origen, manda la petición de verdad.</p></div><figure class="fig fig-flujo" id="18-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:780px" role="img" aria-label="La verificación previa de CORS. Tres participantes: una página en el navegador, el navegador y la API. Arriba, la página de la tienda, https://www.tienda.ejemplo.com, quiere hacer PATCH /api/v1/pedidos/60234 con Authorization. Uno, el navegador manda OPTIONS con Origin de la tienda y Access-Control-Request-Method PATCH. Dos, la API compara el origen con su lista y responde 204 con Access-Control-Allow-Origin de la tienda, Allow-Methods GET, PATCH, Allow-Headers Authorization, Content-Type y Max-Age 600. Tres, el navegador manda el PATCH real y entrega la respuesta a la página. Abajo, la misma secuencia desde https://atacante.ejemplo.net: la API responde 204 sin Access-Control-Allow-Origin y el navegador bloquea sin mandar el PATCH. Nota: curl no hace preflight; CORS protege al usuario del navegador, no a la API.">
+<defs>
+<marker id="f18d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f18d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker><marker id="f18d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="10" y="14" width="880" height="228" rx="10" class="caja" />
+<text x="26" y="36" class="t t-xs t-m">PÁGINA EN https://www.tienda.ejemplo.com</text>
+<rect x="30" y="46" width="120" height="30" rx="6" class="caja" />
+<text x="90" y="66" class="t t-s t-b" text-anchor="middle">página</text>
+<path d="M90 76V232" class="vida"/>
+<rect x="210" y="46" width="120" height="30" rx="6" class="c-apl" />
+<text x="270" y="66" class="t t-s t-b k-apl" text-anchor="middle">navegador</text>
+<path d="M270 76V232" class="vida"/>
+<rect x="500" y="46" width="120" height="30" rx="6" class="d-sis" />
+<text x="560" y="66" class="t t-s t-b k-sis" text-anchor="middle">API</text>
+<path d="M560 76V232" class="vida"/>
+<path d="M90 100H266" class="ln" marker-end="url(#f18d6-a)"/>
+<text x="96" y="94" class="t t-xs">quiere PATCH</text>
+<path d="M270 122H556" class="ln" marker-end="url(#f18d6-a)"/>
+<text x="278" y="116" class="t t-xs t-mono"><tspan style="font-family:var(--f-display)">①</tspan> OPTIONS · Origin: www.tienda.ejemplo.com</text>
+<text x="278" y="136" class="t t-xs t-mono t-m">Access-Control-Request-Method: PATCH</text>
+<path d="M560 162H274" class="ln" style="stroke:var(--good)" marker-end="url(#f18d6-g)"/>
+<text x="278" y="156" class="t t-xs t-mono" style="fill:var(--good)"><tspan style="font-family:var(--f-display)">②</tspan> 204 · la tienda está en la lista</text>
+<text x="574" y="106" class="t t-xs t-mono">Access-Control-Allow-Origin:</text>
+<text x="574" y="122" class="t t-xs t-mono">  https://www.tienda.ejemplo.com</text>
+<text x="574" y="138" class="t t-xs t-mono">Allow-Methods: GET, PATCH</text>
+<text x="574" y="154" class="t t-xs t-mono">Allow-Headers: Authorization,</text>
+<text x="574" y="170" class="t t-xs t-mono">  Content-Type</text>
+<text x="574" y="186" class="t t-xs t-mono">Max-Age: 600</text>
+<path d="M270 192H556" class="ln" style="stroke:var(--good)" marker-end="url(#f18d6-g)"/>
+<text x="278" y="186" class="t t-xs t-b" style="fill:var(--good)">③ PATCH real</text>
+<path d="M270 216H94" class="ln" style="stroke:var(--good)" marker-end="url(#f18d6-g)"/>
+<text x="96" y="210" class="t t-xs" style="fill:var(--good)">respuesta</text>
+<rect x="10" y="254" width="880" height="228" rx="10" class="caja" />
+<text x="26" y="276" class="t t-xs t-m">PÁGINA EN https://atacante.ejemplo.net</text>
+<rect x="30" y="286" width="120" height="30" rx="6" class="caja" />
+<text x="90" y="306" class="t t-s t-b" text-anchor="middle">página</text>
+<path d="M90 316V472" class="vida"/>
+<rect x="210" y="286" width="120" height="30" rx="6" class="c-apl" />
+<text x="270" y="306" class="t t-s t-b k-apl" text-anchor="middle">navegador</text>
+<path d="M270 316V472" class="vida"/>
+<rect x="500" y="286" width="120" height="30" rx="6" class="d-sis" />
+<text x="560" y="306" class="t t-s t-b k-sis" text-anchor="middle">API</text>
+<path d="M560 316V472" class="vida"/>
+<path d="M90 340H266" class="ln" marker-end="url(#f18d6-a)"/>
+<text x="96" y="334" class="t t-xs">quiere PATCH</text>
+<path d="M270 362H556" class="ln" marker-end="url(#f18d6-a)"/>
+<text x="278" y="356" class="t t-xs t-mono"><tspan style="font-family:var(--f-display)">①</tspan> OPTIONS · Origin: atacante.ejemplo.net</text>
+<text x="278" y="376" class="t t-xs t-mono t-m">Access-Control-Request-Method: PATCH</text>
+<path d="M560 402H274" class="ln" marker-end="url(#f18d6-a)"/>
+<text x="278" y="396" class="t t-xs t-mono"><tspan style="font-family:var(--f-display)">②</tspan> 204 · sin Access-Control-Allow-Origin</text>
+<path d="M261 425L279 443M279 425L261 443" class="ln" style="stroke:var(--warm);stroke-width:2.5"/>
+<text x="286" y="438" class="t t-s t-b" style="fill:var(--warm)">bloquea: el PATCH no sale</text>
+<rect x="700" y="300" width="182" height="110" rx="8" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="712" y="326" class="t t-s t-b">curl no hace preflight:</text>
+<text x="712" y="348" class="t t-s">CORS protege al</text>
+<text x="712" y="370" class="t t-s">usuario del navegador,</text>
+<text x="712" y="392" class="t t-s">no a la API.</text>
+</svg></div><figcaption><b>La verificación previa de CORS.</b> Tres participantes: una página en el navegador, el navegador mismo y la API. Arriba, la página de la tienda (<code>https://www.tienda.ejemplo.com</code>) quiere hacer <code>PATCH /api/v1/pedidos/60234</code> con <code>Authorization</code>. ① El navegador manda primero <code>OPTIONS</code> con <code>Origin: https://www.tienda.ejemplo.com</code> y <code>Access-Control-Request-Method: PATCH</code>. ② La API compara el origen con su lista y responde <code>204</code> con <code>Access-Control-Allow-Origin: https://www.tienda.ejemplo.com</code>, <code>Allow-Methods: GET, PATCH</code>, <code>Allow-Headers: Authorization, Content-Type</code> y <code>Max-Age: 600</code>. ③ El navegador manda el <code>PATCH</code> real y entrega la respuesta a la página (verde). Abajo, la misma secuencia desde <code>https://atacante.ejemplo.net</code>: la API responde <code>204</code> sin <code>Access-Control-Allow-Origin</code>, y el navegador bloquea (X naranja) sin mandar el <code>PATCH</code>. A la derecha, una nota: «curl no hace preflight: CORS protege al usuario del navegador, no a la API».</figcaption></figure><div class="prose"><p>La versión vulnerable comete el error de configuración más común (el riesgo API8): refleja en <code>Access-Control-Allow-Origin</code> cualquier origen que llegue y agrega <code>Access-Control-Allow-Credentials: true</code>. Eso equivale a decirle al navegador «cualquier página puede leer mis respuestas con las cookies del usuario», y anula la política del mismo origen. Suele empezar como un parche («no funciona desde localhost, que acepte todo») que nadie quita. La versión corregida tiene una <b>lista de orígenes permitidos</b> (solo <code>https://www.tienda.ejemplo.com</code>), responde la verificación previa sin <code>Access-Control-Allow-Origin</code> a cualquier otro origen y agrega <code>Vary: Origin</code>, para que una caché intermedia no sirva a un origen la respuesta preparada para otro. El comodín <code>*</code> existe, pero el estándar prohíbe combinarlo con credenciales, y solo tiene sentido en una API pública de verdad, sin sesiones.</p><p>CORS <b>no</b> protege la API: es una regla que cumple el navegador para proteger a su usuario, y <code>curl</code>, un script o el servidor de un atacante la ignoran. La API sigue necesitando autenticación, autorización y límites. Las demás cabeceras de seguridad de una página son de <a href="https://aaramirez.github.io/aplicaciones-web/temario.html" target="_blank" rel="noopener">Aplicaciones web</a>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La verificación previa de CORS desde dos orígenes, y las pruebas del capítulo</h3></div><p>Vas a hacer con curl lo que hace el navegador antes de un <code>PATCH</code>: la verificación previa, desde el origen de la tienda y desde uno ajeno, contra las dos versiones de la API. Después correrás la demo, las pruebas y las pruebas rojas. Necesitas el proyecto con el entorno virtual activado y la API corregida levantada. En la segunda terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -i -X OPTIONS http://localhost:8000/api/v1/pedidos/60234 -H "Origin: https://www.tienda.ejemplo.com" -H "Access-Control-Request-Method: PATCH"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X OPTIONS http://localhost:8000/api/v1/pedidos/60234 -H "Origin: https://atacante.ejemplo.net" -H "Access-Control-Request-Method: PATCH"</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -i -X OPTIONS http://localhost:8000/api/v1/pedidos/60234 -H "Origin: https://www.tienda.ejemplo.com" -H "Access-Control-Request-Method: PATCH"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X OPTIONS http://localhost:8000/api/v1/pedidos/60234 -H "Origin: https://atacante.ejemplo.net" -H "Access-Control-Request-Method: PATCH"</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Luego detén el servidor y corre:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap18_seguridad_de_apis.demo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap18_seguridad_de_apis</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap18_seguridad_de_apis/rojo_bola.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara las cabeceras <code>Access-Control-…</code> de las dos respuestas a <code>OPTIONS</code>.</span></li><li><span>En la demo, lee los casos 7 (CORS) y 8 (inventario) para las dos versiones.</span></li><li><span>Las pruebas deberían terminar con <code>20 passed</code>, y las rojas con <code>3 failed</code>.</span></li></ol><p><b>Qué observar:</b> desde la tienda, la respuesta es <code>204</code> con <code>Access-Control-Allow-Origin: https://www.tienda.ejemplo.com</code>, <code>Access-Control-Allow-Methods: GET, PATCH</code> y <code>Vary: Origin</code>; desde <code>atacante.ejemplo.net</code>, también <code>204</code>, pero sin ninguna cabecera <code>Access-Control-Allow-…</code>: un navegador no mandaría el <code>PATCH</code>. En la demo, la versión vulnerable le da <code>Allow-Origin</code> al atacante, y en el caso 8 responde una ruta que nadie documentó, <code>GET /api/v0/pedidos/59521</code>; la corregida, ninguna. Las tres pruebas rojas fallan contra la versión vulnerable: Renata lee el pedido de Martina, la respuesta trae <code>riesgoFraude</code> y un <code>PATCH</code> deja el pedido 60234 en <code>pagado</code>.</p></div></section>
+<section><h2>Inventario de APIs: las versiones viejas que nadie apagó</h2><div class="prose"><p>El último riesgo es de organización, no de código. La <b>gestión inadecuada del inventario</b> (<i>Improper Inventory Management</i>, API9) es no saber qué APIs, versiones y rutas tiene uno publicadas. La versión vulnerable tiene una: <code>/api/v0/pedidos/{pedidoId}</code>, de antes de los lineamientos, que nadie apagó cuando salió <code>/api/v1</code> y que devuelve cualquier pedido <b>sin pedir token</b>. Todas las correcciones del capítulo quedan anuladas por esa puerta trasera.</p><p>Las APIs olvidadas son versiones viejas que siguen respondiendo, entornos de prueba expuestos con datos reales, rutas de diagnóstico publicadas por error o servicios heredados sin documentación. La defensa tiene tres partes. <b>Un inventario</b>: la lista de todas las APIs con su versión, su dueño, su entorno y su contrato; el contrato OpenAPI del <a href="15-openapi.html">capítulo 15</a> es la base, y la demo del capítulo hace la comparación más simple posible: qué rutas responden y cuáles no están documentadas. <b>Un retiro ordenado</b>: anunciar la fecha de apagado (la cabecera <code>Sunset</code>, de la <a href="https://www.rfc-editor.org/rfc/rfc8594" target="_blank" rel="noopener">RFC 8594</a>, que se ve con el versionado en el <a href="23-gateway-y-evolucion.html">capítulo 23</a>), medir quién sigue usando la versión vieja y, al llegar la fecha, apagarla de verdad; la versión corregida responde <code>410 Gone</code> con el código <code>version-retirada</code>. Y <b>una sola puerta</b>: que todas las APIs pasen por el mismo gateway, donde se aplican la autenticación y los límites, de modo que no exista un camino que lo rodee.</p></div><div class="caso"><b>Un caso real</b><p>La BOLA ocupa el primer lugar de la lista de OWASP desde su primera edición, de 2019, por la misma razón que en la API de Diego: es fácil de cometer (basta olvidar una condición en una ruta), fácil de explotar (basta cambiar un número en una URL) y ningún escáner la detecta si no sabe de quién es cada objeto. Por eso la defensa que más funciona en los equipos es una prueba por cada ruta que pide un objeto ajeno con un usuario legítimo y espera un <code>404</code>, como las de <code>test_seguridad_de_apis.py</code>.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Verificar la autorización en cada objeto, no solo en cada ruta.</b> El OWASP API Security Top 10 de 2023 ordena lo que es propio de las APIs, y su primer lugar es el más simple: una API que comprueba quién eres pero no si el pedido es tuyo deja leer el pedido de otra clienta cambiando un número, y se corrige con una condición en cada operación y un <code>404</code> que no confirma nada. La función ajena se corta con roles (aquí sí, <code>403</code>). Las propiedades se controlan con listas de permitidos, para lo que sale (nada de campos internos) y para lo que entra (nada de <code>"estado": "pagado"</code> por asignación masiva). Los recursos se limitan con una cubeta de fichas por credencial, que permite ráfagas y frena el ritmo sostenido con <code>429</code> y <code>Retry-After</code>, y con topes de tamaño. Las claves de API se emiten con azar y prefijo, se guardan solo con su hash, se rotan con gracia y se revocan al instante. La entrada se valida en el borde y en el servidor; CORS se configura con una lista de orígenes, sabiendo que protege al usuario del navegador y no a la API; y el inventario evita que una versión vieja, sin defensas, anule todo lo demás. En el capítulo siguiente, la misma API se escribe en GraphQL, gRPC y WebSockets.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué cambiar los identificadores secuenciales por UUID no corrige una BOLA?</summary><p>Porque solo hace más difícil adivinarlos. Los identificadores se filtran (en enlaces, registros, historiales), y la API seguiría entregando el objeto ajeno a quien tenga el identificador. Lo que corrige es comprobar, en cada operación, que el objeto es del usuario.</p></details><details><summary>¿Por qué la versión corregida responde 404 al pedido ajeno y 403 a la ruta de soporte?</summary><p>Un 403 al pedido ajeno confirmaría que ese pedido existe y es de otra persona; el 404 es igual al de un pedido inexistente. En la ruta de soporte, la existencia de la función no es un secreto, y el 403 explica mejor qué pasa.</p></details><details><summary>¿Por qué una lista de campos permitidos es mejor que una de campos prohibidos?</summary><p>Porque la de prohibidos se queda corta el día que se agrega una columna nueva: el campo nuevo queda expuesto o escribible sin que nadie lo decida. Con la de permitidos, lo nuevo queda cerrado hasta que alguien lo agregue a propósito.</p></details><details><summary>En una cubeta de 5 fichas que recarga una cada 5 segundos, ¿qué decide la capacidad y qué decide la recarga?</summary><p>La capacidad decide el tamaño de la ráfaga (hasta 5 peticiones seguidas). La recarga decide el ritmo sostenido (12 peticiones por minuto a la larga).</p></details><details><summary>¿Por qué las claves de API se guardan con SHA-256 y las contraseñas necesitan un algoritmo lento?</summary><p>Una clave de 256 bits al azar no se puede adivinar probando, por más rápido que sea el hash. Una contraseña elegida por una persona sí, y un hash lento hace que cada intento cueste caro.</p></details><details><summary>Si CORS está bien configurado, ¿la API ya está protegida de llamadas no autorizadas?</summary><p>No. CORS es una regla que cumple el navegador para proteger a su usuario; curl, un script o el servidor de un atacante la ignoran. La API sigue necesitando autenticación, autorización y límites.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué cambió entre la edición de 2019 y la de 2023 del OWASP API Security Top 10, y qué riesgos entraron o salieron de la lista?<small>Pista: busca «OWASP API Security Top 10 2019 vs 2023».</small></li><li>¿Qué es la limitación de tasa «adaptativa» y en qué se diferencia de una cubeta de fichas con valores fijos?<small>Pista: busca «adaptive rate limiting» y «load shedding».</small></li><li>¿Cómo funciona el escaneo de secretos (<i>secret scanning</i>) de GitHub y qué hace cuando detecta una clave de un proveedor en un repositorio público?<small>Pista: busca «GitHub secret scanning partner program».</small></li><li>¿Qué son las peticiones «simples» de CORS y por qué un <code>POST</code> con <code>Content-Type: application/json</code> no lo es?<small>Pista: busca «CORS simple requests CORS-safelisted request header».</small></li><li>¿Qué es mTLS (TLS mutuo) y por qué algunas APIs entre empresas lo prefieren a las claves de API?<small>Pista: busca «mutual TLS API authentication».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://owasp.org/API-Security/editions/2023/en/0x11-t10/" target="_blank" rel="noopener">OWASP Top 10 API Security Risks – 2023 <small>la lista oficial, con una página por riesgo, sus escenarios de ataque y cómo prevenirlo, en inglés</small></a><a class="vid" href="https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html" target="_blank" rel="noopener">Mass Assignment Cheat Sheet <small>la guía de OWASP sobre la asignación masiva, con soluciones para varios frameworks, en inglés</small></a><a class="vid" href="https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/" target="_blank" rel="noopener">RateLimit header fields for HTTP <small>el borrador del IETF que define <code>RateLimit-Policy</code> y <code>RateLimit</code>, con sus versiones y su estado, en inglés</small></a><a class="vid" href="https://developer.mozilla.org/es/docs/Web/HTTP/Guides/CORS" target="_blank" rel="noopener">Cross-Origin Resource Sharing (CORS) <small>la guía de MDN sobre la verificación previa, las credenciales y cada cabecera</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc6585" target="_blank" rel="noopener">RFC 6585: Additional HTTP Status Codes <small>la norma de 2012 que agregó el <code>429 Too Many Requests</code>, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="18-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const USUARIOS={renata:{tok:'tok-renata-ejemplo',clienteId:1042,rol:'cliente',nombre:'Renata'},martina:{tok:'tok-martina-ejemplo',clienteId:2318,rol:'cliente',nombre:'Martina'},soporte:{tok:'tok-soporte-ejemplo',clienteId:null,rol:'soporte',nombre:'soporte'}};
+  const CLIENTES={1042:{nombre:'Renata Ortiz',email:'renata.ortiz1042@ejemplo.com',ciudad:'Quito'},2318:{nombre:'Martina García',email:'martina.garcia2318@ejemplo.com',ciudad:'Lima'}};
+  const PEDIDOS={
+    59521:{pedidoId:59521,clienteId:1042,creadoEn:'2026-10-14T19:32:05-05:00',estado:'entregado',canal:'web',lineas:[{linea:1,productoId:17,cantidad:1,precioUnitario:13.9},{linea:2,productoId:88,cantidad:2,precioUnitario:79.9}],total:'173.70',interno:{riesgoFraude:'bajo',ipCompra:'203.0.113.24',notaInterna:'cliente frecuente'}},
+    59530:{pedidoId:59530,clienteId:2318,creadoEn:'2026-10-15T11:20:41-05:00',estado:'pagado',canal:'app',lineas:[{linea:1,productoId:175,cantidad:1,precioUnitario:48.9}],total:'48.90',interno:{riesgoFraude:'medio',ipCompra:'198.51.100.7',notaInterna:'revisar dirección en Lima'}},
+    60234:{pedidoId:60234,clienteId:1042,creadoEn:'2026-12-02T10:15:00-05:00',estado:'creado',canal:'app',lineas:[{linea:1,productoId:40,cantidad:1,precioUnitario:22.9},{linea:2,productoId:61,cantidad:1,precioUnitario:67.9}],total:'90.80',interno:{riesgoFraude:'bajo',ipCompra:'203.0.113.24',notaInterna:''}}
+  };
+  const INTERNOS=['riesgoFraude','ipCompra','notaInterna','cliente'];
+  let quien='renata', ruta='59530', modo='vulnerable';
+  const base=p=>({pedidoId:p.pedidoId,clienteId:p.clienteId,creadoEn:p.creadoEn,estado:p.estado,canal:p.canal,lineas:p.lineas});
+  const publico=p=>Object.assign(base(p),{total:{monto:p.total,moneda:'USD'}});
+  const interno=p=>Object.assign(base(p),p.interno,{cliente:CLIENTES[p.clienteId]});
+  const err=(cod,msg,traza)=>({error:{codigo:cod,mensaje:msg},traceId:traza});
+  function json(o){
+    let t=JSON.stringify(o,null,1).replace(/\n\s*(?=[\]\}])/g,'').replace(/\n\s*/g,' ');
+    t=t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    INTERNOS.forEach(k=>{t=t.split('"'+k+'"').join('<span class="f">"'+k+'"</span>');});
+    return t;
+  }
+  function atender(){
+    const u=USUARIOS[quien], vul=modo==='vulnerable', ver403=$('#b18l1-403').checked;
+    const pasos=[]; let est, cuerpo, nota;
+    pasos.push({c:'ok',t:'Token <code>'+u.tok+'</code>: válido, es '+u.nombre+(u.rol==='soporte'?' (rol soporte)':' (rol cliente)')});
+    if(ruta==='admin'){
+      if(vul){ pasos.push({c:'salta',t:'¿El rol es «soporte»? (no se pregunta)'}); est=200; cuerpo={data:Object.values(PEDIDOS).map(publico).map(p=>({pedidoId:p.pedidoId,clienteId:p.clienteId,estado:p.estado,total:p.total}))}; nota=u.rol==='soporte'?'Soporte puede ver la lista: aquí no hay falla, pero la versión vulnerable tampoco se lo preguntó.':'Una clienta usa la función de soporte y ve los pedidos de todos (API5, autorización rota a nivel de función). La lista aparece resumida.'; }
+      else if(u.rol!=='soporte'){ pasos.push({c:'no',t:'¿El rol es «soporte»? No'}); est=403; cuerpo=err('permiso-insuficiente','Esta ruta es solo para soporte.','8f2a61c04be97d35'); nota='La corregida corta la función por rol. Aquí sí corresponde 403: que exista una ruta de soporte no es un secreto.'; }
+      else { pasos.push({c:'ok',t:'¿El rol es «soporte»? Sí'}); est=200; cuerpo={data:Object.values(PEDIDOS).map(publico).map(p=>({pedidoId:p.pedidoId,clienteId:p.clienteId,estado:p.estado,total:p.total}))}; nota='Soporte ve la lista, con los campos públicos (resumida aquí).'; }
+      return {est,cuerpo,pasos,nota,metodo:'GET /api/v1/admin/pedidos'};
+    }
+    const pid=+ruta, p=PEDIDOS[pid], metodo='GET /api/v1/pedidos/'+pid;
+    if(vul){
+      pasos.push({c:'salta',t:'¿El pedido es suyo? (no se pregunta)'});
+      pasos.push({c:'salta',t:'Lista de campos de salida (no hay: sale el registro entero)'});
+      if(!p){ est=404; cuerpo=err('pedido-no-encontrado','No existe el pedido '+pid+'.','5d0e7a91c3b2f846'); nota='No existe: 404, igual en las dos versiones.'; }
+      else { est=200; cuerpo={data:interno(p)}; const ajeno=u.rol!=='soporte'&&p.clienteId!==u.clienteId;
+        nota=(ajeno?'BOLA: '+u.nombre+' leyó el pedido de '+CLIENTES[p.clienteId].nombre+' cambiando un número en la URL, con su correo y su ciudad. ':'')+'Además se filtran campos internos (marcados): riesgoFraude, ipCompra, notaInterna y el objeto cliente (API3, exposición excesiva).'; }
+      return {est,cuerpo,pasos,nota,metodo};
+    }
+    const suyo=p&&(u.rol==='soporte'||p.clienteId===u.clienteId);
+    if(!p){ pasos.push({c:'no',t:'¿El pedido existe? No'}); est=404; cuerpo=err('pedido-no-encontrado','No existe el pedido '+pid+'.','5d0e7a91c3b2f846');
+      nota=ver403?'Con la casilla marcada, el pedido ajeno da 403 y el inexistente 404: probando números, cualquiera distingue los que existen. Por eso la corregida responde 404 a los dos.':'No existe: 404. Un pedido ajeno recibe exactamente la misma respuesta.'; }
+    else if(!suyo){ pasos.push({c:'no',t:'¿El pedido es suyo? clienteId '+p.clienteId+' ≠ '+u.clienteId});
+      if(ver403){ est=403; cuerpo=err('permiso-denegado','No tienes permiso para ver el pedido '+pid+'.','a47c2e19b05d8f63'); nota='El 403 no deja ver el pedido, pero confirma que el pedido '+pid+' existe y es de otra persona. Prueba 99999: da 404, y la diferencia es la información que se regala.'; }
+      else { est=404; cuerpo=err('pedido-no-encontrado','No existe el pedido '+pid+'.','5d0e7a91c3b2f846'); nota='La comprobación del dueño corta la BOLA, y el 404 es idéntico al de un pedido que no existe: '+u.nombre+' no puede saber si el '+pid+' existe.'; } }
+    else { pasos.push({c:'ok',t:'¿El pedido es suyo? '+(u.rol==='soporte'?'rol soporte: puede verlo':'clienteId '+p.clienteId+' = '+u.clienteId)});
+      pasos.push({c:'ok',t:'Lista de campos de salida: solo los públicos, con total'}); est=200; cuerpo={data:publico(p)}; nota='Respuesta correcta: solo campos públicos; nada de riesgoFraude, ipCompra, notaInterna ni datos del cliente.'; }
+    return {est,cuerpo,pasos,nota,metodo};
+  }
+  const TXT={200:'200 OK',403:'403 Forbidden',404:'404 Not Found'};
+  function pintar(){
+    const r=atender(), u=USUARIOS[quien];
+    $('#b18l1-403').disabled=modo!=='corregido';
+    $('#b18l1-pet').textContent=r.metodo+'\nAuthorization: Bearer '+u.tok;
+    $('#b18l1-pasos').innerHTML=r.pasos.map(x=>'<li class="'+x.c+'">'+x.t+'</li>').join('');
+    const e=$('#b18l1-est'); e.textContent=TXT[r.est]; e.className='b18l1-est '+(r.est===200&&!/BOLA|API5/.test(r.nota)?'bien':'malr');
+    $('#b18l1-resp').innerHTML=json(r.cuerpo);
+    $('#b18l1-out').innerHTML='<b>'+(modo==='vulnerable'?'Vulnerable':'Corregida')+':</b> '+r.nota;
+  }
+  function grupo(sel,cb){ $(sel).addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return; $(sel).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false')); cb(b.dataset.v); pintar();}); }
+  grupo('#b18l1-quien',v=>{quien=v;});
+  grupo('#b18l1-ruta',v=>{ruta=v;});
+  grupo('#b18l1-modo',v=>{modo=v;});
+  $('#b18l1-403').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="18-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const T=30;
+  let patron='rafaga';
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function llegadas(){
+    const t=[];
+    if(patron==='rafaga'){ for(let i=0;i<8;i++) t.push(0); }
+    else if(patron==='constante'){ for(let s=0;s<T;s+=2) t.push(s); }
+    else if(patron==='bucle'){ for(let i=0;i<T*10;i++) t.push(i/10); }
+    else { const r=mulberry32(18); let s=0; while(s<T){ if(r()<0.18){ const n=3+Math.floor(r()*4); for(let i=0;i<n&&s<T;i++){t.push(+s.toFixed(1)); s+=0.3;} } else { t.push(+s.toFixed(1)); s+=2+r()*4; } } }
+    return t;
+  }
+  function simular(cap,rec){
+    let fichas=cap, ultima=0; const res=[], curva=[[0,cap]];
+    for(const t of llegadas()){
+      const antes=Math.min(cap,fichas+(t-ultima)*rec);
+      // tramo de recarga entre peticiones (con el tope)
+      const tl=ultima+(cap-fichas)/rec;
+      if(tl>ultima&&tl<t) curva.push([tl,cap]);
+      curva.push([t,antes]);
+      fichas=antes; ultima=t;
+      if(fichas>=1-1e-9){ fichas=Math.max(0,fichas-1); res.push({t,ok:true}); }
+      else res.push({t,ok:false,ra:Math.ceil((1-fichas)/rec-1e-9)});
+      curva.push([t,fichas]);
+    }
+    const tl=ultima+(cap-fichas)/rec;
+    if(tl<T) curva.push([tl,cap]);
+    curva.push([T,Math.min(cap,fichas+(T-ultima)*rec)]);
+    return {res,curva};
+  }
+  function pintar(){
+    const cap=+$('#b18l2-cap').value, rec=+(+$('#b18l2-rec').value).toFixed(1);
+    $('#b18l2-oc').textContent=cap; $('#b18l2-or').textContent=rec;
+    const {res,curva}=simular(cap,rec);
+    const X0=30,X1=540,Y0=150,Y1=14, x=t=>X0+(X1-X0)*t/T, y=f=>Y0-(Y0-Y1)*f/cap;
+    let s='<line class="eje" x1="'+X0+'" y1="'+Y0+'" x2="'+X1+'" y2="'+Y0+'"/><line class="eje" x1="'+X0+'" y1="'+Y1+'" x2="'+X0+'" y2="'+Y0+'"/>';
+    s+='<line class="cap" x1="'+X0+'" y1="'+y(cap)+'" x2="'+X1+'" y2="'+y(cap)+'"/>';
+    s+='<text x="24" y="'+(y(cap)+5)+'" text-anchor="end">'+cap+'</text><text x="24" y="'+(Y0+5)+'" text-anchor="end">0</text>';
+    for(let t=0;t<=T;t+=10) s+='<text x="'+x(t)+'" y="230" text-anchor="middle">'+t+' s</text>';
+    s+='<polyline class="cur" points="'+curva.map(p=>x(p[0]).toFixed(1)+','+y(p[1]).toFixed(1)).join(' ')+'"/>';
+    const apil={};
+    res.forEach(r=>{ const k=r.t.toFixed(1); const n=apil[k]=(apil[k]||0)+1; const fila=r.ok?0:1; s+='<rect class="'+(r.ok?'ok':'no')+'" x="'+(x(r.t)-1.5).toFixed(1)+'" y="'+(162+fila*20+Math.min(n-1,5)*0).toFixed(1)+'" width="3" height="14"/>'; });
+    s+='<text x="'+(X1+8)+'" y="175">200</text><text x="'+(X1+8)+'" y="195">429</text>';
+    $('#b18l2-svg').innerHTML=s;
+    const ok=res.filter(r=>r.ok).length, no=res.length-ok;
+    const mostrar=res.slice(0,24);
+    $('#b18l2-lista').innerHTML=mostrar.map((r,i)=>'<li class="'+(r.ok?'ok':'no')+'">#'+(i+1)+' t='+r.t.toFixed(1)+' s · '+(r.ok?'200':'429, Retry-After '+r.ra)+'</li>').join('')+(res.length>24?'<li>… y '+(res.length-24)+' más</li>':'');
+    const primero=res.find(r=>!r.ok);
+    let txt='<b>'+res.length+' peticiones: '+ok+' × 200 y '+no+' × 429.</b> ';
+    txt+='La capacidad deja pasar una ráfaga de hasta '+cap+'; la recarga sostiene '+(rec*60).toFixed(0)+' por minuto. ';
+    if(primero) txt+='El primer rechazo llega en t='+primero.t.toFixed(1)+' s con Retry-After '+primero.ra+': lo que falta para la próxima ficha.';
+    else txt+='Ninguna petición se rechazó: este tráfico cabe en la cubeta.';
+    $('#b18l2-out').innerHTML=txt;
+  }
+  $('#b18l2-cap').addEventListener('input',pintar);
+  $('#b18l2-rec').addEventListener('input',pintar);
+  $('#b18l2-pat').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return; patron=b.dataset.v; $('#b18l2-pat').querySelectorAll('button').forEach(z=>z.setAttribute('aria-pressed',z===b?'true':'false')); pintar();});
+  pintar();
+})();
+</script>
+</body>
+</html>

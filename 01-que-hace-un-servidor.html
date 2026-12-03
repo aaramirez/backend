@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Qué hace un servidor · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="que-hace-un-servidor">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 01 DE 25</span><h1>Qué hace un servidor</h1><p class="lede">Detrás de cada botón de una tienda en línea hay un programa que espera. No hace nada hasta que alguien le pregunta algo, y entonces contesta. Este capítulo abre ese programa: el proceso que escucha en un puerto, los bytes que llegan por el socket, cómo se convierten en una petición con su línea de inicio, sus cabeceras y su cuerpo, cómo se decide qué código la atiende y cómo vuelve la respuesta. Al final, Diego Paz escribe la versión cero del servicio de pedidos de Tienda Ejemplo, un servidor de 20 líneas que contesta GET /pedidos, y hace la lista de todo lo que le falta para llegar a producción.</p></header>
+<section><h2>Cliente y servidor: quién pregunta y quién contesta</h2><div class="prose"><p>Tienda Ejemplo vende por su web y por su app a diez ciudades de Latinoamérica. Diego Paz, el desarrollador que conoce la base de datos de la tienda mejor que nadie, recibe un encargo: construir el <b>servicio de pedidos y pagos</b>, el programa que guarda cada pedido, lo cobra y avisa a los demás sistemas. Este curso lo acompaña de principio a fin. Hoy empieza por lo más pequeño posible: un programa que, cuando alguien le pregunta por los pedidos, contesta con la lista. El primer pedido de la lista es el <b>59521</b> de Renata Ortiz, una clienta de Quito, que compró un reloj de pared y dos parlantes por 173,70 dólares.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en el mostrador de una farmacia de turno. El farmacéutico no sale a la calle a ofrecer remedios: se queda detrás del mostrador, con la puerta abierta, esperando. Llega alguien, pide algo con unas palabras que los dos entienden («¿tiene ibuprofeno de 400?»), el farmacéutico busca, contesta y vuelve a esperar. Quien llega es el cliente; el farmacéutico es el servidor; la puerta con su número en la calle es el puerto; y las palabras que los dos entienden son el protocolo.</p></div><div class="prose"><p>En software, un <b>cliente</b> (<i>client</i>) es el programa que inicia la conversación: pide algo. Un <b>servidor</b> (<i>server</i>) es el programa que espera peticiones y las contesta. La palabra «servidor» también se usa para la máquina donde corre ese programa, y conviene no mezclarlas: en este curso, salvo que se diga otra cosa, el servidor es el programa. Una misma computadora puede tener decenas de servidores corriendo a la vez, y un mismo programa puede ser servidor para unos y cliente para otros: el servicio de pedidos contesta a la web de la tienda, pero le pregunta a la pasarela de pagos si una tarjeta tiene fondos.</p><p>El <b>modelo cliente-servidor</b> (<i>client-server model</i>) tiene tres reglas que se cumplen casi siempre:</p><ul><li><b>El cliente empieza.</b> El servidor no llama a nadie: espera. Si el servidor necesita avisar algo por su cuenta, hace falta otro mecanismo (los <i>webhooks</i> y los WebSockets llegan en la parte 4 del curso).</li><li><b>Cada petición recibe una respuesta.</b> Aunque sea un error. Un cliente que no recibe nada no sabe si su petición llegó, y esa duda es el origen de muchos problemas que el curso resuelve más adelante, como el pago que se cobra dos veces.</li><li><b>Los dos hablan el mismo idioma.</b> Ese idioma es un <b>protocolo</b> (<i>protocol</i>), un acuerdo sobre qué se dice, en qué orden y con qué forma. En la web, el protocolo es <b>HTTP</b> (<i>Hypertext Transfer Protocol</i>, protocolo de transferencia de hipertexto), que el capítulo 2 recorre a fondo.</li></ul></div><figure class="fig fig-esquema" id="01-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:720px" role="img" aria-label="Los clientes del servicio de pedidos. A la izquierda, cuatro clientes: el navegador con la web de la tienda, la app en el celular, el servicio de envíos y curl en la terminal de Diego. Todos mandan peticiones HTTP al servicio de pedidos, en el centro, un proceso que escucha en el puerto 8000, y reciben su respuesta. A la derecha, lo que el servidor consulta: el archivo datos/tienda.json, que en capítulos siguientes será una base de datos. Abajo, la regla: los clientes preguntan, el servidor contesta, y nadie le habla al servidor sin pasar por HTTP.">
+<defs>
+<marker id="f01d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="120" y="26" class="t t-xs t-m" text-anchor="middle">CLIENTES (PREGUNTAN)</text>
+<rect x="20" y="40" width="200" height="54" rx="8" class="caja"/>
+<text x="120" y="63" class="t t-s t-b" text-anchor="middle">navegador</text>
+<text x="120" y="80" class="t t-s t-m" text-anchor="middle">la web de la tienda</text>
+<rect x="20" y="110" width="200" height="54" rx="8" class="caja"/>
+<text x="120" y="133" class="t t-s t-b" text-anchor="middle">app en el celular</text>
+<text x="120" y="150" class="t t-s t-m" text-anchor="middle">la misma tienda, otra pantalla</text>
+<rect x="20" y="180" width="200" height="54" rx="8" class="caja"/>
+<text x="120" y="203" class="t t-s t-b" text-anchor="middle">servicio de envíos</text>
+<text x="120" y="220" class="t t-s t-m" text-anchor="middle">otro programa, sin pantalla</text>
+<rect x="20" y="250" width="200" height="54" rx="8" class="caja"/>
+<text x="120" y="273" class="t t-s t-b t-mono" text-anchor="middle">curl</text>
+<text x="120" y="290" class="t t-s t-m" text-anchor="middle">la terminal de Diego</text>
+<path d="M220 67C280 67 290 140 336 150" class="ln" marker-end="url(#f01d1-a)"/>
+<path d="M220 137C280 137 300 160 336 165" class="ln" marker-end="url(#f01d1-a)"/>
+<path d="M220 207C280 207 300 190 336 185" class="ln" marker-end="url(#f01d1-a)"/>
+<path d="M220 277C280 277 290 210 336 200" class="ln" marker-end="url(#f01d1-a)"/>
+<text x="280" y="98" class="t t-xs k-apl" text-anchor="middle">PETICIÓN HTTP</text>
+<text x="455" y="26" class="t t-xs t-m" text-anchor="middle">SERVIDOR (CONTESTA)</text>
+<rect x="340" y="100" width="230" height="150" rx="10" class="c-apl"/>
+<text x="455" y="132" class="t t-b k-apl" text-anchor="middle">servicio de pedidos</text>
+<text x="455" y="156" class="t t-s" text-anchor="middle">un proceso que escucha</text>
+<text x="455" y="174" class="t t-s" text-anchor="middle">en el puerto 8000</text>
+<rect x="370" y="190" width="170" height="40" rx="6" class="caja"/>
+<text x="455" y="215" class="t t-s t-mono" text-anchor="middle">GET /pedidos</text>
+<path d="M455 250V300" class="ln ln-d"/>
+<text x="465" y="290" class="t t-s t-m">respuesta: 200 + JSON</text>
+<path d="M570 175H676" class="ln" marker-end="url(#f01d1-a)"/>
+<text x="623" y="166" class="t t-xs t-m" text-anchor="middle">LEE</text>
+<text x="770" y="26" class="t t-xs t-m" text-anchor="middle">DATOS</text>
+<rect x="680" y="130" width="200" height="90" rx="8" class="d-sis"/>
+<text x="780" y="160" class="t t-s t-b t-mono k-sis" text-anchor="middle">datos/tienda.json</text>
+<text x="780" y="180" class="t t-s" text-anchor="middle">pedido 59521 de Renata</text>
+<text x="780" y="198" class="t t-s t-m" text-anchor="middle">luego, una base de datos</text>
+<rect x="20" y="330" width="860" height="52" rx="8" class="caja"/>
+<text x="450" y="352" class="t t-s t-b" text-anchor="middle">Los clientes preguntan; el servidor contesta. El cliente siempre empieza.</text>
+<text x="450" y="370" class="t t-s t-m" text-anchor="middle">Al servidor le da igual quién pregunta: solo ve peticiones con la forma que dice HTTP.</text>
+</svg></div><figcaption><b>Los clientes del servicio de pedidos.</b> A la izquierda, cuatro clientes distintos: el navegador con la web de la tienda, la app en el celular, otro servicio de la tienda (el de envíos, que pregunta qué pedidos están pagados) y <code>curl</code> en la terminal de Diego. Todos le mandan una petición HTTP al mismo servidor, en el centro: el servicio de pedidos, un proceso que escucha en el puerto 8000. A la derecha, lo que el servidor consulta para contestar: el archivo <code>datos/tienda.json</code> (en capítulos siguientes, una base de datos). Abajo, la regla que une todo: los clientes preguntan, el servidor contesta, y nadie le habla al servidor sin pasar por HTTP.</figcaption></figure><div class="prose"><p>Fíjate en que los clientes de la figura son muy distintos entre sí: una persona con un navegador, una app, otro programa sin pantalla y un desarrollador con una terminal. Al servidor le da igual. Solo ve peticiones que llegan con la forma que dice el protocolo, y contesta a todas de la misma manera. Esa indiferencia es la gran virtud del modelo: el servicio de pedidos se escribe una vez y lo usan la web, la app y cualquier sistema que aparezca después. Por eso, cuando el servidor contesta datos en lugar de páginas, se dice que expone una <b>API</b> (<i>Application Programming Interface</i>, interfaz de programación de aplicaciones): un contrato para que otros programas lo usen. Este curso es, en buena parte, un curso sobre cómo diseñar ese contrato.</p></div></section>
+<section><h2>Proceso, puerto y <i>socket</i>: escuchar, aceptar y responder</h2><div class="prose"><p>Un servidor es, antes que nada, un <b>proceso</b> (<i>process</i>): un programa en ejecución, con su memoria y su identificador, que el sistema operativo administra. Lo que distingue a un proceso servidor de cualquier otro es que le pide al sistema operativo un <b>puerto</b> (<i>port</i>) y se queda escuchando ahí. Un puerto es un número de 0 a 65535 que, junto con la dirección IP de la máquina, dice a qué proceso le toca cada conexión que llega. Si la dirección IP es la dirección del edificio, el puerto es el número del departamento.</p><p>Algunos puertos tienen dueño por costumbre y por registro: el 80 es el de HTTP, el 443 el de HTTPS y el 5432 el de PostgreSQL. La IANA (<i>Internet Assigned Numbers Authority</i>, autoridad de números asignados de Internet) los divide en tres rangos: del 0 al 1023, los <b>puertos bien conocidos</b> (<i>well-known ports</i>), que en Linux, por defecto, solo puede abrir un administrador; del 1024 al 49151, los registrados; y del 49152 al 65535, los <b>efímeros</b> (<i>ephemeral ports</i>), que el sistema operativo le presta al lado cliente de cada conexión. Por eso el servicio de pedidos del curso escucha en el 8000: está por encima del 1023 y no hace falta ser administrador.</p><p>La pieza que une al proceso con la red es el <b>socket</b> (literalmente «enchufe»): un extremo de una conexión, que el programa usa como si fuera un archivo donde escribe y del que lee. La interfaz de <i>sockets</i> que usan casi todos los lenguajes viene de la versión 4.2 del Unix de Berkeley (4.2BSD), de 1983, y por eso se la llama <i>sockets</i> de Berkeley. Un servidor la usa en cinco pasos, siempre los mismos:</p><ol class="steps"><li><span><b>Crear</b> el socket y <b>asociarlo</b> a un puerto (<code>bind</code>): «quiero el 8000». Si otro proceso ya lo tiene, el sistema dice que no («<i>address already in use</i>»).</span></li><li><span><b>Escuchar</b> (<code>listen</code>): «acepto conexiones en este puerto». Desde ese momento, el sistema operativo encola las conexiones que lleguen, aunque el programa todavía no las atienda.</span></li><li><span><b>Aceptar</b> (<code>accept</code>): tomar la siguiente conexión de la cola. Si no hay ninguna, el programa se queda detenido en esta línea, esperando. Cada conexión aceptada es un socket nuevo, solo para ese cliente.</span></li><li><span><b>Leer y escribir</b>: recibir los bytes de la petición (<code>recv</code>) y mandar los de la respuesta (<code>send</code>).</span></li><li><span><b>Cerrar</b> la conexión, y volver al paso 3.</span></li></ol></div><figure class="fig fig-flujo" id="01-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:740px" role="img" aria-label="La vida de una conexión, paso a paso. Dos participantes: el cliente curl a la izquierda y el servidor a la derecha, con el tiempo hacia abajo. Uno, el servidor hace bind al puerto 8000. Dos, listen. Tres, accept se queda esperando. Cuatro, el cliente hace connect; el sistema operativo hace por debajo el saludo de tres mensajes de TCP y accept devuelve un socket nuevo solo para ese cliente. Cinco, el cliente manda los bytes de la petición. Seis, el servidor los lee, decide y manda los bytes de la respuesta. Siete, los dos cierran la conexión y el servidor vuelve a accept. Nota: mientras espera en accept, el proceso no consume CPU.">
+<defs>
+<marker id="f01d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f01d2-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-apl)"/></marker>
+</defs>
+<rect x="60" y="14" width="180" height="44" rx="8" class="caja"/>
+<text x="150" y="34" class="t t-s t-b" text-anchor="middle">cliente</text>
+<text x="150" y="50" class="t t-xs t-m" text-anchor="middle">CURL</text>
+<rect x="420" y="14" width="180" height="44" rx="8" class="c-apl"/>
+<text x="510" y="34" class="t t-s t-b k-apl" text-anchor="middle">servidor</text>
+<text x="510" y="50" class="t t-xs t-m" text-anchor="middle">SERVICIO DE PEDIDOS</text>
+<path d="M150 58V470" class="vida"/>
+<path d="M510 58V470" class="vida"/>
+<text x="522" y="88" class="t t-s">① <tspan class="t-mono">bind(("127.0.0.1", 8000))</tspan></text>
+<text x="522" y="112" class="t t-s">② <tspan class="t-mono">listen()</tspan></text>
+<text x="522" y="136" class="t t-s">③ <tspan class="t-mono">accept()</tspan></text>
+<rect x="503" y="144" width="14" height="70" rx="3" class="caja"/>
+<text x="525" y="182" class="t t-s t-m">esperando…</text>
+<rect x="150" y="190" width="360" height="46" rx="4" class="caja apagado"/>
+<path d="M150 198H506" class="ln" marker-end="url(#f01d2-a)"/>
+<text x="160" y="193" class="t t-s">④ connect()</text>
+<text x="330" y="216" class="t t-xs t-m" text-anchor="middle">TCP: SALUDO DE TRES MENSAJES</text>
+<path d="M510 228H154" class="ln" marker-end="url(#f01d2-a)"/>
+<text x="522" y="232" class="t t-s">socket nuevo</text>
+<path d="M150 276H506" class="ln s-apl" style="stroke-width:2" marker-end="url(#f01d2-p)"/>
+<text x="160" y="270" class="t t-s">⑤ <tspan class="t-mono">GET /pedidos HTTP/1.1 …</tspan></text>
+<rect x="503" y="284" width="14" height="46" rx="3" class="c-apl"/>
+<text x="525" y="304" class="t t-s">lee los bytes,</text>
+<text x="525" y="320" class="t t-s">enruta, prepara</text>
+<path d="M510 352H154" class="ln s-apl" style="stroke-width:2" marker-end="url(#f01d2-p)"/>
+<text x="500" y="346" class="t t-s" text-anchor="end">⑥ <tspan class="t-mono">HTTP/1.0 200 OK … {"data": …}</tspan></text>
+<path d="M150 396H506" class="ln ln-d"/>
+<text x="330" y="390" class="t t-s" text-anchor="middle">⑦ close() en los dos lados</text>
+<text x="522" y="430" class="t t-s">③ <tspan class="t-mono">accept()</tspan> otra vez</text>
+<rect x="690" y="90" width="190" height="118" rx="8" class="caja"/>
+<text x="704" y="114" class="t t-s t-b">Entre ③ y ④</text>
+<text x="704" y="134" class="t t-s">el proceso no usa CPU:</text>
+<text x="704" y="152" class="t t-s">el sistema operativo lo</text>
+<text x="704" y="170" class="t t-s">despierta cuando llega</text>
+<text x="704" y="188" class="t t-s">una conexión.</text>
+<rect x="690" y="262" width="190" height="100" rx="8" class="caja"/>
+<text x="704" y="286" class="t t-s t-b">Un socket por conexión</text>
+<text x="704" y="306" class="t t-s">El de ① ② ③ solo escucha.</text>
+<text x="704" y="324" class="t t-s">Cada accept() crea otro,</text>
+<text x="704" y="342" class="t t-s">solo para ese cliente.</text>
+<text x="20" y="492" class="t t-s t-m">De uno en uno: mientras el servidor está entre ⑤ y ⑦ con un cliente, el siguiente espera en la cola de listen().</text>
+</svg></div><figcaption><b>La vida de una conexión, paso a paso.</b> Dos participantes, el cliente (<code>curl</code>) a la izquierda y el servidor a la derecha, con el tiempo hacia abajo. Del lado del servidor, antes de que llegue nadie: ① <code>bind(8000)</code> y ② <code>listen()</code>; después, ③ <code>accept()</code> se queda esperando (la barra punteada). ④ El cliente se conecta con <code>connect()</code>: el sistema operativo hace por debajo el saludo de tres mensajes de TCP, que se ve como una franja gris, y <code>accept()</code> devuelve un socket nuevo solo para ese cliente. ⑤ El cliente manda los bytes de la petición. ⑥ El servidor los lee, decide la respuesta y manda sus bytes. ⑦ Los dos cierran la conexión, y el servidor vuelve a <code>accept()</code>. A la derecha, una nota: entre ③ y ④ el proceso no consume CPU, solo espera.</figcaption></figure><div class="prose"><p>El saludo de la franja gris pertenece a <b>TCP</b> (<i>Transmission Control Protocol</i>, protocolo de control de transmisión), el protocolo que entrega los bytes en orden y sin pérdidas entre las dos máquinas. El programa no lo ve: para él, <code>connect</code> y <code>accept</code> simplemente terminan. Cómo funciona TCP por dentro, con sus ventanas y retransmisiones, está en el <a href="https://aaramirez.github.io/telco/07-transporte.html" target="_blank" rel="noopener">curso del telco, capítulo 7</a> y en <a href="https://aaramirez.github.io/redes-de-computadoras/temario.html" target="_blank" rel="noopener">Redes de computadoras</a>. Lo mismo con los procesos y su memoria: qué es un proceso para el sistema operativo y cómo reparte la CPU se explica en <a href="https://aaramirez.github.io/sistemas-operativos/temario.html" target="_blank" rel="noopener">Sistemas operativos</a>. Aquí basta con la idea de que hay un proceso, un puerto y un socket por conexión.</p><p>Mira el paso 3 con atención. En el bucle más simple, el servidor acepta una conexión, la atiende completa y recién entonces vuelve a aceptar la siguiente. Si atender a un cliente toma un segundo (porque la base de datos tarda), el segundo cliente espera ese segundo en la cola sin que nadie lo atienda, y el tercero espera dos. Un servidor así atiende <b>de uno en uno</b>. Funciona, pero no escala. El laboratorio lo muestra con dos clientes, y el capítulo 3 dedica todo su espacio a las maneras de atender a muchos a la vez: procesos, hilos, event loop, corrutinas y actores.</p></div><div class="lab" id="01-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Dos clientes a la vez contra un servidor que atiende de uno en uno</h3></div><p class="hint">Elige cuántos clientes llegan juntos y cuánto tarda el servidor en atender a cada uno, y mira la línea de tiempo: cuándo acepta a cada cliente, cuánto espera cada uno en la cola y cuándo recibe su respuesta. Después cambia el servidor a «un hilo por conexión» y compara. Los tiempos son simulados; los del proyecto, medidos, salen casi iguales.</p><style>
+[id="01-lab-2"] .l1b-filas{display:grid;gap:8px}
+[id="01-lab-2"] .l1b-fila{display:grid;grid-template-columns:72px minmax(0,1fr) 64px;gap:8px;align-items:center;font:500 .82rem var(--f-display)}
+[id="01-lab-2"] .l1b-pista{position:relative;height:22px;background:var(--paper);border:1px solid var(--line);border-radius:5px;overflow:hidden}
+[id="01-lab-2"] .l1b-pista i{position:absolute;top:0;bottom:0;display:block}
+[id="01-lab-2"] .l1b-pista i.cola{background:repeating-linear-gradient(45deg,var(--warm-soft),var(--warm-soft) 5px,transparent 5px,transparent 10px);border-right:1px solid var(--warm)}
+[id="01-lab-2"] .l1b-pista i.atiende{background:var(--accent)}
+[id="01-lab-2"] .l1b-fila output{font-family:var(--f-mono);text-align:right;font-variant-numeric:tabular-nums}
+[id="01-lab-2"] .l1b-eje{display:grid;grid-template-columns:72px minmax(0,1fr) 64px;gap:8px;font:400 .72rem var(--f-mono);color:var(--muted)}
+[id="01-lab-2"] .l1b-eje div{display:flex;justify-content:space-between}
+[id="01-lab-2"] .l1b-sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px}
+[id="01-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="btns" role="group" aria-label="Cómo atiende el servidor">
+  <button type="button" id="l1b-uno" aria-pressed="true">De uno en uno (HTTPServer)</button>
+  <button type="button" id="l1b-hilos" aria-pressed="false">Un hilo por conexión (ThreadingHTTPServer)</button>
+</div>
+<div class="ctls">
+  <label class="ctl">Clientes que llegan juntos <output id="l1b-n-o">2</output>
+    <input type="range" id="l1b-n" min="1" max="5" step="1" value="2"></label>
+  <label class="ctl">Tiempo de atención de cada uno <output id="l1b-t-o">1,0 s</output>
+    <input type="range" id="l1b-t" min="0.2" max="2" step="0.1" value="1"></label>
+</div>
+<div class="legend"><span><i class="l1b-sw" style="background:var(--warm-soft);border:1px solid var(--warm)"></i>espera en la cola de listen()</span><span><i class="l1b-sw" style="background:var(--accent)"></i>el servidor lo atiende</span></div>
+<div class="l1b-filas" id="l1b-filas"></div>
+<div class="l1b-eje" aria-hidden="true"><span></span><div id="l1b-eje"></div><span></span></div>
+<div class="readout texto" id="l1b-out" aria-live="polite"></div></div><div class="prose"><p>El proyecto del curso trae esa misma comparación medida de verdad: <code>dos_clientes.py</code> levanta un servidor que tarda un segundo en cada petición, lanza dos clientes al mismo tiempo y mide cuándo recibe su respuesta cada uno. En la máquina del autor, con el servidor de uno en uno, el primero la recibe a los 1,05 segundos y el segundo a los 2,06; con un hilo por conexión, los dos a los 1,00. El comando está en el <code>README.md</code> de la carpeta del capítulo.</p></div></section>
+<section><h2>De los bytes a la petición: leer la línea de inicio, las cabeceras y el cuerpo</h2><div class="prose"><p>Por el socket no llegan «peticiones»: llegan <b>bytes</b>. Que esos bytes formen una petición es un acuerdo, y HTTP/1.1 lo define en el <a href="https://www.rfc-editor.org/rfc/rfc9112" target="_blank" rel="noopener">RFC 9112</a>, de 2022: la petición es texto, dividido en líneas que terminan con dos caracteres, un retorno de carro y un salto de línea (en los lenguajes de programación, <code>\r\n</code>), y tiene cuatro partes en un orden fijo.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">GET /pedidos/59521 HTTP/1.1\r\n         ← línea de inicio: método, ruta, versión</span>
+<span class="ln">Host: 127.0.0.1:8000\r\n                ← cabeceras: nombre, dos puntos, valor</span>
+<span class="ln">Accept: application/json\r\n</span>
+<span class="ln">\r\n                                    ← línea vacía: se acabaron las cabeceras</span>
+<span class="ln">                                        ← cuerpo: vacío en un GET</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La <b>línea de inicio</b> (<i>start line</i> o <i>request line</i>) tiene tres palabras separadas por un espacio: el <b>método</b> (<i>method</i>), que dice qué se quiere hacer (<code>GET</code> es «dame»), la <b>ruta</b> (<i>path</i> o <i>request target</i>), que dice sobre qué recurso, y la versión del protocolo. Después vienen las <b>cabeceras</b> (<i>headers</i>), una por línea, con la forma <code>Nombre: valor</code>, que agregan detalles: a qué servidor va dirigida la petición (<code>Host</code>), en qué formato se quiere la respuesta (<code>Accept</code>), cuántos bytes trae el cuerpo (<code>Content-Length</code>). Una <b>línea vacía</b> marca el fin de las cabeceras, y después de ella viene el <b>cuerpo</b> (<i>body</i>), que puede estar vacío (un <code>GET</code>) o traer datos (el pedido nuevo en un <code>POST</code>). La respuesta tiene la misma forma, con una <b>línea de estado</b> (<i>status line</i>) en lugar de la línea de inicio: <code>HTTP/1.1 200 OK</code>.</p></div><figure class="fig fig-esquema" id="01-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="La petición y la respuesta, crudas. A la izquierda, la petición GET /pedidos/59521 que manda el cliente; a la derecha, la respuesta del servidor. Cada una tiene cuatro partes encerradas en recuadros de color: la línea de inicio o de estado, las cabeceras, la línea vacía y el cuerpo. En la petición el cuerpo está vacío; en la respuesta es el JSON del pedido 59521 con su total de 173,70 dólares. Cada línea termina en barra r barra n. Entre las dos columnas, una flecha: por el mismo socket, en sentido contrario. Abajo, la regla: el servidor sabe dónde termina el cuerpo porque Content-Length le dice cuántos bytes leer.">
+<defs>
+<marker id="f01d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m">LA PETICIÓN (DEL CLIENTE)</text>
+<rect x="20" y="36" width="380" height="34" rx="6" class="c-apl"/>
+<text x="30" y="58" class="t t-s t-mono">GET /pedidos/59521 HTTP/1.1<tspan class="t-m">\r\n</tspan></text>
+<text x="395" y="58" class="t t-xs k-apl" text-anchor="end">LÍNEA DE INICIO</text>
+<rect x="20" y="78" width="380" height="54" rx="6" class="c-tra"/>
+<text x="30" y="99" class="t t-s t-mono">Host: 127.0.0.1:8000<tspan class="t-m">\r\n</tspan></text>
+<text x="30" y="119" class="t t-s t-mono">Accept: application/json<tspan class="t-m">\r\n</tspan></text>
+<text x="395" y="99" class="t t-xs k-tra" text-anchor="end">CABECERAS</text>
+<rect x="20" y="140" width="380" height="30" rx="6" class="caja"/>
+<text x="30" y="160" class="t t-s t-mono t-m">\r\n</text>
+<text x="395" y="160" class="t t-xs t-m" text-anchor="end">LÍNEA VACÍA</text>
+<rect x="20" y="178" width="380" height="34" rx="6" class="c-enl" style="stroke-dasharray:4 4"/>
+<text x="30" y="200" class="t t-s t-m">(vacío: un GET no trae cuerpo)</text>
+<text x="395" y="200" class="t t-xs k-enl" text-anchor="end">CUERPO</text>
+<path d="M410 120H460" class="ln" marker-end="url(#f01d3-a)"/>
+<path d="M460 300H410" class="ln" marker-end="url(#f01d3-a)"/>
+<text x="435" y="214" class="t t-xs t-m" text-anchor="middle">MISMO</text>
+<text x="435" y="228" class="t t-xs t-m" text-anchor="middle">SOCKET</text>
+<text x="470" y="24" class="t t-xs t-m">LA RESPUESTA (DEL SERVIDOR)</text>
+<rect x="470" y="36" width="410" height="34" rx="6" class="c-apl"/>
+<text x="480" y="58" class="t t-s t-mono">HTTP/1.1 200 OK<tspan class="t-m">\r\n</tspan></text>
+<text x="875" y="58" class="t t-xs k-apl" text-anchor="end">LÍNEA DE ESTADO</text>
+<rect x="470" y="78" width="410" height="94" rx="6" class="c-tra"/>
+<text x="480" y="99" class="t t-s t-mono">Content-Type: application/json; …<tspan class="t-m">\r\n</tspan></text>
+<text x="480" y="119" class="t t-s t-mono">Content-Length: 323<tspan class="t-m">\r\n</tspan></text>
+<text x="480" y="139" class="t t-s t-mono">Connection: close<tspan class="t-m">\r\n</tspan></text>
+<text x="875" y="160" class="t t-xs k-tra" text-anchor="end">CABECERAS</text>
+<rect x="470" y="180" width="410" height="30" rx="6" class="caja"/>
+<text x="480" y="200" class="t t-s t-mono t-m">\r\n</text>
+<text x="875" y="200" class="t t-xs t-m" text-anchor="end">LÍNEA VACÍA</text>
+<rect x="470" y="218" width="410" height="132" rx="6" class="c-enl"/>
+<text x="480" y="240" class="t t-s t-mono">{"data": {"pedidoId": 59521,</text>
+<text x="480" y="258" class="t t-s t-mono">  "clienteId": 1042,</text>
+<text x="480" y="276" class="t t-s t-mono">  "estado": "entregado", …</text>
+<text x="480" y="294" class="t t-s t-mono">  "total": {"monto": "173.70",</text>
+<text x="480" y="312" class="t t-s t-mono">            "moneda": "USD"}}}</text>
+<text x="875" y="340" class="t t-xs k-enl" text-anchor="end">CUERPO: 323 BYTES</text>
+<rect x="20" y="372" width="860" height="46" rx="8" class="caja"/>
+<text x="450" y="392" class="t t-s t-b" text-anchor="middle">Las cabeceras terminan en la primera línea vacía (\r\n\r\n).</text>
+<text x="450" y="409" class="t t-s t-m" text-anchor="middle">El cuerpo termina cuando se leyeron los bytes que anunció Content-Length.</text>
+</svg></div><figcaption><b>La petición y la respuesta, crudas.</b> Dos columnas de texto monoespaciado. A la izquierda, la petición <code>GET /pedidos/59521</code> que manda el cliente; a la derecha, la respuesta del servidor. En cada una, las cuatro partes están encerradas en un recuadro de color con su nombre: la línea de inicio (o de estado), las cabeceras, la línea vacía y el cuerpo, que en la respuesta es el JSON del pedido 59521 con su total de 173,70 dólares. Al final de cada línea aparece <code>\r\n</code> en gris. Entre las dos columnas, una flecha que dice «por el mismo socket, en sentido contrario». Abajo, una regla: el servidor sabe dónde termina el cuerpo porque <code>Content-Length</code> le dijo cuántos bytes leer.</figcaption></figure><div class="prose"><p>Leer una petición es, entonces, un pequeño trabajo de <b>análisis</b> (<i>parsing</i>): buscar la primera línea vacía, partir lo de arriba en líneas, separar la primera en tres palabras, separar las demás en nombre y valor, y leer del cuerpo tantos bytes como diga <code>Content-Length</code>. El archivo <code>http_crudo.py</code> del proyecto lo hace en unas 20 líneas, sin ninguna biblioteca de HTTP:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def parsear(datos: bytes) -&gt; Peticion:</span>
+<span class="ln">    cabeza, separador, cuerpo = datos.partition(b"\r\n\r\n")</span>
+<span class="ln">    if not separador:</span>
+<span class="ln">        raise PeticionInvalida("falta la línea vacía que cierra las cabeceras")</span>
+<span class="ln">    lineas = cabeza.decode("iso-8859-1").split("\r\n")</span>
+<span class="ln">    partes = lineas[0].split(" ")</span>
+<span class="ln">    if len(partes) != 3 or not partes[2].startswith("HTTP/"):</span>
+<span class="ln">        raise PeticionInvalida(f"línea de inicio inválida: {lineas[0]!r}")</span>
+<span class="ln">    metodo, ruta, version = partes</span>
+<span class="ln">    cabeceras = {}</span>
+<span class="ln">    for linea in lineas[1:]:</span>
+<span class="ln">        nombre, dos_puntos, valor = linea.partition(":")</span>
+<span class="ln">        if not dos_puntos:</span>
+<span class="ln">            raise PeticionInvalida(f"cabecera inválida: {linea!r}")</span>
+<span class="ln">        cabeceras[nombre.strip().lower()] = valor.strip()</span>
+<span class="ln">    largo = int(cabeceras.get("content-length", "0"))</span>
+<span class="ln">    return Peticion(metodo, ruta, version, cabeceras, cuerpo[:largo])</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Tres detalles de ese código enseñan cosas del protocolo. Los nombres de las cabeceras se guardan en minúsculas porque HTTP dice que no distinguen mayúsculas: <code>Accept</code>, <code>accept</code> y <code>ACCEPT</code> son la misma cabecera. Las cabeceras se decodifican como ISO-8859-1 y no como UTF-8, porque así lo fijó la historia del protocolo; el cuerpo, en cambio, puede venir en cualquier codificación, y la dice la cabecera <code>Content-Type</code>. Y cualquier cosa que no tenga la forma esperada termina en <code>PeticionInvalida</code>, que el servidor convierte en una respuesta <code>400 Bad Request</code>. Lo que llega por la red viene de afuera, y lo de afuera siempre puede venir mal, por error o a propósito.</p><p>Este analizador es didáctico y deja afuera casos reales: cabeceras repetidas, cuerpos que llegan en trozos sin <code>Content-Length</code> (la <b>codificación por trozos</b>, <i>chunked transfer encoding</i>), conexiones que quedan abiertas para varias peticiones, límites de tamaño para que nadie mande un gigabyte de cabeceras. Por eso nadie escribe su propio analizador de HTTP para producción: lo hacen los servidores web y los frameworks, probados contra millones de peticiones raras. Escribirlo una vez, eso sí, es la mejor manera de entender qué hacen ellos por ti.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Habla HTTP a mano con un socket</h3></div><p>Vas a descargar el proyecto del curso, levantar el servidor que trabaja directo sobre el socket y mandarle peticiones escritas a mano, viendo cada <code>\r\n</code>. Necesitas Python 3.11 o más nuevo. En una primera terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap01_que_hace_un_servidor.socket_crudo</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap01_que_hace_un_servidor.socket_crudo</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Abre una segunda terminal, entra a la carpeta <code>pedidos-ejemplo</code>, activa el entorno virtual como en la primera y escribe:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap01_que_hace_un_servidor.cliente_crudo GET /pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap01_que_hace_un_servidor.cliente_crudo DELETE /pedidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap01_que_hace_un_servidor.cliente_crudo GET "/pedidos de Renata"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la salida de cada comando, separa las cuatro partes de lo enviado y de lo recibido: la línea de inicio, las cabeceras, la línea vacía y el cuerpo.</span></li><li><span>Compara el <code>Content-Length</code> de la primera respuesta con el tamaño del JSON.</span></li><li><span>Mira lo que imprime la primera terminal después de cada petición.</span></li><li><span>Detén el servidor con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> la primera respuesta es <code>HTTP/1.1 200 OK</code> con <code>Content-Length: 323</code>, exactamente los bytes del JSON del pedido 59521. La segunda es <code>405 Method Not Allowed</code> con la cabecera <code>Allow: GET</code>: la ruta existe, pero no con ese método. La tercera es <code>400 Bad Request</code> con el código <code>peticion-invalida</code>: los espacios de la ruta dejaron la línea de inicio con cinco palabras en lugar de tres, y el analizador la rechazó (por eso, en una URL, el espacio se escribe <code>%20</code>). La primera terminal muestra una línea por conexión, con un puerto de cliente distinto cada vez: son los puertos efímeros. Si usas Git Bash en Windows en lugar de PowerShell, antepón <code>MSYS_NO_PATHCONV=1</code> a cada comando, o Git Bash convertirá <code>/pedidos</code> en una ruta de archivo.</p></div></section>
+<section><h2>Enrutar: qué código atiende cada ruta y método</h2><div class="prose"><p>Con la petición ya convertida en datos, el servidor tiene que decidir qué código la atiende. Esa decisión se llama <b>enrutamiento</b> (<i>routing</i>), y la pieza que la toma, <b>enrutador</b> (<i>router</i>). La idea es una tabla con dos columnas de entrada, el método y la ruta, y una de salida, la función que atiende esa combinación, a la que se llama <b>manejador</b> (<i>handler</i>). El servicio de pedidos de este capítulo tiene dos filas:</p><div class="tbl"><table><thead><tr><th>Método</th><th>Ruta</th><th>Manejador</th><th>Qué devuelve</th></tr></thead><tbody><tr><td><code>GET</code></td><td><code>/pedidos</code></td><td><code>listar_pedidos()</code></td><td>la lista de pedidos</td></tr><tr><td><code>GET</code></td><td><code>/pedidos/{pedidoId}</code></td><td><code>ver_pedido(pedidoId)</code></td><td>un pedido, o 404 si no existe</td></tr></tbody></table></div><p>La segunda fila tiene un <b>parámetro de ruta</b> (<i>path parameter</i>): <code>{pedidoId}</code> coincide con cualquier valor en esa posición, y el enrutador se lo pasa al manejador. Así, <code>/pedidos/59521</code> llama a <code>ver_pedido("59521")</code>. Cuando ninguna fila coincide, hay dos respuestas posibles, y la diferencia importa. Si <b>la ruta no existe</b>, la respuesta es <code>404 Not Found</code>. Si la ruta existe pero <b>no con ese método</b> (un <code>DELETE /pedidos</code>, por ejemplo), la respuesta correcta es <code>405 Method Not Allowed</code>, con una cabecera <code>Allow</code> que dice qué métodos sí acepta. Un cliente bien hecho lee esa cabecera; uno que recibe 404 cree que se equivocó de dirección.</p></div><figure class="fig fig-flujo" id="01-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:740px" role="img" aria-label="Cómo decide el enrutador. Una petición entra por la izquierda con su método y su ruta. Primera pregunta: alguna fila de la tabla tiene esta ruta. Si no, 404 Not Found con el código ruta-no-encontrada. Si sí, segunda pregunta: con este método. Si no, 405 Method Not Allowed con la cabecera Allow: GET. Si sí, la petición llega al manejador, que recibe los parámetros de la ruta, por ejemplo pedidoId igual a 59521, y devuelve un estado y un cuerpo. A la derecha, la tabla de rutas del servicio con sus dos filas: GET /pedidos con listar_pedidos y GET /pedidos/{pedidoId} con ver_pedido. Nota: el manejador no sabe nada de sockets ni de bytes.">
+<defs>
+<marker id="f01d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f01d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f01d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+</defs>
+<rect x="20" y="70" width="140" height="60" rx="8" class="c-apl"/>
+<text x="90" y="94" class="t t-s t-b k-apl" text-anchor="middle">petición</text>
+<text x="90" y="114" class="t t-s t-mono" text-anchor="middle">método + ruta</text>
+<path d="M160 100H196" class="ln" marker-end="url(#f01d4-a)"/>
+<path d="M270 52L340 100L270 148L200 100Z" class="caja"/>
+<text x="270" y="96" class="t t-s t-b" text-anchor="middle">¿la ruta</text>
+<text x="270" y="112" class="t t-s t-b" text-anchor="middle">existe?</text>
+<path d="M340 100H386" class="ln" style="stroke:var(--good)" marker-end="url(#f01d4-g)"/>
+<text x="352" y="92" class="t t-xs" style="fill:var(--good)">SÍ</text>
+<path d="M460 52L530 100L460 148L390 100Z" class="caja"/>
+<text x="460" y="96" class="t t-s t-b" text-anchor="middle">¿con este</text>
+<text x="460" y="112" class="t t-s t-b" text-anchor="middle">método?</text>
+<path d="M530 100H576" class="ln" style="stroke:var(--good)" marker-end="url(#f01d4-g)"/>
+<text x="542" y="92" class="t t-xs" style="fill:var(--good)">SÍ</text>
+<rect x="580" y="62" width="300" height="76" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="596" y="86" class="t t-s t-b">manejador</text>
+<text x="596" y="106" class="t t-s t-mono">ver_pedido(pedidoId="59521")</text>
+<text x="596" y="126" class="t t-s">devuelve (200, {"data": …})</text>
+<path d="M270 148V200" class="ln" style="stroke:var(--warm)" marker-end="url(#f01d4-w)"/>
+<text x="280" y="180" class="t t-xs" style="fill:var(--warm)">NO</text>
+<rect x="170" y="204" width="200" height="62" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+<text x="270" y="228" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">404 Not Found</text>
+<text x="270" y="248" class="t t-s t-mono" text-anchor="middle">ruta-no-encontrada</text>
+<path d="M460 148V200" class="ln" style="stroke:var(--warm)" marker-end="url(#f01d4-w)"/>
+<text x="470" y="180" class="t t-xs" style="fill:var(--warm)">NO</text>
+<rect x="380" y="204" width="200" height="62" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+<text x="480" y="228" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">405 Not Allowed</text>
+<text x="480" y="248" class="t t-s t-mono" text-anchor="middle">Allow: GET</text>
+<rect x="600" y="170" width="280" height="110" rx="8" class="d-sis"/>
+<text x="614" y="192" class="t t-xs k-sis">TABLA DE RUTAS</text>
+<text x="614" y="216" class="t t-s t-mono">GET /pedidos</text>
+<text x="614" y="232" class="t t-s t-mono t-m">  → listar_pedidos()</text>
+<text x="614" y="254" class="t t-s t-mono">GET /pedidos/{pedidoId}</text>
+<text x="614" y="270" class="t t-s t-mono t-m">  → ver_pedido(pedidoId)</text>
+<rect x="20" y="304" width="860" height="96" rx="8" class="caja"/>
+<text x="36" y="328" class="t t-s t-b">Ejemplos con esta tabla</text>
+<text x="36" y="348" class="t t-s t-mono">GET /pedidos/59521 → 200</text><text x="330" y="348" class="t t-s t-mono">GET /pedidos/1 → 404 (el manejador no lo encuentra)</text>
+<text x="36" y="366" class="t t-s t-mono">GET /productos → 404</text><text x="330" y="366" class="t t-s t-mono">DELETE /pedidos → 405 con Allow: GET</text>
+<text x="36" y="388" class="t t-s t-m">El manejador no sabe nada de sockets ni de bytes: recibe datos y devuelve datos.</text>
+</svg></div><figcaption><b>Cómo decide el enrutador.</b> Una petición entra por la izquierda con su método y su ruta. Primera pregunta, en un rombo: «¿alguna fila de la tabla tiene esta ruta?». Si no, la flecha baja a una caja naranja: <code>404 Not Found</code>, código <code>ruta-no-encontrada</code>. Si sí, segunda pregunta: «¿con este método?». Si no, otra caja naranja: <code>405 Method Not Allowed</code> con <code>Allow: GET</code>. Si sí, la flecha verde llega al manejador, que recibe los parámetros de la ruta (<code>pedidoId = "59521"</code>) y devuelve un estado y un cuerpo. A la derecha, la tabla de rutas del servicio con sus dos filas, y una nota: el manejador no sabe nada de sockets ni de bytes; solo recibe datos y devuelve datos.</figcaption></figure><div class="prose"><p>La nota de la figura es la idea más importante de la sección. En el proyecto, los manejadores viven en <code>pedidos.py</code> y no importan nada de HTTP: reciben un <code>pedidoId</code> y devuelven una tupla con el estado y un diccionario. El enrutador (<code>enrutador.py</code>) no sabe qué hace cada manejador. Y el socket (<code>socket_crudo.py</code>) no sabe de rutas: lee bytes, se los pasa al analizador, le pregunta al enrutador y escribe la respuesta. Tres piezas que se pueden cambiar por separado: mañana el socket se reemplaza por un framework y los manejadores ni se enteran.</p><p>Esa separación tiene una forma que se repite en todos los frameworks del servidor, en todos los lenguajes. Flask y FastAPI la escriben con decoradores (<code>@app.get("/pedidos/{pedido_id}")</code>), Express con llamadas (<code>app.get("/pedidos/:pedidoId", manejador)</code>), Spring Boot con anotaciones (<code>@GetMapping("/pedidos/{pedidoId}")</code>) y ASP.NET Core con <code>app.MapGet</code>. Cambia la sintaxis; la tabla es la misma. El capítulo 8 recorre esos frameworks con el mismo endpoint en cada uno.</p></div></section>
+<section><h2>El servicio de pedidos, versión cero: <code>GET /pedidos</code> en 20 líneas</h2><div class="prose"><p>Escribir el socket, el analizador y la respuesta a mano sirvió para ver qué pasa por dentro. Para la versión cero del servicio, Diego usa lo que trae Python: el módulo <code>http.server</code> de la biblioteca estándar, que ya sabe aceptar conexiones, leer la petición y escribir la línea de estado y las cabeceras. A él solo le toca decir qué hacer con cada <code>GET</code>. Son 20 líneas sin contar las importaciones:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">TIENDA = json.loads((Path(__file__).parent.parent / "datos" / "tienda.json").read_text("utf-8"))</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def total(pedido):  # el dinero se suma en Decimal, nunca en float</span>
+<span class="ln">    suma = sum(Decimal(str(ln["precioUnitario"])) * ln["cantidad"] for ln in pedido["lineas"])</span>
+<span class="ln">    return {"monto": f"{suma:.2f}", "moneda": TIENDA["moneda"]}</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Manejador(BaseHTTPRequestHandler):</span>
+<span class="ln">    def do_GET(self):</span>
+<span class="ln">        if self.path != "/pedidos":</span>
+<span class="ln">            error = {"codigo": "ruta-no-encontrada", "mensaje": f"No existe la ruta {self.path}."}</span>
+<span class="ln">            return self.responder(404, {"error": error, "traceId": secrets.token_hex(8)})</span>
+<span class="ln">        self.responder(200, {"data": [{**p, "total": total(p)} for p in TIENDA["pedidos"]]})</span>
+<span class="ln"></span>
+<span class="ln">    def responder(self, estado, cuerpo):</span>
+<span class="ln">        datos = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")</span>
+<span class="ln">        self.send_response(estado)</span>
+<span class="ln">        self.send_header("Content-Type", "application/json; charset=utf-8")</span>
+<span class="ln">        self.send_header("Content-Length", str(len(datos)))</span>
+<span class="ln">        self.end_headers()</span>
+<span class="ln">        self.wfile.write(datos)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == "__main__":</span>
+<span class="ln">    puerto = int(os.environ.get("PUERTO", "8000"))</span>
+<span class="ln">    print(f"Escuchando en http://127.0.0.1:{puerto}/pedidos (Ctrl+C para detener)")</span>
+<span class="ln">    HTTPServer(("127.0.0.1", puerto), Manejador).serve_forever()</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 28 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada pieza de las secciones anteriores está ahí, escondida o a la vista. <code>HTTPServer(("127.0.0.1", puerto), ...)</code> hace el <code>bind</code> y el <code>listen</code>, y <code>serve_forever()</code> es el bucle de <code>accept</code>. <code>BaseHTTPRequestHandler</code> analiza la petición y llama a un método según el verbo: <code>do_GET</code> para <code>GET</code>. El <code>if</code> sobre <code>self.path</code> es el enrutador más pequeño posible, con una sola fila. Y <code>responder()</code> arma la respuesta con su estado, sus dos cabeceras y su cuerpo. La dirección <code>127.0.0.1</code> es la de la propia máquina (<i>localhost</i>): el servidor solo acepta conexiones que vienen de tu computadora, que es lo seguro mientras se aprende.</p><p>Tres decisiones de la versión cero ya siguen los lineamientos de la API que este curso usa de punta a punta, y que el capítulo 14 explica a fondo:</p><ul><li><b>El éxito va dentro de <code>{"data": ...}</code></b>, y el error en un sobre fijo: <code>{"error": {"codigo": "...", "mensaje": "..."}, "traceId": "..."}</code>, con códigos en minúsculas y con guiones. Es el mismo sobre que usan los cursos de Aplicaciones web, TypeScript e Ingeniería de software.</li><li><b>El dinero va como texto decimal con su moneda</b>: <code>{"monto": "173.70", "moneda": "USD"}</code>. La suma se hace con <code>Decimal</code> porque los números de coma flotante no representan exactamente 13,90 ni 79,90: en Python, <code>13.9 + 2 * 79.9</code> da <code>173.70000000000002</code>. Con dinero, ese error de redondeo termina en un centavo que no cuadra.</li><li><b>El JSON va en <code>camelCase</code></b>: <code>pedidoId</code>, <code>clienteId</code>, <code>creadoEn</code>.</li></ul><p>Otras todavía no: la ruta no va bajo <code>/api/v1</code>, la fecha <code>creadoEn</code> no dice su zona horaria y los precios de cada línea salen como números. Son deudas anotadas, y se pagan en el capítulo 14.</p></div><div class="lab" id="01-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un servidor de 20 líneas que contesta: cambia la ruta o el método y mira la respuesta cruda</h3></div><p class="hint">Elige el método y la ruta, y mira la petición cruda que sale del cliente y la respuesta cruda que vuelve, con su línea de estado, sus cabeceras y su cuerpo. Compara dos servidores: la versión cero, hecha con <code>http.server</code>, y la del socket con enrutador. Prueba un <code>POST</code> en cada uno: en la versión cero contesta la biblioteca, no el código de Diego.</p><style>
+[id="01-lab-1"] .l1a-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+[id="01-lab-1"] .l1a-panel{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0;display:grid;gap:6px;align-content:start}
+[id="01-lab-1"] .l1a-panel h4{margin:0;font:700 .72rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="01-lab-1"] .l1a-crudo{margin:0;font:400 .78rem/1.5 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere;font-variant-ligatures:none;color:var(--ink)}
+[id="01-lab-1"] .l1a-crudo .fin{color:var(--muted)}
+[id="01-lab-1"] .l1a-crudo .ini{color:var(--accent);font-weight:600}
+[id="01-lab-1"] .l1a-crudo .ini.mal{color:var(--warm)}
+[id="01-lab-1"] .l1a-crudo .cab{color:var(--c-tra)}
+[id="01-lab-1"] .l1a-crudo .cue{color:var(--c-enl)}
+[id="01-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="opciones">
+  <label>Servidor
+    <select id="l1a-srv">
+      <option value="cero">versión cero (http.server)</option>
+      <option value="socket">socket con enrutador</option>
+    </select>
+  </label>
+  <label>Método
+    <select id="l1a-met">
+      <option>GET</option><option>POST</option><option>DELETE</option><option>HEAD</option>
+    </select>
+  </label>
+  <label>Ruta
+    <select id="l1a-ruta">
+      <option>/pedidos</option><option>/pedidos/59521</option><option>/pedidos/1</option><option>/productos</option>
+    </select>
+  </label>
+</div>
+<div class="l1a-grid">
+  <div class="l1a-panel"><h4>Petición cruda (sale del cliente)</h4><pre class="l1a-crudo" id="l1a-pet"></pre></div>
+  <div class="l1a-panel"><h4>Respuesta cruda (vuelve del servidor)</h4><pre class="l1a-crudo" id="l1a-res"></pre></div>
+</div>
+<div class="readout texto" id="l1a-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Levanta la versión cero y pregúntale con <code>curl</code></h3></div><p>Vas a correr el servicio de pedidos en su versión cero y hacerle tres preguntas desde otra terminal. Necesitas el proyecto con su entorno virtual activado (la instalación está en la práctica anterior). En la primera terminal, desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap01_que_hace_un_servidor.servidor</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -i http://127.0.0.1:8000/pedidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i http://127.0.0.1:8000/productos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X POST http://127.0.0.1:8000/pedidos</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -i http://127.0.0.1:8000/pedidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i http://127.0.0.1:8000/productos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X POST http://127.0.0.1:8000/pedidos</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera respuesta, busca el pedido 59521 y su <code>total</code>.</span></li><li><span>Compara las tres líneas de estado y los tres <code>Content-Type</code>.</span></li><li><span>Mira lo que escribió la primera terminal y detén el servidor con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> la primera respuesta es <code>HTTP/1.0 200 OK</code> con <code>Content-Length: 325</code> y el total <code>{"monto": "173.70", "moneda": "USD"}</code>. La segunda es un 404 con el sobre de error del curso y un <code>traceId</code> distinto en cada intento. La tercera es <code>501 Unsupported method ('POST')</code>, con <code>Content-Type: text/html</code> y una página en inglés: la clase no tiene <code>do_POST</code>, así que contestó <code>http.server</code> con su respuesta por defecto, que no sigue los lineamientos. La primera terminal anota cada petición en una línea con la fecha y el código, en el formato de registro de <code>http.server</code>. Fíjate también en la versión: <code>http.server</code> contesta <code>HTTP/1.0</code> y cierra la conexión después de cada respuesta; el capítulo 2 la sube a HTTP/1.1.</p></div></section>
+<section><h2>Lo que falta para producción: errores, registros, configuración y apagado ordenado</h2><div class="prose"><p>La versión cero funciona en la computadora de Diego. Ponerla delante de los clientes de Tienda Ejemplo es otra cosa. Un servidor de <b>producción</b> (<i>production</i>), el ambiente donde lo usan clientes reales, tiene que sobrevivir a lo que la computadora de un desarrollador nunca ve: peticiones malformadas, picos de tráfico, discos que se llenan, despliegues en mitad del día. La documentación de Python lo dice sin rodeos: <code>http.server</code> no se recomienda para producción, porque solo implementa lo básico. La lista de lo que falta es larga, y este curso la recorre entera; cuatro cosas, al menos, se pueden ver ya.</p></div><figure class="fig fig-esquema" id="01-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:740px" role="img" aria-label="La versión cero y lo que le falta. En el centro, servidor.py, de 20 líneas. Alrededor, en verde, lo que agrega produccion.py en este capítulo: errores en JSON con traceId, también el 405 y el 500; un registro por petición; configuración por variables de entorno validada al arrancar; y apagado ordenado. En gris, lo que llega en capítulos siguientes: atender a muchos a la vez, capítulo 3; una arquitectura que ordene el código, capítulos 4 a 7; una base de datos, capítulo 9; cachés, capítulo 10; autenticación, capítulo 11; los lineamientos completos de la API, capítulo 14; resiliencia ante fallas, capítulo 22; y pruebas del servidor, capítulo 24. Nota: un framework resuelve varias cajas grises, pero no decide cómo se comporta tu servicio cuando falla.">
+<rect x="350" y="170" width="200" height="80" rx="10" class="c-apl"/>
+<text x="450" y="202" class="t t-b t-mono k-apl" text-anchor="middle">servidor.py</text>
+<text x="450" y="224" class="t t-s" text-anchor="middle">versión cero · 20 líneas</text>
+<text x="20" y="24" class="t t-xs" style="fill:var(--good)">EN ESTE CAPÍTULO (PRODUCCION.PY)</text>
+<rect x="20" y="36" width="200" height="56" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="120" y="60" class="t t-s t-b" text-anchor="middle">errores en el sobre</text>
+<text x="120" y="78" class="t t-s t-m" text-anchor="middle">405 y 500 en JSON + traceId</text>
+<rect x="240" y="36" width="200" height="56" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="340" y="60" class="t t-s t-b" text-anchor="middle">registro</text>
+<text x="340" y="78" class="t t-s t-m" text-anchor="middle">una línea por petición</text>
+<rect x="460" y="36" width="200" height="56" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="560" y="60" class="t t-s t-b" text-anchor="middle">configuración</text>
+<text x="560" y="78" class="t t-s t-m" text-anchor="middle">PUERTO, validado al arrancar</text>
+<rect x="680" y="36" width="200" height="56" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="780" y="60" class="t t-s t-b" text-anchor="middle">apagado ordenado</text>
+<text x="780" y="78" class="t t-s t-m" text-anchor="middle">SIGINT y SIGTERM</text>
+<path d="M120 92L380 170M340 92L420 170M560 92L480 170M780 92L520 170" class="ln" style="stroke:var(--good)"/>
+<text x="20" y="290" class="t t-xs t-m">EN LOS CAPÍTULOS SIGUIENTES</text>
+<path d="M400 250L105 300M430 250L325 300M470 250L545 300M500 250L765 300" class="ln ln-d"/>
+<rect x="20" y="300" width="200" height="50" rx="8" class="caja"/>
+<text x="120" y="322" class="t t-s t-b" text-anchor="middle">muchos a la vez</text>
+<text x="120" y="339" class="t t-s t-m" text-anchor="middle">cap. 3</text>
+<rect x="240" y="300" width="200" height="50" rx="8" class="caja"/>
+<text x="340" y="322" class="t t-s t-b" text-anchor="middle">arquitectura</text>
+<text x="340" y="339" class="t t-s t-m" text-anchor="middle">caps. 4 a 7</text>
+<rect x="460" y="300" width="200" height="50" rx="8" class="caja"/>
+<text x="560" y="322" class="t t-s t-b" text-anchor="middle">base de datos y cachés</text>
+<text x="560" y="339" class="t t-s t-m" text-anchor="middle">caps. 9 y 10</text>
+<rect x="680" y="300" width="200" height="50" rx="8" class="caja"/>
+<text x="780" y="322" class="t t-s t-b" text-anchor="middle">autenticación</text>
+<text x="780" y="339" class="t t-s t-m" text-anchor="middle">cap. 11</text>
+<rect x="20" y="360" width="200" height="50" rx="8" class="caja"/>
+<text x="120" y="382" class="t t-s t-b" text-anchor="middle">lineamientos de la API</text>
+<text x="120" y="399" class="t t-s t-m" text-anchor="middle">cap. 14</text>
+<rect x="240" y="360" width="200" height="50" rx="8" class="caja"/>
+<text x="340" y="382" class="t t-s t-b" text-anchor="middle">resiliencia</text>
+<text x="340" y="399" class="t t-s t-m" text-anchor="middle">cap. 22</text>
+<rect x="460" y="360" width="200" height="50" rx="8" class="caja"/>
+<text x="560" y="382" class="t t-s t-b" text-anchor="middle">pruebas del servidor</text>
+<text x="560" y="399" class="t t-s t-m" text-anchor="middle">cap. 24</text>
+<rect x="680" y="360" width="200" height="50" rx="8" class="caja" style="stroke-dasharray:4 4"/>
+<text x="780" y="380" class="t t-s t-m" text-anchor="middle">un framework resuelve</text>
+<text x="780" y="397" class="t t-s t-m" text-anchor="middle">varias cajas grises</text>
+<text x="20" y="432" class="t t-s t-m">Ninguna herramienta decide por ti cómo se comporta tu servicio cuando algo falla.</text>
+</svg></div><figcaption><b>La versión cero y lo que le falta.</b> En el centro, una caja pequeña: <code>servidor.py</code>, 20 líneas. Arriba, en verde, las cuatro cosas que el archivo <code>produccion.py</code> agrega en este capítulo: errores en el sobre JSON con <code>traceId</code> (también el 405 y el 500), un registro por petición, configuración por variables de entorno que se valida al arrancar, y apagado ordenado con <code>SIGINT</code> y <code>SIGTERM</code>. Abajo, en gris y con línea punteada, lo que llega en capítulos siguientes, cada caja con su número: atender a muchos a la vez (3), una arquitectura que ordene el código (4 a 7), base de datos y cachés (9 y 10), autenticación (11), los lineamientos completos de la API (14), resiliencia ante fallas (22) y pruebas del servidor (24). La última caja recuerda que un framework resuelve varias de las grises de una vez, pero ninguna herramienta decide por ti cómo se comporta tu servicio cuando algo falla.</figcaption></figure><div class="prose"><p><b>Errores que siempre contestan en el sobre.</b> La versión cero contesta 404 con el sobre del curso, pero un <code>POST</code> recibe la página HTML de <code>http.server</code>, y si el código lanza una excepción, el cliente recibe la conexión cortada. En <code>produccion.py</code>, todos los métodos pasan por el enrutador del capítulo (así el <code>POST</code> recibe un 405 en JSON con <code>Allow: GET</code>), y cualquier excepción inesperada termina en un solo lugar, el <b>borde</b> (<i>edge</i>) del servicio: se registra completa con su <code>traceId</code> y el cliente recibe un <code>500</code> con un mensaje genérico y ese mismo identificador. El detalle técnico nunca va en la respuesta. Cómo separar los errores esperados de los inesperados, y por qué el borde es el único lugar donde se atrapa todo, está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/07-manejo-de-errores.html" target="_blank" rel="noopener">Ingeniería de software, capítulo 7</a>.</p><p><b>Un registro por petición.</b> Un <b>registro</b> (<i>log</i>) es la bitácora del servidor: una línea por cada cosa que pasa. La de <code>produccion.py</code> dice el <code>traceId</code>, el método, la ruta, el estado y cuánto tardó: <code>traceId=c699280111fd9c0f GET /pedidos -&gt; 200 (0.2 ms)</code>. Cuando un cliente reclama con el <code>traceId</code> que vio en pantalla, esa línea es lo primero que se busca. En producción se prefiere un registro estructurado (una línea JSON por evento) que un sistema central pueda filtrar; cómo se recoge y se consulta eso en un sistema real está en <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>.</p><p><b>Configuración que viene de afuera.</b> El puerto, la dirección de la base de datos o la clave de la pasarela de pagos cambian de una computadora a otra, de pruebas a producción. Si viven en el código, cada cambio es un cambio de código. La práctica que popularizó la metodología de las doce factores (<i>The Twelve-Factor App</i>) es leerlas de <b>variables de entorno</b> (<i>environment variables</i>). El servicio lee <code>PUERTO</code>, y <code>produccion.py</code> agrega algo más: si el valor no sirve, no arranca. <code>PUERTO=ocho</code> termina con un mensaje claro antes de atender a nadie. Fallar pronto y en voz alta es mejor que arrancar con un valor inventado.</p><p><b>Apagado ordenado.</b> Un servidor en producción se detiene muchas veces al día: en cada despliegue, cada vez que se mueve a otra máquina. Si se detiene de golpe, las peticiones que estaba atendiendo se cortan a la mitad, y un pago cortado a la mitad es un problema serio. El <b>apagado ordenado</b> (<i>graceful shutdown</i>) tiene dos pasos: dejar de aceptar conexiones nuevas y esperar a que terminen las que ya están en curso. El aviso llega como una <b>señal</b> (<i>signal</i>) del sistema operativo: Ctrl+C en la terminal envía <code>SIGINT</code>, y los orquestadores envían <code>SIGTERM</code>. <code>produccion.py</code> atiende las dos: deja de aceptar, espera a los hilos que siguen respondiendo y recién entonces termina.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El servidor con lo mínimo para producción</h3></div><p>Vas a ver los cuatro agregados de <code>produccion.py</code>: el registro, los errores en JSON, la configuración validada y el apagado ordenado. Necesitas el proyecto con su entorno virtual activado. En la primera terminal, desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap01_que_hace_un_servidor.produccion</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda terminal:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -i http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i -X POST http://127.0.0.1:8000/pedidos</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -i http://127.0.0.1:8000/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i -X POST http://127.0.0.1:8000/pedidos</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Detén el servidor con Ctrl+C y vuelve a arrancarlo con un puerto que no sirve:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>$env:PUERTO = "ocho"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap01_que_hace_un_servidor.produccion</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Remove-Item Env:PUERTO</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>PUERTO=ocho python -m cap01_que_hace_un_servidor.produccion</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara la cabecera <code>X-Trace-Id</code> de la respuesta al <code>POST</code> con el <code>traceId</code> del cuerpo y con la línea del registro.</span></li><li><span>Lee las tres últimas líneas que escribe el servidor al detenerlo.</span></li></ol><p><b>Qué observar:</b> el <code>POST</code> ya no recibe la página HTML de la versión cero: recibe <code>405 Method Not Allowed</code> con <code>Allow: GET</code> y el sobre <code>{"error": {"codigo": "metodo-no-permitido", ...}, "traceId": "..."}</code>, y ese mismo valor aparece en la cabecera <code>X-Trace-Id</code> y en la línea del registro. Al pulsar Ctrl+C, el servidor escribe «Ctrl+C recibido», «apagando: espero a que terminen las peticiones en curso» y «apagado». Con <code>PUERTO=ocho</code> no llega a escuchar: imprime <code>PUERTO inválido: 'ocho'. Usa un número entre 1 y 65535.</code> y termina.</p></div><div class="ml"><b>En la práctica</b><p><b>Dónde vive un servidor hoy.</b> Casi nadie pone su propio bucle de <code>accept</code> delante de los clientes. En Python, el código de la aplicación se escribe con un framework (Flask, Django, FastAPI) y lo sirve un <b>servidor de aplicaciones</b> (<i>application server</i>) separado, como Gunicorn o Uvicorn, que maneja los sockets, los procesos y los hilos; los dos se entienden por una interfaz estándar, WSGI (PEP 3333) o ASGI. Delante suele ir un <b>proxy inverso</b> (<i>reverse proxy</i>), como Nginx, Caddy o el balanceador de un proveedor de nube, que recibe las conexiones de Internet, termina el cifrado HTTPS y reparte las peticiones entre varias copias del servicio. En Java, Spring Boot trae su servidor adentro (Tomcat, Jetty o Undertow); en Node, el propio entorno abre el socket. Los orquestadores como Kubernetes avisan con <code>SIGTERM</code> antes de detener un servicio y, por defecto, esperan 30 segundos antes de forzarlo: es el tiempo que tiene el apagado ordenado para terminar. Todos son ejemplos públicos; las piezas son las de este capítulo: un proceso, un puerto, un socket por conexión, un enrutador y unos manejadores.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Petición, enrutamiento, manejador y respuesta: el esqueleto de todo framework.</b> Un servidor es un proceso que pide un puerto, escucha, acepta una conexión, lee bytes y escribe bytes. Que esos bytes sean una petición es un acuerdo del protocolo: una línea de inicio con el método, la ruta y la versión, unas cabeceras, una línea vacía y un cuerpo cuyo largo dice <code>Content-Length</code>. Con la petición ya convertida en datos, el enrutador elige el manejador según el método y la ruta, y distingue la ruta que no existe (404) de la que existe con otro método (405 con <code>Allow</code>). El manejador no sabe nada de sockets: recibe datos y devuelve datos. La versión cero del servicio de pedidos de Tienda Ejemplo cabe en 20 líneas con <code>http.server</code>, ya devuelve el pedido 59521 de Renata dentro de <code>{"data": ...}</code> con su total en decimal, y deja anotada su deuda: errores siempre en el sobre, un registro por petición, configuración desde afuera y apagado ordenado. En el capítulo siguiente, el mismo servidor aprende a hablar HTTP de verdad: métodos con su significado, códigos de estado, caché y cookies.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué distingue a un cliente de un servidor, si los dos son programas?</summary><p>El cliente inicia la conversación con una petición; el servidor espera en un puerto y contesta. Un mismo programa puede ser servidor para unos y cliente para otros, como el servicio de pedidos, que contesta a la web y le pregunta a la pasarela de pagos.</p></details><details><summary>¿Por qué el servicio del curso escucha en el puerto 8000 y no en el 80?</summary><p>Porque los puertos del 0 al 1023 son los bien conocidos y, en Linux, por defecto solo un administrador puede abrirlos. El 8000 está en el rango de los registrados y lo abre cualquier usuario.</p></details><details><summary>¿Cómo sabe el servidor dónde terminan las cabeceras y dónde termina el cuerpo?</summary><p>Las cabeceras terminan en la primera línea vacía (<code>\r\n\r\n</code>); el cuerpo tiene tantos bytes como diga la cabecera <code>Content-Length</code>.</p></details><details><summary>¿Cuándo corresponde un 404 y cuándo un 405?</summary><p>404 cuando ninguna ruta coincide; 405 cuando la ruta existe pero no acepta ese método, y en ese caso la respuesta lleva la cabecera <code>Allow</code> con los métodos que sí acepta.</p></details><details><summary>¿Por qué la versión cero suma el total con <code>Decimal</code> y lo devuelve como texto?</summary><p>Porque un número de coma flotante no representa exactamente 13,90 ni 79,90 (<code>13.9 + 2 * 79.9</code> da <code>173.70000000000002</code>), y con dinero ese error termina en centavos que no cuadran. El texto <code>"173.70"</code> con su moneda llega exacto a cualquier cliente.</p></details><details><summary>¿Qué hace un apagado ordenado que no hace un apagado de golpe?</summary><p>Deja de aceptar conexiones nuevas y espera a que terminen las peticiones en curso antes de detener el proceso, para no cortar un pedido o un pago a la mitad.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es la cola de conexiones pendientes (<i>backlog</i>) del <code>listen</code> y qué pasa cuando se llena?<small>Pista: busca «listen backlog SYN queue accept queue».</small></li><li>¿Por qué un servidor que se reinicia a veces no puede volver a abrir su puerto durante unos segundos, y qué tiene que ver el estado <code>TIME_WAIT</code>?<small>Pista: busca «TIME_WAIT SO_REUSEADDR».</small></li><li>¿Qué es la codificación por trozos (<i>chunked transfer encoding</i>) y cuándo la usa un servidor en lugar de <code>Content-Length</code>?<small>Pista: busca «HTTP chunked transfer encoding».</small></li><li>¿Qué diferencia hay entre <code>SIGTERM</code>, <code>SIGINT</code> y <code>SIGKILL</code>, y por qué un programa no puede atrapar <code>SIGKILL</code>?<small>Pista: busca «Unix signals SIGKILL cannot be caught».</small></li><li>¿Qué son WSGI y ASGI, y por qué Python necesitó una segunda interfaz?<small>Pista: busca «PEP 3333» y «ASGI specification».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://docs.python.org/3/library/http.server.html" target="_blank" rel="noopener">http.server: HTTP servers <small>la documentación oficial del módulo que usa la versión cero, con su advertencia sobre producción, en inglés</small></a><a class="vid" href="https://docs.python.org/3/howto/sockets.html" target="_blank" rel="noopener">Socket Programming HOWTO <small>la guía oficial de Python sobre <i>sockets</i>: crear, conectar, escuchar y aceptar, en inglés</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc9112" target="_blank" rel="noopener">RFC 9112: HTTP/1.1 <small>la norma que define la forma de los mensajes de HTTP/1.1: línea de inicio, cabeceras y cuerpo, en inglés</small></a><a class="vid" href="https://developer.mozilla.org/es/docs/Web/HTTP/Guides/Overview" target="_blank" rel="noopener">Generalidades del protocolo HTTP <small>la introducción de MDN a clientes, servidores y mensajes de HTTP</small></a><a class="vid" href="https://12factor.net/es/" target="_blank" rel="noopener">La aplicación de doce factores <small>la metodología que popularizó la configuración en variables de entorno y los procesos desechables con apagado ordenado</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="01-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  let modo='uno';
+  const coma=x=>x.toFixed(1).replace('.',',');
+  function pintar(){
+    const n=+$('#l1b-n').value, t=+$('#l1b-t').value;
+    $('#l1b-n-o').textContent=n;$('#l1b-t-o').textContent=coma(t)+' s';
+    const fin=modo==='uno'?n*t:t;
+    const escala=Math.max(fin,1);
+    let filas='';const tiempos=[];
+    for(let i=0;i<n;i++){
+      const ini=modo==='uno'?i*t:0, f=ini+t;tiempos.push(f);
+      filas+='<div class="l1b-fila"><span>cliente '+(i+1)+'</span><div class="l1b-pista" role="img" aria-label="Cliente '+(i+1)+': espera '+coma(ini)+' s y lo atienden '+coma(t)+' s">'+
+        (ini>0?'<i class="cola" style="left:0;width:'+(ini/escala*100)+'%"></i>':'')+
+        '<i class="atiende" style="left:'+(ini/escala*100)+'%;width:'+(t/escala*100)+'%"></i></div><output>'+coma(f)+' s</output></div>';
+    }
+    $('#l1b-filas').innerHTML=filas;
+    $('#l1b-eje').innerHTML='<span>0 s</span><span>'+coma(escala/2)+' s</span><span>'+coma(escala)+' s</span>';
+    const prom=tiempos.reduce((a,b)=>a+b,0)/n;
+    let txt='<b>El último cliente recibe su respuesta a los '+coma(fin)+' s</b>; en promedio, a los '+coma(prom)+' s. ';
+    if(modo==='uno'){
+      txt+=n>1?'El servidor hace accept(), atiende completo al cliente y recién entonces acepta al siguiente: cada uno espera a todos los anteriores. Con 10 clientes y 1 s de atención, el último esperaría 10 s.':'Con un solo cliente no se nota la diferencia: el problema aparece cuando llegan juntos.';
+    }else{
+      txt+='Cada conexión aceptada pasa a un hilo propio y el bucle vuelve enseguida a accept(): todos esperan solo su propio tiempo. Esto funciona bien porque la «atención» es esperar a la base de datos; cuánto cuesta cada hilo y qué pasa con mil clientes es el tema del capítulo 3.';
+    }
+    if(n===2&&Math.abs(t-1)<1e-9)txt+=' <span class="hint">Medido con dos_clientes.py en la máquina del autor: '+(modo==='uno'?'1,05 s y 2,06 s':'1,00 s y 1,00 s')+'.</span>';
+    $('#l1b-out').innerHTML=txt;
+  }
+  function elegir(m){modo=m;$('#l1b-uno').setAttribute('aria-pressed',m==='uno');$('#l1b-hilos').setAttribute('aria-pressed',m==='hilos');pintar();}
+  $('#l1b-uno').addEventListener('click',()=>elegir('uno'));
+  $('#l1b-hilos').addEventListener('click',()=>elegir('hilos'));
+  $('#l1b-n').addEventListener('input',pintar);$('#l1b-t').addEventListener('input',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="01-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const PEDIDO='{"pedidoId": 59521, "clienteId": 1042, "creadoEn": "2026-10-14 19:32:05", "estado": "entregado", "canal": "web", "lineas": [{"linea": 1, "productoId": 17, "cantidad": 1, "precioUnitario": 13.9}, {"linea": 2, "productoId": 88, "cantidad": 2, "precioUnitario": 79.9}], "total": {"monto": "173.70", "moneda": "USD"}}';
+  const TRAZAS=['49288769dd905a2d','df113ef45a292763','6532d1ce2a538a82','bbcdd65029300e94','27b525407b2a71e6'];
+  let n=0;
+  const bytes=s=>new TextEncoder().encode(s).length;
+  const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const FIN='<span class="fin">\\r\\n</span>';
+  function errorJson(codigo,mensaje){
+    const t=TRAZAS[n%TRAZAS.length];
+    return '{"error": {"codigo": "'+codigo+'", "mensaje": "'+mensaje+'"}, "traceId": "'+t+'"}';
+  }
+  function html501(m){
+    return '\x3c!DOCTYPE HTML>\n\x3chtml lang="en">\n    \x3chead>\n        \x3cmeta charset="utf-8">\n        \x3ctitle>Error response\x3c/title>\n    \x3c/head>\n    \x3cbody>\n        \x3ch1>Error response\x3c/h1>\n        \x3cp>Error code: 501\x3c/p>\n        \x3cp>Message: Unsupported method (\''+m+'\').\x3c/p>\n        \x3cp>Error code explanation: 501 - Server does not support this operation.\x3c/p>\n    \x3c/body>\n\x3c/html>\n';
+  }
+  function cero(m,r){
+    const base=['Server: BaseHTTP/0.6 Python/3.13.14','Date: Thu, 03 Dec 2026 00:30:12 GMT'];
+    if(m!=='GET'){
+      const cuerpo=html501(m);
+      return {estado:'HTTP/1.0 501 Unsupported method (\''+m+'\')',cab:base.concat(['Connection: close','Content-Type: text/html;charset=utf-8','Content-Length: '+bytes(cuerpo)]),cuerpo,mal:true,
+        x:'<b>Contestó la biblioteca, no el código de Diego.</b> La clase <code>Manejador</code> solo tiene <code>do_GET</code>; para cualquier otro método, <code>http.server</code> responde 501 con su página HTML en inglés. No sigue el sobre de error del curso: es lo primero que arregla el enrutador.'};
+    }
+    if(r!=='/pedidos'){
+      const cuerpo=errorJson('ruta-no-encontrada','No existe la ruta '+r+'.');
+      return {estado:'HTTP/1.0 404 Not Found',cab:base.concat(['Content-Type: application/json; charset=utf-8','Content-Length: '+bytes(cuerpo)]),cuerpo,mal:true,
+        x:'<b>404 del código de Diego.</b> La versión cero compara <code>self.path</code> con una sola ruta, así que <code>'+r+'</code> no existe para ella'+(r==='/pedidos/59521'?', aunque el pedido sí exista: todavía no sabe leer parámetros de ruta.':'.')+' El error ya va en el sobre del curso, con su <code>traceId</code> (al azar en cada petición).'};
+    }
+    const cuerpo='{"data": ['+PEDIDO+']}';
+    return {estado:'HTTP/1.0 200 OK',cab:base.concat(['Content-Type: application/json; charset=utf-8','Content-Length: '+bytes(cuerpo)]),cuerpo,
+      x:'<b>200 con la lista de pedidos.</b> El cuerpo tiene '+bytes(cuerpo)+' bytes y eso dice <code>Content-Length</code>. Fíjate en la versión: <code>http.server</code> contesta <code>HTTP/1.0</code> y cierra la conexión después de cada respuesta.'};
+  }
+  function socket(m,r){
+    const base=['Content-Type: application/json; charset=utf-8'];
+    let estado,cuerpo,extra=[],x,mal=true;
+    const esPedido=/^\/pedidos\/\d+$/.test(r), esLista=r==='/pedidos';
+    if(!esPedido&&!esLista){
+      estado='HTTP/1.1 404 Not Found';cuerpo=errorJson('ruta-no-encontrada','No existe la ruta '+r+'.');
+      x='<b>404: ninguna fila de la tabla tiene esa ruta</b>, con ningún método.';
+    }else if(m!=='GET'){
+      estado='HTTP/1.1 405 Method Not Allowed';cuerpo=errorJson('metodo-no-permitido',r+' acepta GET, no '+m+'.');extra=['Allow: GET'];
+      x='<b>405: la ruta existe, pero no con '+m+'.</b> La cabecera <code>Allow: GET</code> le dice al cliente qué sí puede hacer. Un 404 aquí lo haría creer que se equivocó de dirección.'+(m==='HEAD'?' (HTTP pide que todo servidor general acepte HEAD; el del capítulo 2 lo hace.)':'');
+    }else if(esLista){
+      estado='HTTP/1.1 200 OK';cuerpo='{"data": ['+PEDIDO+']}';mal=false;
+      x='<b>200: fila <code>GET /pedidos</code> → <code>listar_pedidos()</code>.</b>';
+    }else if(r==='/pedidos/59521'){
+      estado='HTTP/1.1 200 OK';cuerpo='{"data": '+PEDIDO+'}';mal=false;
+      x='<b>200: fila <code>GET /pedidos/{pedidoId}</code> → <code>ver_pedido("59521")</code>.</b> El enrutador sacó el parámetro de la ruta y se lo pasó al manejador.';
+    }else{
+      estado='HTTP/1.1 404 Not Found';cuerpo=errorJson('pedido-no-encontrado','No existe el pedido 1.');
+      x='<b>404, pero de otra clase:</b> la ruta coincide con <code>/pedidos/{pedidoId}</code>, así que el enrutador llamó a <code>ver_pedido("1")</code>, y fue el manejador el que no encontró el pedido. Por eso el código es <code>pedido-no-encontrado</code> y no <code>ruta-no-encontrada</code>.';
+    }
+    return {estado,cab:base.concat(['Content-Length: '+bytes(cuerpo),'Connection: close'],extra),cuerpo,mal,x};
+  }
+  function pintar(){
+    n++;
+    const srv=$('#l1a-srv').value,m=$('#l1a-met').value,r=$('#l1a-ruta').value;
+    const pet='<span class="ini">'+m+' '+r+' HTTP/1.1</span>'+FIN+'\n<span class="cab">Host: 127.0.0.1:8000</span>'+FIN+'\n<span class="cab">Accept: application/json</span>'+FIN+'\n'+FIN+'\n<span class="fin">(sin cuerpo)</span>';
+    $('#l1a-pet').innerHTML=pet;
+    const res=srv==='cero'?cero(m,r):socket(m,r);
+    let html='<span class="ini'+(res.mal?' mal':'')+'">'+esc(res.estado)+'</span>'+FIN+'\n';
+    html+=res.cab.map(c=>'<span class="cab">'+esc(c)+'</span>'+FIN).join('\n')+'\n'+FIN+'\n';
+    html+=m!=='HEAD'?'<span class="cue">'+esc(res.cuerpo)+'</span>':'<span class="fin">(sin cuerpo: la respuesta a un HEAD nunca lo trae, aunque Content-Length diga cuánto tendría)</span>';
+    $('#l1a-res').innerHTML=html;
+    $('#l1a-out').innerHTML=res.x+' <span class="hint">('+(srv==='cero'?'Servidor de la versión cero.':'Servidor del socket con la tabla de rutas.')+')</span>';
+  }
+  ['#l1a-srv','#l1a-met','#l1a-ruta'].forEach(s=>$(s).addEventListener('change',pintar));
+  pintar();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lineamientos de referencia · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="lineamientos">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 14 DE 25</span><h1>Algunos lineamientos de referencia</h1><p class="lede">REST dice qué restricciones cumplir, pero no cómo nombrar una ruta, qué código devolver cuando un pedido ya está pagado ni cómo escribir un error. Si cada servicio decide por su cuenta, quien integra cinco servicios aprende cinco idiomas. Este capítulo fija unos lineamientos de referencia, los que sigue la API de pedidos en todo el curso y los que ya usan otros cursos de la biblioteca: nombres en plural y en kebab-case con JSON en camelCase, la versión en la ruta, códigos de estado con significado, un sobre con data para el éxito y errores con código, mensaje, detalles y traceId, paginación, filtros y orden, y cómo viajan en JSON las fechas, el dinero y los identificadores. También presenta el estándar alternativo para los errores, Problem Details (RFC 9457), y cuándo conviene cada uno.</p></header>
+<section><h2>Recursos en plural y <code>kebab-case</code>; JSON en <code>camelCase</code></h2><div class="prose"><p>Diego Paz terminó el capítulo anterior con una API de pedidos en el nivel 3 de Richardson. Funciona, pero cuando la bodega pide integrar el servicio de envíos y el área de pagos pide el suyo, aparece el problema de verdad: cada equipo escribe sus APIs a su manera. Uno usa <code>/api/Pedido/59521</code>, otro <code>/v2/pedido_detalle?id=59521</code>; uno responde <code>{"success": true, "result": …}</code>, otro <code>{"status": "OK", "pedido": …}</code>; uno manda el total como <code>173.7</code>, otro como <code>"173,70 USD"</code>. Cada integración empieza leyendo un manual distinto.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en las señales de tránsito. Una señal de «PARE» es roja, octogonal y dice lo mismo en todo el continente, y un conductor que nunca pasó por esa calle sabe qué hacer sin leer un manual del barrio. Nadie diría que el octágono es la única forma posible de pedir que un auto se detenga: es una convención, y su valor está en que todos la usan. Unos lineamientos de API son eso: convenciones que no son las únicas razonables, pero que valen porque se repiten en todos los servicios.</p></div><div class="prose"><p>Unos <b>lineamientos de API</b> (<i>API guidelines</i>, también <i>API style guide</i>) son las reglas que un equipo o una empresa fija para que todas sus APIs se parezcan: cómo se nombran las rutas, qué códigos se usan, cómo se escriben los errores. Hay guías públicas muy conocidas, como las <i>RESTful API Guidelines</i> de Zalando, las de Microsoft para sus APIs REST y las <i>API Improvement Proposals</i> (AIP) de Google, y casi toda empresa con muchos servicios tiene la suya. Este capítulo presenta <b>algunos lineamientos de referencia</b>: los que sigue la API de pedidos de aquí al capítulo 25, y los mismos que ya usan la lista de tareas de <a href="https://aaramirez.github.io/aplicaciones-web/06-ajax.html" target="_blank" rel="noopener">Aplicaciones web</a>, el servidor de <a href="https://aaramirez.github.io/typescript/11-backend.html" target="_blank" rel="noopener">TypeScript, cap. 11</a> y los errores de <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/07-manejo-de-errores.html" target="_blank" rel="noopener">Ingeniería de software, cap. 7</a>. Este curso es su dueño: aquí se explica por qué cada regla es como es.</p><p>La primera regla es sobre nombres. En la ruta, los recursos son <b>sustantivos en plural</b>, en minúsculas y con guiones entre palabras, el estilo llamado <b>kebab-case</b> (<i>kebab case</i>, por las palabras ensartadas como en un pincho):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">/api/v1/pedidos</span>
+<span class="ln">/api/v1/pedidos/59521</span>
+<span class="ln">/api/v1/pedidos/59521/pagos</span>
+<span class="ln">/api/v1/metodos-de-pago</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En el JSON, las claves van en <b>camelCase</b> (<i>camel case</i>): la primera palabra en minúscula y las siguientes con mayúscula inicial, sin separadores: <code>pedidoId</code>, <code>creadoEn</code>, <code>precioUnitario</code>. Los parámetros de la consulta siguen al JSON: <code>?clienteId=1042</code>.</p></div><figure class="fig fig-esquema" id="14-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Anatomía de una petición según los lineamientos. Arriba, la URL https://www.tienda.ejemplo.com/api/v1/pedidos/59521/pagos?estado=aprobado&amp;limite=20, partida en piezas con su nombre debajo: el servidor; el prefijo api; la versión v1, que va en la ruta; la colección pedidos, en plural y en minúsculas; el identificador 59521; la subcolección pagos; y la consulta, con filtros en camelCase. Abajo, el cuerpo JSON de la respuesta con claves en camelCase: pagoId, pedidoId, metodo, pagadoEn. Al pie, la regla corta: kebab-case en la URL, camelCase en el JSON. Un recurso de dos palabras se escribe metodos-de-pago en la ruta y metodoDePago en el JSON.">
+<text x="20" y="34" class="t t-xs t-b t-m">LA URL</text>
+<rect x="20" y="46" width="860" height="44" rx="8" class="caja"/>
+<text x="34" y="74" class="t t-mono" style="font-size:14px">https://www.tienda.ejemplo.com<tspan class="k-apl">/api</tspan><tspan class="k-red">/v1</tspan><tspan class="k-tra">/pedidos</tspan>/59521<tspan class="k-tra">/pagos</tspan><tspan class="k-enl">?estado=aprobado&amp;limite=20</tspan></text>
+<path d="M34 100H284" class="ln"/><text x="159" y="118" class="t t-xs" text-anchor="middle">servidor</text>
+<path d="M288 100H318" class="ln s-apl"/><text x="303" y="118" class="t t-xs k-apl" text-anchor="middle">prefijo</text>
+<path d="M322 100H343" class="ln s-red"/><text x="332" y="136" class="t t-xs k-red" text-anchor="middle">versión</text>
+<path d="M347 100H410" class="ln s-tra"/><text x="378" y="118" class="t t-xs k-tra" text-anchor="middle">colección</text>
+<path d="M414 100H460" class="ln"/><text x="437" y="136" class="t t-xs" text-anchor="middle">id</text>
+<path d="M464 100H511" class="ln s-tra"/><text x="488" y="118" class="t t-xs k-tra" text-anchor="middle">subcolección</text>
+<path d="M515 100H731" class="ln s-enl"/><text x="623" y="118" class="t t-xs k-enl" text-anchor="middle">consulta: filtros, orden, página</text>
+<rect x="20" y="152" width="420" height="120" rx="10" class="caja"/>
+<text x="34" y="176" class="t t-s t-b">En la ruta</text>
+<text x="34" y="198" class="t t-s">· la versión arriba de todo: /api/v1</text>
+<text x="34" y="216" class="t t-s">· colecciones en plural: pedidos, pagos</text>
+<text x="34" y="234" class="t t-s">· minúsculas con guiones (kebab-case)</text>
+<text x="34" y="252" class="t t-s">· sustantivos; el verbo lo pone el método</text>
+<rect x="460" y="152" width="420" height="120" rx="10" class="c-apl"/>
+<text x="474" y="176" class="t t-s t-b k-apl">En el JSON de la respuesta</text>
+<text x="474" y="200" class="t t-s t-mono">{"data": {"pagoId": 61561,</text>
+<text x="474" y="218" class="t t-s t-mono">  "pedidoId": 59521, "metodo": "tarjeta",</text>
+<text x="474" y="236" class="t t-s t-mono">  "pagadoEn": "2026-10-14T19:35:05-05:00"}}</text>
+<text x="474" y="258" class="t t-xs t-m">claves en camelCase, también en la consulta</text>
+<rect x="20" y="296" width="860" height="86" rx="10" class="caja"/>
+<text x="36" y="322" class="t t-s t-b">La regla corta: kebab-case en la URL, camelCase en el JSON.</text>
+<text x="36" y="346" class="t t-s">Un recurso de dos palabras: </text>
+<text x="216" y="346" class="t t-s t-mono">/api/v1/metodos-de-pago</text>
+<text x="400" y="346" class="t t-s">en la ruta,</text>
+<text x="474" y="346" class="t t-s t-mono">"metodoDePago"</text>
+<text x="580" y="346" class="t t-s">en el JSON.</text>
+<text x="36" y="368" class="t t-xs t-m">En la ruta, unos servidores distinguen mayúsculas y otros no: mejor no usarlas. JavaScript lee camelCase sin traducir.</text>
+</svg></div><figcaption><b>Anatomía de una petición según los lineamientos.</b> Arriba, una URL partida en piezas de colores (<code>https://www.tienda.ejemplo.com</code>, luego <code>/api/v1/pedidos/59521/pagos</code> y la consulta <code>?estado=aprobado&amp;limite=20</code>): el servidor, el prefijo <code>/api</code>, la versión <code>/v1</code>, la colección <code>pedidos</code>, el identificador, la subcolección <code>pagos</code> y la consulta. Abajo a la izquierda, las reglas de la ruta: versión arriba de todo, colecciones en plural, kebab-case, sustantivos. A la derecha, el JSON de un pago con sus claves en camelCase. Al pie, la regla corta con un ejemplo de dos palabras: <code>/api/v1/metodos-de-pago</code> en la ruta y <code>"metodoDePago"</code> en el JSON.</figcaption></figure><div class="prose"><p>Cada decisión tiene su porqué:</p><ul><li><b>Plural</b>, porque la ruta nombra una colección y un elemento dentro de ella: <code>/pedidos</code> son todos, <code>/pedidos/59521</code> es uno de ellos. Con singular y plural mezclados (<code>/pedido/59521</code> pero <code>/pedidos</code>), quien integra tiene que adivinar cuál toca en cada caso.</li><li><b>Minúsculas con guiones</b> en la ruta, porque el <a href="https://www.rfc-editor.org/rfc/rfc3986" target="_blank" rel="noopener">RFC 3986</a> dice que la ruta de una URI distingue mayúsculas, pero algunos servidores no lo hacen, y porque los guiones bajos se pierden cuando un enlace aparece subrayado. Las minúsculas evitan las dos sorpresas.</li><li><b>camelCase</b> en el JSON, porque JavaScript, el lenguaje de casi todos los clientes web, lo usa para sus propiedades: <code>pedido.creadoEn</code> se lee sin traducir. Python, Ruby y las bases de datos prefieren <code>snake_case</code> (<code>creado_en</code>), y por eso los frameworks traen conversores (los alias de Pydantic, la estrategia de nombres de Jackson en Java). Lo importante no es cuál, sino que sea uno solo en toda la API.</li><li><b>Sustantivos</b>, porque el verbo ya lo dice el método HTTP, como vio el capítulo 13.</li></ul></div></section>
+<section><h2>La versión en la ruta: <code>/api/v1</code></h2><div class="prose"><p>Una API pública no se puede cambiar como se cambia el código de una aplicación. Hay apps instaladas en miles de teléfonos que no se actualizan el mismo día, sistemas de otras áreas que se publicaron hace meses y socios que integraron una vez y no van a volver a tocar su código. Si Diego renombra <code>total</code> a <code>importe</code>, todos ellos se rompen a la vez. La <b>versión</b> (<i>version</i>) de una API es la forma de cambiar sin romper: la v1 sigue funcionando mientras los clientes pasan a la v2.</p><p>Los lineamientos ponen la versión <b>en la ruta</b>, justo después del prefijo: <code>/api/v1/pedidos</code>. Es lo más visible (se ve en el registro, en el navegador, en la documentación), lo más fácil de enrutar en un gateway y lo que menos sorprende a quien integra. No es la única opción:</p><div class="tbl"><table><thead><tr><th>Dónde va la versión</th><th>Ejemplo</th><th>A favor</th><th>En contra</th></tr></thead><tbody><tr><td>En la ruta (la de los lineamientos)</td><td><code>/api/v1/pedidos</code></td><td>visible, fácil de probar y de enrutar</td><td>la misma cosa tiene dos URI</td></tr><tr><td>En una cabecera propia</td><td><code>Api-Version: 2</code></td><td>URI estables</td><td>invisible en un enlace o en el navegador</td></tr><tr><td>En el tipo de medio</td><td><code>Accept: application/vnd.tienda.v2+json</code></td><td>la más fiel a REST</td><td>difícil de probar y de documentar</td></tr><tr><td>Por fecha</td><td>una cabecera con <code>2026-10-14</code></td><td>cambios pequeños y frecuentes</td><td>exige guardar cada variante por fecha</td></tr></tbody></table></div><p>Dos reglas acompañan a la versión en la ruta. La primera: <b>solo el número mayor va en la ruta</b>, y solo cambia cuando hay un cambio que rompe a los clientes. Agregar un campo nuevo a la respuesta no rompe a nadie y no merece una v2. Quitar uno, renombrarlo o volverlo obligatorio en la petición, sí. Cómo distinguir un cambio de otro, y cómo detectarlo automáticamente, es del capítulo 15. La segunda: una versión vieja no se apaga de un día para otro. Se anuncia, se marca como obsoleta y se fija una fecha; la cabecera <code>Sunset</code> (<a href="https://www.rfc-editor.org/rfc/rfc8594" target="_blank" rel="noopener">RFC 8594</a>) dice en cada respuesta cuándo dejará de funcionar. El ciclo completo de versiones, junto con el gateway, es del capítulo 23.</p></div></section>
+<section><h2>Códigos de estado semánticos: cuál usar en cada caso</h2><div class="prose"><p>El capítulo 2 presentó las familias de códigos de estado: 2xx salió bien, 3xx mira en otro lado, 4xx el cliente hizo algo que no sirve, 5xx el servidor falló. Los lineamientos piden <b>códigos semánticos</b> (<i>semantic status codes</i>): el código más específico que describa lo que pasó, nunca un <code>200</code> para todo con el resultado escondido en el cuerpo, como en el nivel 0 de Richardson. El código es lo primero que mira cualquier programa: el cliente de la app decide si mostrar los datos o un error, el monitor cuenta los 5xx para despertar a alguien, el balanceador saca de servicio una copia que da muchos 503 y la caché solo guarda ciertos códigos.</p></div><figure class="fig fig-esquema" id="14-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:760px" role="img" aria-label="Cómo elegir el código de estado, como un árbol de preguntas. La primera pregunta: ¿salió bien? Si sí, en verde: ¿se creó algo? entonces 201 Created con Location; ¿se aceptó pero termina después? 202 Accepted con Location; ¿no hay nada que devolver? 204 No Content; si no, 200 OK. Si no salió bien, la segunda pregunta: ¿de quién es la culpa? Si es del cliente, en naranja, cinco preguntas en orden: ¿no se pudo leer la petición? 400; ¿no sé quién eres? 401; ¿sé quién eres y no puedes? 403; ¿no existe, o no debes saber que existe? 404; ¿choca con el estado del recurso? 409; ¿se entiende pero no cumple las reglas? 422; ¿demasiadas peticiones? 429. Si es del servidor: 500 por un error propio, 502 o 504 si falló o tardó un servicio del que depende, como la Pasarela Ejemplo, y 503 si está sobrecargado o en mantenimiento.">
+<defs>
+<marker id="f14d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="350" y="14" width="200" height="40" rx="20" class="caja"/>
+<text x="450" y="39" class="t t-b" text-anchor="middle">¿Salió bien?</text>
+<path d="M350 34H140V70" class="ln" marker-end="url(#f14d2-a)"/>
+<text x="240" y="28" class="t t-xs k-apl">SÍ</text>
+<path d="M550 34H640V70" class="ln" marker-end="url(#f14d2-a)"/>
+<text x="580" y="28" class="t t-xs k-warm">NO</text>
+<rect x="20" y="72" width="250" height="270" rx="10" class="c-apl"/>
+<text x="36" y="98" class="t t-xs t-b k-apl">2XX · ÉXITO</text>
+<text x="36" y="124" class="t t-s">¿se creó algo?</text>
+<text x="200" y="124" class="t t-s t-b t-mono">201</text>
+<text x="36" y="140" class="t t-xs t-m">con Location</text>
+<text x="36" y="170" class="t t-s">¿termina después?</text>
+<text x="200" y="170" class="t t-s t-b t-mono">202</text>
+<text x="36" y="186" class="t t-xs t-m">con Location para consultar</text>
+<text x="36" y="216" class="t t-s">¿nada que devolver?</text>
+<text x="200" y="216" class="t t-s t-b t-mono">204</text>
+<text x="36" y="232" class="t t-xs t-m">sin cuerpo</text>
+<text x="36" y="262" class="t t-s">si no</text>
+<text x="200" y="262" class="t t-s t-b t-mono">200</text>
+<text x="36" y="278" class="t t-xs t-m">con data</text>
+<text x="36" y="318" class="t t-xs t-m">las preguntas van en orden:</text>
+<text x="36" y="332" class="t t-xs t-m">gana la primera que dice sí</text>
+<rect x="540" y="72" width="200" height="40" rx="20" class="caja"/>
+<text x="640" y="97" class="t t-s t-b" text-anchor="middle">¿De quién es la culpa?</text>
+<path d="M590 112V136H430V150" class="ln" marker-end="url(#f14d2-a)"/>
+<text x="470" y="130" class="t t-xs t-m">del cliente</text>
+<path d="M700 112V150" class="ln" marker-end="url(#f14d2-a)"/>
+<text x="708" y="134" class="t t-xs t-m">del servidor</text>
+<rect x="290" y="152" width="370" height="330" rx="10" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="306" y="178" class="t t-xs t-b k-warm">4XX · EL CLIENTE PUEDE CORREGIR ALGO</text>
+<text x="306" y="206" class="t t-s">¿no se pudo leer? (JSON roto, parámetro malo)</text>
+<text x="626" y="206" class="t t-s t-b t-mono">400</text>
+<text x="306" y="236" class="t t-s">¿no sé quién eres?</text>
+<text x="626" y="236" class="t t-s t-b t-mono">401</text>
+<text x="306" y="266" class="t t-s">¿sé quién eres y no puedes?</text>
+<text x="626" y="266" class="t t-s t-b t-mono">403</text>
+<text x="306" y="296" class="t t-s">¿no existe, o no debes saber que existe?</text>
+<text x="626" y="296" class="t t-s t-b t-mono">404</text>
+<text x="306" y="326" class="t t-s">¿choca con el estado del recurso?</text>
+<text x="626" y="326" class="t t-s t-b t-mono">409</text>
+<text x="306" y="356" class="t t-s">¿se entiende, pero no cumple las reglas?</text>
+<text x="626" y="356" class="t t-s t-b t-mono">422</text>
+<text x="306" y="386" class="t t-s">¿demasiadas peticiones?</text>
+<text x="626" y="386" class="t t-s t-b t-mono">429</text>
+<text x="306" y="420" class="t t-xs t-m">además: 405 método no permitido (con Allow),</text>
+<text x="306" y="436" class="t t-xs t-m">415 tipo de cuerpo no soportado</text>
+<text x="306" y="464" class="t t-xs t-m">todo error lleva codigo, mensaje y traceId</text>
+<rect x="680" y="152" width="200" height="330" rx="10" class="caja"/>
+<text x="694" y="178" class="t t-xs t-b">5XX · EL CLIENTE</text>
+<text x="694" y="192" class="t t-xs t-b">NO PUEDE HACER NADA</text>
+<text x="694" y="222" class="t t-s">error propio</text>
+<text x="846" y="222" class="t t-s t-b t-mono">500</text>
+<text x="694" y="252" class="t t-s">falló un servicio</text>
+<text x="694" y="268" class="t t-s">del que dependo</text>
+<text x="846" y="260" class="t t-s t-b t-mono">502</text>
+<text x="694" y="298" class="t t-s">sobrecarga o</text>
+<text x="694" y="314" class="t t-s">mantenimiento</text>
+<text x="846" y="306" class="t t-s t-b t-mono">503</text>
+<text x="694" y="344" class="t t-s">ese servicio</text>
+<text x="694" y="360" class="t t-s">no respondió a tiempo</text>
+<text x="846" y="352" class="t t-s t-b t-mono">504</text>
+<text x="694" y="400" class="t t-xs t-m">mensaje genérico; el</text>
+<text x="694" y="414" class="t t-xs t-m">detalle, en el registro</text>
+<text x="694" y="428" class="t t-xs t-m">con el traceId</text>
+</svg></div><figcaption><b>Cómo elegir el código de estado.</b> Un árbol de preguntas que empieza en «¿Salió bien?». Por el sí, en verde: ¿se creó algo? 201 con <code>Location</code>; ¿termina después? 202 con <code>Location</code>; ¿nada que devolver? 204; si no, 200. Por el no, la pregunta «¿de quién es la culpa?». Del cliente, en naranja, en orden: ¿no se pudo leer? 400; ¿no sé quién eres? 401; ¿sé quién eres y no puedes? 403; ¿no existe, o no debes saber que existe? 404; ¿choca con el estado del recurso? 409; ¿se entiende pero no cumple las reglas? 422; ¿demasiadas peticiones? 429; además, 405 y 415. Del servidor: 500 por un error propio, 502 si falló un servicio del que depende, 503 por sobrecarga o mantenimiento y 504 si ese servicio no respondió a tiempo.</figcaption></figure><div class="prose"><p>La API de pedidos usa estos, cada uno con su código de error en kebab-case:</p><div class="tbl"><table><thead><tr><th>Estado</th><th>Cuándo, en el servicio de pedidos</th><th><code>codigo</code> del error</th></tr></thead><tbody><tr><td><code>200 OK</code></td><td>se leyó el pedido o la lista</td><td></td></tr><tr><td><code>201 Created</code></td><td>se creó un pedido, un pago o una cancelación; va con <code>Location</code></td><td></td></tr><tr><td><code>202 Accepted</code></td><td>la Pasarela Ejemplo confirmará después (capítulo 17)</td><td></td></tr><tr><td><code>204 No Content</code></td><td>se borró algo y no hay nada que devolver</td><td></td></tr><tr><td><code>400 Bad Request</code></td><td>el JSON no se pudo leer, o un parámetro de la consulta no sirve</td><td><code>json-invalido</code>, <code>parametro-invalido</code></td></tr><tr><td><code>401 Unauthorized</code></td><td>falta el token o venció (capítulo 11)</td><td><code>no-autenticado</code></td></tr><tr><td><code>403 Forbidden</code></td><td>se sabe quién es, y no tiene permiso</td><td><code>sin-permiso</code></td></tr><tr><td><code>404 Not Found</code></td><td>el pedido no existe, o es de otra persona</td><td><code>pedido-no-encontrado</code></td></tr><tr><td><code>405 Method Not Allowed</code></td><td>el recurso existe, pero no con ese método; va con <code>Allow</code></td><td><code>metodo-no-permitido</code></td></tr><tr><td><code>409 Conflict</code></td><td>pagar un pedido que no está «creado»</td><td><code>pedido-no-pagable</code></td></tr><tr><td><code>415 Unsupported Media Type</code></td><td>el cuerpo no es <code>application/json</code></td><td><code>tipo-no-soportado</code></td></tr><tr><td><code>422 Unprocessable Content</code></td><td>el JSON se entiende, pero una línea tiene cantidad 0</td><td><code>pedido-invalido</code></td></tr><tr><td><code>500 Internal Server Error</code></td><td>algo falló adentro; el detalle va al registro</td><td><code>error-interno</code></td></tr></tbody></table></div><p>Tres pares se confunden siempre, y conviene fijarlos:</p><ul><li><b>400 o 422.</b> Los lineamientos usan <code>400</code> cuando el servidor no pudo leer la petición (JSON cortado, un <code>limite=mil</code> donde va un número) y <code>422</code> cuando la leyó bien y no cumple las reglas del negocio (una cantidad 0, un producto que no existe). El <code>422</code> nació en WebDAV y la semántica actual de HTTP (<a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a>) lo adoptó con el nombre <i>Unprocessable Content</i>. Muchas APIs usan <code>400</code> para los dos casos; lo importante es elegir y no mezclar.</li><li><b>401 o 403.</b> El nombre del <code>401</code>, <i>Unauthorized</i>, es un error histórico: significa «no autenticado», no sé quién eres, y va con la cabecera <code>WWW-Authenticate</code>. El <code>403</code> es «sé quién eres, y no puedes».</li><li><b>403 o 404 para lo ajeno.</b> Si Renata pide un pedido de otra clienta, un <code>403</code> le confirma que ese pedido existe, y eso ya es información para un curioso que prueba números. Los lineamientos responden <code>404</code>, igual que la lista de tareas de Aplicaciones web cuando la tarea es de otro usuario. Los ataques que aprovechan estos descuidos están en el capítulo 18.</li></ul></div><div class="lab" id="14-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Elige el código de estado: diez situaciones del servicio de pedidos</h3></div><p class="hint">Diez tarjetas, cada una con una situación del servicio de pedidos: consultar el 59521, crear el pedido nuevo, un pago que confirma la Pasarela Ejemplo minutos después, una tarjeta guardada que se borra, un JSON cortado, una petición sin token, el pedido de otra clienta, pagar un pedido entregado, una cantidad 0 y la base de datos caída. Elige un código para cada una y lee por qué es ese, y qué dice el código que elegiste si te equivocaste.</p><style>
+[id="14-lab-2"] .r14b-barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px}
+[id="14-lab-2"] .r14b-lista{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+[id="14-lab-2"] .r14b-carta{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;display:grid;gap:8px;align-content:start;min-width:0}
+[id="14-lab-2"] .r14b-carta p{margin:0;font:500 .9rem/1.4 var(--f-body)}
+[id="14-lab-2"] .r14b-carta .btns button{font:600 .8rem var(--f-mono);min-width:44px}
+[id="14-lab-2"] .r14b-carta.bien{border-color:var(--good)} [id="14-lab-2"] .r14b-carta.mal{border-color:var(--warm)}
+[id="14-lab-2"] .r14b-fb{font:400 .82rem/1.45 var(--f-body);border-radius:8px;padding:7px 9px;background:var(--paper)}
+[id="14-lab-2"] .r14b-fb b.si{color:var(--good)} [id="14-lab-2"] .r14b-fb b.no{color:var(--warm)}
+[id="14-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="r14b-barra">
+  <span class="hint" style="margin:0">Elige el código de estado de cada situación del servicio de pedidos.</span>
+  <div class="btns"><button type="button" id="r14b-reini">Empezar de nuevo</button></div>
+</div>
+<div class="r14b-lista" id="r14b-lista"></div>
+<div class="readout texto" id="r14b-out" aria-live="polite"></div></div></section>
+<section><h2>El sobre de respuesta: <code>data</code> para el éxito, sin campos redundantes como <code>success</code></h2><div class="prose"><p>Una respuesta exitosa de la API de pedidos lleva su contenido dentro de un objeto con una sola clave, <code>data</code>. A esa envoltura se le llama <b>sobre</b> (<i>envelope</i>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{"data": {"pedidoId": 59521, "estado": "entregado", "total": {"monto": "173.70", "moneda": "USD"}}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Una lista también va en <code>data</code>, como un arreglo, y lo que no es un pedido sino información sobre la respuesta (cuántos se pidieron, dónde sigue la página) va en un segundo campo, <code>meta</code>. Nada más va en la raíz.</p></div><figure class="fig fig-esquema" id="14-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="El sobre de respuesta, en tres tarjetas. A la izquierda, un éxito: 200 OK con el cuerpo data y el pedido adentro; tachado en naranja, lo que no va: success true, status ok y code 200, porque repiten lo que ya dice el código de estado. Al centro, una lista: data con un arreglo de pedidos y meta con limite y siguienteCursor. A la derecha, un error: 404 con error, que tiene codigo pedido-no-encontrado, para el programa; mensaje, para la persona; detalles opcionales, para cada campo; y traceId fuera de error, que también viaja en la cabecera X-Trace-Id y está en el registro del servidor, para encontrar el caso. Al pie: el código de estado dice si salió bien; el cuerpo dice qué.">
+<rect x="20" y="16" width="270" height="330" rx="10" class="c-apl"/>
+<text x="36" y="42" class="t t-xs t-b k-apl">ÉXITO · 200 OK</text>
+<text x="36" y="70" class="t t-s t-mono">{</text>
+<text x="36" y="88" class="t t-s t-mono">  "data": {</text>
+<text x="36" y="106" class="t t-s t-mono">    "pedidoId": 59521,</text>
+<text x="36" y="124" class="t t-s t-mono">    "estado": "entregado",</text>
+<text x="36" y="142" class="t t-s t-mono">    "total": {…}</text>
+<text x="36" y="160" class="t t-s t-mono">  }</text>
+<text x="36" y="178" class="t t-s t-mono">}</text>
+<text x="36" y="214" class="t t-xs t-b k-warm">LO QUE NO VA</text>
+<text x="36" y="238" class="t t-s t-mono k-warm" style="text-decoration:line-through">"success": true,</text>
+<text x="36" y="258" class="t t-s t-mono k-warm" style="text-decoration:line-through">"status": "ok",</text>
+<text x="36" y="278" class="t t-s t-mono k-warm" style="text-decoration:line-through">"code": 200,</text>
+<text x="36" y="306" class="t t-xs t-m">repiten lo que ya dice la</text>
+<text x="36" y="320" class="t t-xs t-m">primera línea de la respuesta</text>
+<rect x="310" y="16" width="250" height="330" rx="10" class="c-apl"/>
+<text x="326" y="42" class="t t-xs t-b k-apl">LISTA · 200 OK</text>
+<text x="326" y="70" class="t t-s t-mono">{</text>
+<text x="326" y="88" class="t t-s t-mono">  "data": [</text>
+<text x="326" y="106" class="t t-s t-mono">    {"pedidoId": 60236, …},</text>
+<text x="326" y="124" class="t t-s t-mono">    {"pedidoId": 60235, …}</text>
+<text x="326" y="142" class="t t-s t-mono">  ],</text>
+<text x="326" y="160" class="t t-s t-mono">  "meta": {</text>
+<text x="326" y="178" class="t t-s t-mono">    "limite": 2,</text>
+<text x="326" y="196" class="t t-s t-mono">    "siguienteCursor": "…"</text>
+<text x="326" y="214" class="t t-s t-mono">  }</text>
+<text x="326" y="232" class="t t-s t-mono">}</text>
+<text x="326" y="270" class="t t-xs t-m">meta solo cuando hace falta:</text>
+<text x="326" y="284" class="t t-xs t-m">datos sobre la respuesta, no</text>
+<text x="326" y="298" class="t t-xs t-m">sobre los pedidos</text>
+<rect x="580" y="16" width="300" height="330" rx="10" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="596" y="42" class="t t-xs t-b k-warm">ERROR · 404 NOT FOUND</text>
+<text x="596" y="70" class="t t-s t-mono">{</text>
+<text x="596" y="88" class="t t-s t-mono">  "error": {</text>
+<text x="596" y="106" class="t t-s t-mono">    "codigo": "pedido-no-</text>
+<text x="596" y="122" class="t t-s t-mono">        encontrado",</text>
+<text x="596" y="140" class="t t-s t-mono">    "mensaje": "No existe…",</text>
+<text x="596" y="158" class="t t-s t-mono">    "detalles": [ … ]</text>
+<text x="596" y="176" class="t t-s t-mono">  },</text>
+<text x="596" y="194" class="t t-s t-mono">  "traceId": "9daa37e5…"</text>
+<text x="596" y="212" class="t t-s t-mono">}</text>
+<text x="596" y="244" class="t t-xs"><tspan class="t-b">codigo</tspan>: para el programa, estable</text>
+<text x="596" y="262" class="t t-xs"><tspan class="t-b">mensaje</tspan>: para la persona</text>
+<text x="596" y="280" class="t t-xs"><tspan class="t-b">detalles</tspan>: uno por campo (opcional)</text>
+<text x="596" y="298" class="t t-xs"><tspan class="t-b">traceId</tspan>: para encontrar el caso;</text>
+<text x="596" y="314" class="t t-xs">también en X-Trace-Id y en el registro</text>
+<rect x="20" y="366" width="860" height="66" rx="10" class="caja"/>
+<text x="36" y="392" class="t t-s t-b">El código de estado dice si salió bien; el cuerpo dice qué.</text>
+<text x="36" y="414" class="t t-s t-m">Nunca las dos cosas a la vez: un 2xx no trae error, ni siquiera null, y un error no trae data.</text>
+</svg></div><figcaption><b>El sobre de respuesta, en tres tarjetas.</b> A la izquierda, un éxito <code>200</code> con <code>{"data": {…}}</code> y, tachado en naranja, lo que no va: <code>"success": true</code>, <code>"status": "ok"</code> y <code>"code": 200</code>, que repiten la primera línea de la respuesta. En el centro, una lista con <code>data</code> como arreglo y <code>meta</code> con <code>limite</code> y <code>siguienteCursor</code>. A la derecha, un error <code>404</code> con <code>error</code> (<code>codigo</code>, <code>mensaje</code>, <code>detalles</code>) y <code>traceId</code> afuera, cada campo con para quién es: el código para el programa, el mensaje para la persona, los detalles por campo y el <code>traceId</code> para encontrar el caso. Al pie: el código de estado dice si salió bien; el cuerpo dice qué.</figcaption></figure><div class="prose"><p>¿Por qué un sobre, si el pedido solo ya es un objeto JSON? Por tres razones:</p><ol class="steps"><li><span><b>Lugar para crecer.</b> Si el pedido va suelto en la raíz y mañana hace falta agregar información de paginación o un aviso de obsolescencia, no hay dónde ponerla sin mezclarla con los campos del pedido. Con el sobre, <code>meta</code> está ahí desde el principio.</span></li><li><span><b>La misma forma en todas partes.</b> El cliente sabe que el éxito siempre está en <code>data</code> y el error siempre en <code>error</code>, en cualquier servicio. Un solo envoltorio en el código del cliente lee todas las respuestas.</span></li><li><span><b>Nunca un arreglo en la raíz.</b> Hace años, en algunos navegadores, una respuesta que era un arreglo JSON suelto podía leerse desde otro sitio con un ataque llamado <i>JSON hijacking</i>. Los navegadores actuales ya no lo permiten, pero la costumbre de envolver quedó, y además deja lugar para <code>meta</code>.</span></li></ol><p>El sobre de los lineamientos no lleva campos como <code>success</code>, <code>ok</code>, <code>status</code> o <code>code</code>. El motivo es que <b>repiten lo que ya dice el código de estado</b>, y lo repetido termina contradiciéndose. Todo equipo que mantuvo una API con <code>success</code> encontró alguna vez un <code>200 OK</code> con <code>{"success": false}</code> (¿salió bien o mal?) o un <code>500</code> con <code>{"success": true}</code>. Con el código de estado como única fuente, esa pregunta no existe. La regla corta del pie de la figura lo resume: el código dice si salió bien; el cuerpo dice qué. Y un <code>204</code> no lleva cuerpo.</p></div></section>
+<section><h2>Errores con código, mensaje, detalles y <code>traceId</code></h2><div class="prose"><p>Un error de la API de pedidos tiene siempre esta forma:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{</span>
+<span class="ln">  "error": {</span>
+<span class="ln">    "codigo": "pedido-invalido",</span>
+<span class="ln">    "mensaje": "El pedido no cumple las reglas.",</span>
+<span class="ln">    "detalles": [</span>
+<span class="ln">      {"campo": "lineas[0].cantidad", "problema": "debe ser 1 o más"}</span>
+<span class="ln">    ]</span>
+<span class="ln">  },</span>
+<span class="ln">  "traceId": "9daa37e51b591d75"</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada parte es para alguien distinto, como vio Ingeniería de software en su capítulo de errores:</p><ul><li><b><code>codigo</code></b> es para el programa. Es estable, en kebab-case, y no cambia aunque cambie la redacción o el idioma del mensaje: la app decide qué mostrar según <code>pedido-no-pagable</code>, nunca buscando palabras dentro del mensaje.</li><li><b><code>mensaje</code></b> es para la persona: en su idioma, sin jerga y, si se puede, con lo que puede hacer. Nunca la traza, el nombre de una tabla ni el texto de la excepción de la base de datos, que no le sirven a nadie afuera y le enseñan a un atacante cómo está hecho el sistema.</li><li><b><code>detalles</code></b> es opcional: una lista con un elemento por cada problema, para que un formulario marque cada campo. El revisor del proyecto exige que, si está, sea una lista.</li><li><b><code>traceId</code></b> está fuera de <code>error</code>, al lado. Es el identificador único de la petición: el mismo valor viaja en la cabecera <code>X-Trace-Id</code> de toda respuesta y en cada línea del registro del servidor que tenga que ver con ella. Cuando Renata llama porque «le salió un error», el código que dicta lleva a Diego a la línea exacta del registro.</li></ul><p>Un error <code>500</code> sigue la misma forma, con un <code>codigo</code> genérico (<code>error-interno</code>), un mensaje genérico y el <code>traceId</code>. El detalle de lo que falló va al registro, nunca a la respuesta.</p><h3>El estándar alternativo: <i>Problem Details</i> (<a href="https://www.rfc-editor.org/rfc/rfc9457" target="_blank" rel="noopener">RFC 9457</a>)</h3><p>El sobre de los lineamientos no es la única forma pública de escribir errores. Existe un estándar de la IETF para eso: <b><i>Problem Details for HTTP APIs</b></i>, publicado en marzo de 2016 como <a href="https://www.rfc-editor.org/rfc/rfc7807" target="_blank" rel="noopener">RFC 7807</a> y reemplazado en julio de 2023 por el <a href="https://www.rfc-editor.org/rfc/rfc9457" target="_blank" rel="noopener">RFC 9457</a>. Define un tipo de medio propio, <code>application/problem+json</code>, y cinco campos con nombre fijo: <code>type</code> (una URI que identifica el tipo de problema, <code>about:blank</code> si no hay uno), <code>title</code> (un resumen corto que no cambia de un caso a otro del mismo tipo), <code>status</code> (el código HTTP), <code>detail</code> (la explicación de este caso) e <code>instance</code> (una URI de este caso concreto). Admite <b>miembros de extensión</b> (<i>extension members</i>): campos propios como <code>traceId</code>.</p></div><figure class="fig fig-comparacion" id="14-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="El mismo error con el sobre de los lineamientos y con Problem Details, el RFC 9457. A la izquierda, el sobre propio, con Content-Type application/json: error con codigo pedido-no-encontrado y mensaje No existe el pedido 99999, y traceId. A la derecha, Problem Details, con Content-Type application/problem+json: type, una URI que identifica el tipo de problema; title, Pedido no encontrado, igual para todos los casos de ese tipo; status 404; detail, el mensaje de este caso; instance, la ruta que falló; y traceId como miembro de extensión. Flechas unen los campos equivalentes: codigo con type, mensaje con detail, traceId con traceId. Abajo, cuándo conviene cada uno: el sobre propio cuando la empresa ya lo usa en todos sus servicios y sus clientes; Problem Details cuando la API es pública, cuando conviven equipos y frameworks distintos, o cuando las herramientas ya lo entienden.">
+<defs>
+<marker id="f14d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="16" width="380" height="250" rx="10" class="c-apl"/>
+<text x="36" y="42" class="t t-xs t-b k-apl">EL SOBRE DE LOS LINEAMIENTOS</text>
+<text x="36" y="62" class="t t-xs t-mono t-m">Content-Type: application/json</text>
+<text x="36" y="96" class="t t-s t-mono">{"error": {</text>
+<text x="36" y="118" class="t t-s t-mono">   "codigo": "pedido-no-encontrado",</text>
+<text x="36" y="140" class="t t-s t-mono">   "mensaje": "No existe el pedido 99999."</text>
+<text x="36" y="162" class="t t-s t-mono"> },</text>
+<text x="36" y="184" class="t t-s t-mono"> "traceId": "9daa37e51b591d75"}</text>
+<text x="36" y="222" class="t t-xs t-m">un nombre corto y estable por error;</text>
+<text x="36" y="238" class="t t-xs t-m">igual en todos los servicios de la casa</text>
+<rect x="500" y="16" width="380" height="250" rx="10" class="caja"/>
+<text x="516" y="42" class="t t-xs t-b">PROBLEM DETAILS (RFC 9457)</text>
+<text x="516" y="62" class="t t-xs t-mono t-m">Content-Type: application/problem+json</text>
+<text x="516" y="96" class="t t-s t-mono">{"type": "https://…/pedido-no-encontrado",</text>
+<text x="516" y="118" class="t t-s t-mono"> "title": "Pedido no encontrado",</text>
+<text x="516" y="140" class="t t-s t-mono"> "status": 404,</text>
+<text x="516" y="162" class="t t-s t-mono"> "detail": "No existe el pedido 99999.",</text>
+<text x="516" y="184" class="t t-s t-mono"> "instance": "/api/v1/pedidos/99999",</text>
+<text x="516" y="206" class="t t-s t-mono"> "traceId": "9daa37e51b591d75"}</text>
+<text x="516" y="238" class="t t-xs t-m">traceId es un miembro de extensión</text>
+<path d="M320 114C410 114 420 92 510 92" class="ln" marker-end="url(#f14d4-a)"/>
+<path d="M340 136C420 136 430 158 510 158" class="ln" marker-end="url(#f14d4-a)"/>
+<path d="M290 180C400 180 410 202 510 202" class="ln" marker-end="url(#f14d4-a)"/>
+<rect x="20" y="290" width="420" height="144" rx="10" class="caja"/>
+<text x="36" y="316" class="t t-s t-b">Conviene el sobre propio cuando…</text>
+<text x="36" y="340" class="t t-s">· la casa ya lo usa en todos sus servicios</text>
+<text x="36" y="360" class="t t-s">  y sus clientes lo leen así</text>
+<text x="36" y="380" class="t t-s">· se quiere la misma forma para éxito y error</text>
+<text x="36" y="400" class="t t-s">· los clientes son propios (la app, la web)</text>
+<rect x="460" y="290" width="420" height="144" rx="10" class="caja"/>
+<text x="476" y="316" class="t t-s t-b">Conviene Problem Details cuando…</text>
+<text x="476" y="340" class="t t-s">· la API es pública o la usan terceros</text>
+<text x="476" y="360" class="t t-s">· conviven equipos, lenguajes y frameworks</text>
+<text x="476" y="380" class="t t-s">· el framework o el gateway ya lo producen</text>
+<text x="476" y="400" class="t t-s">· se quiere un estándar sin documentarlo aparte</text>
+</svg></div><figcaption><b>El mismo error con el sobre de los lineamientos y con <i>Problem Details</i>.</b> Arriba, lado a lado: el sobre propio (<code>application/json</code>, con <code>error.codigo</code>, <code>error.mensaje</code> y <code>traceId</code>) y el <a href="https://www.rfc-editor.org/rfc/rfc9457" target="_blank" rel="noopener">RFC 9457</a> (<code>application/problem+json</code>, con <code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>, <code>instance</code> y <code>traceId</code> como extensión). Flechas unen los campos equivalentes: <code>codigo</code> con <code>type</code>, <code>mensaje</code> con <code>detail</code>, <code>traceId</code> con <code>traceId</code>. Abajo, cuándo conviene cada uno: el sobre propio si la casa ya lo usa en todos sus servicios y los clientes son propios; <i>Problem Details</i> si la API es pública, si conviven equipos y frameworks distintos o si el framework y el gateway ya lo producen.</figcaption></figure><div class="prose"><p>La traducción es casi uno a uno, y el proyecto la tiene en <code>sobre.py</code> (<code>a_problem_details</code>). La diferencia de fondo no es técnica, es de quién lee. <i>Problem Details</i> tiene a su favor ser un estándar: Spring Framework 6 lo trae con la clase <code>ProblemDetail</code>, ASP.NET Core con su servicio de <i>Problem Details</i>, y muchas bibliotecas de clientes y gateways lo reconocen por su <code>Content-Type</code>, sin documentación extra. El sobre propio tiene a su favor la simetría (éxito en <code>data</code>, error en <code>error</code>, siempre un objeto con una clave conocida) y un código corto y legible en lugar de una URI. Una regla práctica:</p><ul><li>Si la casa ya tiene un sobre y lo usan todos sus servicios y sus clientes, se sigue con él. Cambiar la forma de los errores es un cambio que rompe a todos.</li><li>Si la API es pública o la integran terceros, o si cada equipo usa un framework distinto que ya produce <i>Problem Details</i>, conviene el estándar.</li><li>Mezclar los dos en una misma API es lo único claramente malo: el cliente tendría que preguntar en cada respuesta qué forma trae.</li></ul><p>Este curso sigue el sobre propio porque es el que ya usan los demás cursos de la biblioteca, y el capítulo 25, al hablar de los prompts del backend, lo nombra igual.</p></div><div class="lab" id="14-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Revisor de APIs: pega una respuesta JSON y el lab marca lo que no cumple</h3></div><p class="hint">Pega una respuesta JSON, elige su código de estado y, si quieres, escribe su ruta. El revisor aplica las mismas reglas que <code>revisor.py</code> del proyecto: el sobre (<code>data</code>, <code>meta</code>, <code>error</code>, <code>traceId</code>), los campos redundantes, camelCase en las claves, el código en kebab-case, el dinero como texto con su moneda, las fechas con zona, los identificadores demasiado grandes y las rutas (versión, plural, sin verbos). Empieza por los ejemplos «Mala» y «Pago raro», y prueba a cambiar el estado de una respuesta buena a 404.</p><style>
+[id="14-lab-1"] .r14a-pres{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+[id="14-lab-1"] .r14a-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+[id="14-lab-1"] .r14a-meta select{width:auto}
+[id="14-lab-1"] .r14a-meta input{flex:1 1 220px;min-width:0;font:400 .88rem var(--f-mono);padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+[id="14-lab-1"] textarea{width:100%;box-sizing:border-box;min-height:220px;font:400 .82rem/1.45 var(--f-mono);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);resize:vertical;font-variant-ligatures:none}
+[id="14-lab-1"] .r14a-lista{list-style:none;margin:10px 0;padding:0;display:grid;gap:6px}
+[id="14-lab-1"] .r14a-lista li{border:1.5px solid var(--warm);border-radius:8px;padding:6px 9px;background:var(--card);font:400 .86rem/1.4 var(--f-body);min-width:0;overflow-wrap:anywhere}
+[id="14-lab-1"] .r14a-lista code{font-size:.78rem}
+[id="14-lab-1"] .r14a-regla{display:inline-block;font:700 .7rem var(--f-mono);color:var(--warm);margin-right:6px}
+[id="14-lab-1"] .r14a-bien{border:1.5px solid var(--good);border-radius:8px;padding:8px 10px;margin:10px 0;color:var(--good);font-weight:600}
+[id="14-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Pega una respuesta JSON (o elige un ejemplo), indica su código de estado y, si quieres, la ruta. El revisor aplica las mismas reglas que <code>cap14_lineamientos/revisor.py</code>.</p>
+<div class="r14a-pres btns" id="r14a-pres" role="group" aria-label="Ejemplos"></div>
+<div class="r14a-meta">
+  <label for="r14a-est" class="hint" style="margin:0">Estado</label>
+  <select id="r14a-est"><option>200</option><option>201</option><option>204</option><option>400</option><option>404</option><option>409</option><option>422</option><option>500</option></select>
+  <label for="r14a-ruta" class="hint" style="margin:0">Ruta</label>
+  <input id="r14a-ruta" type="text" spellcheck="false" autocomplete="off" placeholder="/api/v1/pedidos/59521">
+</div>
+<label for="r14a-json" class="hint">Cuerpo de la respuesta</label>
+<textarea id="r14a-json" spellcheck="false"></textarea>
+<div id="r14a-res" aria-live="polite"></div>
+<div class="readout texto" id="r14a-out"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Pasa respuestas por el revisor, también una de la API en vivo</h3></div><p>Vas a revisar los tres ejemplos del capítulo y después una respuesta real de la API de pedidos v1. Si ya tienes <code>pedidos-ejemplo</code> con su entorno virtual de un capítulo anterior, actívalo y empieza por la línea del revisor.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar -xf pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap14_lineamientos.revisor cap14_lineamientos/ejemplos/respuesta-mala.json</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap14_lineamientos.revisor cap14_lineamientos/ejemplos/error-malo.json --estado 404 --ruta /api/obtenerPedido/99999</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o pedidos-ejemplo.zip https://aaramirez.github.io/backend/pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip pedidos-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd pedidos-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap14_lineamientos.revisor cap14_lineamientos/ejemplos/respuesta-mala.json</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap14_lineamientos.revisor cap14_lineamientos/ejemplos/error-malo.json --estado 404 --ruta /api/obtenerPedido/99999</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Ahora levanta la API en esa terminal con <code>python -m cap14_lineamientos.servidor</code>, abre otra, entra a <code>pedidos-ejemplo</code>, activa el entorno y escribe:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s -o respuesta.json http://localhost:8000/api/v1/pedidos/99999</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap14_lineamientos.revisor respuesta.json --estado 404</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Get-Content respuesta.json</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s -o respuesta.json http://localhost:8000/api/v1/pedidos/99999</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap14_lineamientos.revisor respuesta.json --estado 404</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cat respuesta.json</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara los hallazgos de <code>respuesta-mala.json</code> con el archivo: busca cada clave que señala.</span></li><li><span>En el error malo, cuenta cuántos hallazgos son del cuerpo y cuántos de la ruta.</span></li><li><span>Revisa la respuesta real y mírala con tus ojos. Al terminar, detén el servidor con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> la respuesta mala tiene cinco hallazgos: <code>campo-redundante</code> (<code>success</code>), dos <code>clave-no-camel</code> (<code>data.pedido_id</code> y <code>data.Estado</code>), <code>fecha-sin-zona</code> (<code>data.creadoEn</code> sin la <code>T</code> ni la zona) y <code>dinero-como-numero</code> (<code>data.total</code>). El error malo tiene tres del cuerpo (<code>success</code>, el código <code>PEDIDO_NO_ENCONTRADO</code> que no es kebab-case y el <code>traceId</code> que falta) y tres de la ruta (sin versión, <code>obtenerPedido</code> no es kebab-case y tiene un verbo). Cada vez que encuentra algo, el revisor sale con código 1, para poder usarlo en una revisión automática. La respuesta real dice <code>Cumple los lineamientos.</code>: un <code>404</code> con <code>pedido-no-encontrado</code>, su mensaje y un <code>traceId</code> de 16 caracteres que cambia en cada petición. Si usas Git Bash en Windows, escribe <code>MSYS_NO_PATHCONV=1</code> antes del segundo comando del revisor, o la ruta <code>/api/...</code> se convierte en una ruta de disco.</p></div></section>
+<section><h2>Paginación, filtros y orden</h2><div class="prose"><p>La lista de pedidos de Tienda Ejemplo no cabe en una respuesta: en octubre de 2026 la tienda vendió por más de 780 mil dólares, y cada venta es un pedido. Una API que devuelve todo en un <code>GET /api/v1/pedidos</code> tarda, gasta memoria en los dos lados y se cae el día que la tabla crece. La <b>paginación</b> (<i>pagination</i>) parte la lista en páginas, y hay dos formas de pedir la siguiente.</p><p>La primera es por <b>desplazamiento</b> (<i>offset pagination</i>): «sáltate 40 y dame 20», <code>?desplazamiento=40&amp;limite=20</code>. Es la más intuitiva, se traduce directo a <code>OFFSET 40 LIMIT 20</code> en SQL y permite saltar a la página 7. Tiene dos problemas. Uno de rendimiento: para saltarse 100 000 filas, la base de datos igual las recorre. Y uno de corrección, que es el que importa aquí: <b>las posiciones se mueven</b>. Si mientras Renata mira la página 1 llegan dos pedidos nuevos al principio, todo se corre dos lugares, y la página 2 le repite los dos últimos que ya vio. Si en cambio un pedido sale de la lista, otro queda sin ver.</p><p>La segunda es por <b>cursor</b> (<i>cursor pagination</i> o <i>keyset pagination</i>): «dame 20 más viejos que el último que viste». La respuesta trae un <b>cursor</b>, un marcador opaco que el cliente devuelve tal cual en la petición siguiente; el servidor lo traduce a una condición como <code>WHERE pedido_id &lt; 59518</code>, que con un índice es rápida en cualquier página. Como el cursor recuerda un elemento y no una posición, los pedidos que llegan o salen no lo mueven. A cambio, no se puede saltar a la página 7: solo avanzar.</p></div><figure class="fig fig-esquema" id="14-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Paginación por desplazamiento y por cursor sobre una lista que cambia. Arriba, la lista de pedidos del más nuevo al más viejo, de 4 en 4: la página 1 trae 59521, 59520, 59519 y 59518. Mientras se lee, llegan dos pedidos nuevos, 59522 y 59523, que se ponen al principio y corren todo dos lugares. Abajo a la izquierda, por desplazamiento, la página 2 pide saltarse 4 y dar 4: trae 59519, 59518, 59517 y 59516; los dos primeros, en naranja, ya se habían visto. Abajo a la derecha, por cursor, la página 2 pide los 4 más viejos que el 59518: trae 59517, 59516, 59515 y 59514, sin repetir. Al pie: el desplazamiento cuenta posiciones, y las posiciones se mueven; el cursor recuerda el último visto, que no se mueve.">
+<text x="20" y="30" class="t t-xs t-b t-m">PÁGINA 1 (LIMITE=4), IGUAL EN LAS DOS FORMAS</text>
+<g class="t t-s t-mono">
+<rect x="20" y="40" width="80" height="34" rx="6" class="c-apl"/><text x="60" y="62" text-anchor="middle">59521</text>
+<rect x="106" y="40" width="80" height="34" rx="6" class="c-apl"/><text x="146" y="62" text-anchor="middle">59520</text>
+<rect x="192" y="40" width="80" height="34" rx="6" class="c-apl"/><text x="232" y="62" text-anchor="middle">59519</text>
+<rect x="278" y="40" width="80" height="34" rx="6" class="c-apl"/><text x="318" y="62" text-anchor="middle">59518</text>
+<rect x="364" y="40" width="80" height="34" rx="6" class="caja"/><text x="404" y="62" text-anchor="middle">59517</text>
+<rect x="450" y="40" width="80" height="34" rx="6" class="caja"/><text x="490" y="62" text-anchor="middle">59516</text>
+<rect x="536" y="40" width="80" height="34" rx="6" class="caja"/><text x="576" y="62" text-anchor="middle">59515</text>
+<rect x="622" y="40" width="80" height="34" rx="6" class="caja"/><text x="662" y="62" text-anchor="middle">59514</text>
+</g>
+<text x="716" y="62" class="t t-s t-m">… hasta 59510</text>
+<text x="20" y="112" class="t t-xs t-b t-m">MIENTRAS RENATA LEE, LLEGAN DOS PEDIDOS NUEVOS AL PRINCIPIO</text>
+<g class="t t-s t-mono">
+<rect x="20" y="122" width="80" height="34" rx="6" class="caja" style="stroke:var(--accent);stroke-width:2"/><text x="60" y="144" text-anchor="middle">59523</text>
+<rect x="106" y="122" width="80" height="34" rx="6" class="caja" style="stroke:var(--accent);stroke-width:2"/><text x="146" y="144" text-anchor="middle">59522</text>
+<rect x="192" y="122" width="80" height="34" rx="6" class="caja"/><text x="232" y="144" text-anchor="middle">59521</text>
+<rect x="278" y="122" width="80" height="34" rx="6" class="caja"/><text x="318" y="144" text-anchor="middle">59520</text>
+<rect x="364" y="122" width="80" height="34" rx="6" class="caja"/><text x="404" y="144" text-anchor="middle">59519</text>
+<rect x="450" y="122" width="80" height="34" rx="6" class="caja"/><text x="490" y="144" text-anchor="middle">59518</text>
+<rect x="536" y="122" width="80" height="34" rx="6" class="caja"/><text x="576" y="144" text-anchor="middle">59517</text>
+<rect x="622" y="122" width="80" height="34" rx="6" class="caja"/><text x="662" y="144" text-anchor="middle">59516</text>
+</g>
+<text x="716" y="144" class="t t-s t-m">todo se corre 2</text>
+<rect x="20" y="186" width="420" height="160" rx="10" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="36" y="212" class="t t-xs t-b k-warm">PÁGINA 2 POR DESPLAZAMIENTO</text>
+<text x="36" y="232" class="t t-xs t-mono">?desplazamiento=4&amp;limite=4 · «sáltate 4»</text>
+<g class="t t-s t-mono">
+<rect x="36" y="248" width="86" height="34" rx="6" class="caja" style="stroke:var(--warm);stroke-width:2"/><text x="79" y="270" text-anchor="middle" class="k-warm">59519</text>
+<rect x="130" y="248" width="86" height="34" rx="6" class="caja" style="stroke:var(--warm);stroke-width:2"/><text x="173" y="270" text-anchor="middle" class="k-warm">59518</text>
+<rect x="224" y="248" width="86" height="34" rx="6" class="caja"/><text x="267" y="270" text-anchor="middle">59517</text>
+<rect x="318" y="248" width="86" height="34" rx="6" class="caja"/><text x="361" y="270" text-anchor="middle">59516</text>
+</g>
+<text x="36" y="310" class="t t-s k-warm">2 repetidos: 59519 y 59518</text>
+<text x="36" y="330" class="t t-xs t-m">si un pedido sale de la lista, otro se salta</text>
+<rect x="460" y="186" width="420" height="160" rx="10" class="c-apl"/>
+<text x="476" y="212" class="t t-xs t-b k-apl">PÁGINA 2 POR CURSOR</text>
+<text x="476" y="232" class="t t-xs t-mono">?cursor=…59518&amp;limite=4 · «más viejos que el 59518»</text>
+<g class="t t-s t-mono">
+<rect x="476" y="248" width="86" height="34" rx="6" class="caja"/><text x="519" y="270" text-anchor="middle">59517</text>
+<rect x="570" y="248" width="86" height="34" rx="6" class="caja"/><text x="613" y="270" text-anchor="middle">59516</text>
+<rect x="664" y="248" width="86" height="34" rx="6" class="caja"/><text x="707" y="270" text-anchor="middle">59515</text>
+<rect x="758" y="248" width="86" height="34" rx="6" class="caja"/><text x="801" y="270" text-anchor="middle">59514</text>
+</g>
+<text x="476" y="310" class="t t-s k-apl">0 repetidos, 0 saltados</text>
+<text x="476" y="330" class="t t-xs t-m">el cursor es opaco: el cliente lo devuelve tal cual</text>
+<rect x="20" y="364" width="860" height="52" rx="10" class="caja"/>
+<text x="36" y="388" class="t t-s t-b">El desplazamiento cuenta posiciones, y las posiciones se mueven.</text>
+<text x="36" y="406" class="t t-s t-m">El cursor recuerda el último que viste, y ese no se mueve.</text>
+</svg></div><figcaption><b>Paginación por desplazamiento y por cursor sobre una lista que cambia.</b> Arriba, la página 1 de 4 en 4: 59521, 59520, 59519 y 59518, en verde. En la segunda fila, mientras se lee, llegan 59523 y 59522 al principio y todo se corre dos lugares. Abajo a la izquierda, en naranja, la página 2 por desplazamiento (<code>?desplazamiento=4&amp;limite=4</code>) trae 59519, 59518, 59517 y 59516: dos repetidos. Abajo a la derecha, en verde, la página 2 por cursor (más viejos que el 59518) trae 59517, 59516, 59515 y 59514, sin repetir. Al pie: el desplazamiento cuenta posiciones, y las posiciones se mueven; el cursor recuerda el último que viste.</figcaption></figure><div class="prose"><p>Los lineamientos piden cursor para las listas que cambian, como los pedidos, y la API v1 lo implementa así:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">GET /api/v1/pedidos?limite=2</span>
+<span class="ln"></span>
+<span class="ln">200 OK</span>
+<span class="ln">Link: &lt;/api/v1/pedidos?limite=2&amp;cursor=YW50ZXNEZTo2MDIzNQ&gt;; rel="next"</span>
+<span class="ln"></span>
+<span class="ln">{"data": [{"pedidoId": 60236, …}, {"pedidoId": 60235, …}],</span>
+<span class="ln"> "meta": {"limite": 2, "siguienteCursor": "YW50ZXNEZTo2MDIzNQ"}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El cursor viaja en dos lugares: en <code>meta.siguienteCursor</code> para quien lee el cuerpo, y en la cabecera <code>Link</code> con la relación <code>next</code>, el estándar de enlaces del <a href="https://www.rfc-editor.org/rfc/rfc8288" target="_blank" rel="noopener">RFC 8288</a> que usa, por ejemplo, la API REST de GitHub. Cuando no hay más páginas, <code>siguienteCursor</code> es <code>null</code> y la cabecera no aparece. El cursor parece un texto al azar, pero es solo <code>antesDe:60235</code> codificado en Base64: opaco no quiere decir secreto, quiere decir que el cliente no lo arma ni lo interpreta, y así el servidor puede cambiar su formato sin romper a nadie.</p><p>Los <b>filtros</b> y el <b>orden</b> son parámetros de la consulta, con nombres en camelCase y valores simples:</p><ul><li><code>?estado=entregado&amp;clienteId=1042</code>: cada filtro es un campo del recurso con el valor buscado.</li><li><code>?orden=-creadoEn</code>: el campo por el que se ordena, con un signo menos para el orden descendente. Es el valor por defecto: lo más nuevo primero.</li><li><code>?limite=20</code>: cuántos por página, con un máximo (100 en la API). Sin máximo, cualquiera pide un millón.</li></ul><p>Un parámetro que no sirve responde <code>400</code> con el código <code>parametro-invalido</code> y un detalle por cada problema. Lo que los lineamientos no piden es el <b>total</b> de elementos en cada página: contar todos los pedidos que cumplen un filtro obliga a la base de datos a recorrerlos todos, y en una tabla grande es lo más caro de la consulta. Si una pantalla lo necesita, se ofrece aparte. Cómo se escriben esos índices y por qué el <code>OFFSET</code> grande es lento está en <a href="https://aaramirez.github.io/bases-de-datos/temario.html" target="_blank" rel="noopener">Bases de datos</a>.</p></div><div class="lab" id="14-lab-3"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Paginación por desplazamiento y por cursor sobre una lista que cambia mientras la recorres</h3></div><p class="hint">Doce pedidos simulados, del 59521 al 59510, y dos lectores que recorren la misma lista: uno por desplazamiento y otro por cursor. Pide la página siguiente, haz llegar pedidos nuevos o saca de la lista uno que ya se vio, cambia el límite, y mira en cada columna las páginas que recibe cada lector, con los repetidos en naranja y la cuenta de saltados. Las cifras son las mismas de <code>paginacion.py</code>.</p><style>
+[id="14-lab-3"] .r14c-ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+[id="14-lab-3"] .r14c-ctl select{width:auto}
+[id="14-lab-3"] .r14c-fila{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 12px}
+[id="14-lab-3"] .r14c-chip{font:600 .76rem var(--f-mono);padding:4px 6px;border-radius:6px;border:1.5px solid var(--line);background:var(--card)}
+[id="14-lab-3"] .r14c-chip.nuevo{border-color:var(--accent)}
+[id="14-lab-3"] .r14c-chip.visto{background:var(--c-apl-s);border-color:var(--c-apl)}
+[id="14-lab-3"] .r14c-chip.rep{background:var(--warm-soft);border-color:var(--warm);color:var(--warm)}
+[id="14-lab-3"] .r14c-chip.salto{border-style:dashed;border-color:var(--warm);color:var(--warm)}
+[id="14-lab-3"] .r14c-par{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px}
+[id="14-lab-3"] .r14c-col{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);min-width:0}
+[id="14-lab-3"] .r14c-col h5{margin:0 0 4px;font:700 .74rem var(--f-display);letter-spacing:.05em;text-transform:uppercase}
+[id="14-lab-3"] .r14c-col .q{font:400 .74rem var(--f-mono);color:var(--muted);overflow-wrap:anywhere}
+[id="14-lab-3"] .r14c-pag{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}
+[id="14-lab-3"] .r14c-pag span.n{font:700 .72rem var(--f-display);color:var(--muted);margin-right:4px}
+[id="14-lab-3"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="r14c-ctl">
+  <div class="btns">
+    <button type="button" id="r14c-sig">Siguiente página</button>
+    <button type="button" id="r14c-nuevo">Llega un pedido nuevo</button>
+    <button type="button" id="r14c-sale">Sale un pedido ya visto</button>
+    <button type="button" id="r14c-reini">Empezar de nuevo</button>
+  </div>
+  <label for="r14c-lim" class="hint" style="margin:0">Límite</label>
+  <select id="r14c-lim"><option>3</option><option selected>4</option><option>5</option></select>
+</div>
+<p class="hint" style="margin:0">La lista en el servidor, del más nuevo al más viejo (simulada):</p>
+<div class="r14c-fila" id="r14c-lista" aria-live="polite"></div>
+<div class="r14c-par">
+  <div class="r14c-col"><h5>Por desplazamiento</h5><div class="q" id="r14c-qo"></div><div id="r14c-po"></div></div>
+  <div class="r14c-col"><h5>Por cursor</h5><div class="q" id="r14c-qc"></div><div id="r14c-pc"></div></div>
+</div>
+<div class="readout texto" id="r14c-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Recorre la lista de pedidos con el cursor</h3></div><p>Vas a crear tres pedidos en la API v1 y recorrer la lista de dos en dos siguiendo el cursor. Necesitas el proyecto con el entorno virtual activado. En una terminal, desde <code>pedidos-ejemplo</code>, levanta la API con <code>python -m cap14_lineamientos.servidor</code>. En otra, también desde <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python -m cap14_lineamientos.paginacion</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/nuevo-pedido.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/nuevo-pedido.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s -X POST http://localhost:8000/api/v1/pedidos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/nuevo-pedido.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i "http://localhost:8000/api/v1/pedidos?limite=2"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i "http://localhost:8000/api/v1/pedidos?limite=2&amp;cursor=YW50ZXNEZTo2MDIzNQ"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i "http://localhost:8000/api/v1/pedidos?limite=mil&amp;estado=perdido"</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python -m cap14_lineamientos.paginacion</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/nuevo-pedido.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/nuevo-pedido.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -X POST http://localhost:8000/api/v1/pedidos -H "Content-Type: application/json" -d "@cap13_rest_de_verdad/peticiones/nuevo-pedido.json"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i "http://localhost:8000/api/v1/pedidos?limite=2"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i "http://localhost:8000/api/v1/pedidos?limite=2&amp;cursor=YW50ZXNEZTo2MDIzNQ"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i "http://localhost:8000/api/v1/pedidos?limite=mil&amp;estado=perdido"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la salida de <code>paginacion.py</code>, busca los repetidos y los saltados de cada forma.</span></li><li><span>En la primera página de la API, busca la cabecera <code>Link</code> y el campo <code>meta</code>.</span></li><li><span>Compara el cursor de la primera página con el que usa el comando siguiente.</span></li><li><span>Al terminar, detén el servidor con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> <code>paginacion.py</code> muestra la página 2 por desplazamiento con <code>repetidos: [59519, 59518]</code> cuando llegan dos pedidos, y con <code>saltados: [59517]</code> cuando el 59520 sale de la lista; por cursor, ninguno. En la API, los tres pedidos nuevos son el 60234, el 60235 y el 60236. La primera página trae el 60236 y el 60235, <code>"siguienteCursor": "YW50ZXNEZTo2MDIzNQ"</code> y una cabecera <code>Link</code> con la dirección de la página siguiente, el mismo cursor y <code>rel="next"</code>. La segunda trae el 60234 y el 59521 con <code>"siguienteCursor": null</code>, y sin cabecera <code>Link</code>. La última responde <code>400</code> con <code>parametro-invalido</code> y dos detalles, uno para <code>limite</code> y otro para <code>estado</code>. Toda respuesta trae <code>X-Trace-Id</code>. Si reinicias el servidor, los pedidos nuevos desaparecen y el cursor apunta a otra lista.</p></div></section>
+<section><h2>Fechas, dinero e identificadores en JSON</h2><div class="prose"><p>JSON tiene pocos tipos: texto, número, verdadero o falso, nulo, arreglo y objeto. No tiene fechas ni dinero, y sus números esconden una trampa. Los lineamientos fijan cómo viaja cada cosa.</p><p><b>Las fechas van en ISO 8601 con zona horaria</b>: <code>"creadoEn": "2026-10-14T19:32:05-05:00"</code>. La <b>ISO 8601</b> es la norma internacional para escribir fechas y horas, y el <b><a href="https://www.rfc-editor.org/rfc/rfc3339" target="_blank" rel="noopener">RFC 3339</a></b> es el perfil que usan los protocolos de Internet: año, mes y día con guiones, la letra <code>T</code>, la hora y la diferencia con UTC. El <code>-05:00</code> dice que es la hora de la tienda, cinco horas menos que UTC: la de Quito, donde vive Renata. Sin zona, «19:32» es ambiguo para una tienda que vende en diez ciudades, y una fecha como <code>14/10/2026</code> además se lee distinto según el país. Una fecha sin hora (un día de entrega, una fecha de nacimiento) va solo con la fecha: <code>"2026-10-20"</code>. Y nunca como número de segundos desde 1970: es exacto, pero nadie lo puede leer en un registro.</p><p><b>El dinero va como texto decimal, con su moneda</b>: <code>"total": {"monto": "173.70", "moneda": "USD"}</code>. La moneda va con su código de tres letras de la norma <b>ISO 4217</b> (<code>USD</code>, <code>PEN</code>, <code>MXN</code>), porque un monto sin moneda no es dinero. El monto va como texto y no como número por una razón que el proyecto muestra en vivo: los números de JSON se leen, en casi todos los lenguajes, como <b>coma flotante binaria</b> (<i>binary floating point</i>, el formato IEEE 754 de 64 bits), y en ese formato 0,1 no tiene representación exacta, como 1/3 no la tiene en decimal. En Python, <code>13.90 + 79.90 * 2</code>, el total del pedido 59521, da <code>173.70000000000002</code>. Con <code>Decimal</code>, da <code>173.70</code>. El error es diminuto, pero no desaparece: se acumula al sumar miles de pedidos, hace fallar una comparación tan simple como «¿el pago cubre el total?» y, al redondear, puede mover un céntimo que después alguien tiene que explicar en el cierre del mes. El servidor calcula en decimal (<code>Decimal</code> en Python, <code>BigDecimal</code> en Java, <code>decimal</code> en C#) y manda texto, para que el cliente no lo convierta a coma flotante sin darse cuenta. Hay otra convención pública válida: enteros en la unidad más chica de la moneda, como hace la API de Stripe (<code>"amount": 17370</code> son 173,70). Los lineamientos eligen el texto decimal porque se lee igual que en la factura.</p></div><figure class="fig fig-esquema" id="14-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="Fechas, dinero e identificadores en JSON. Arriba a la izquierda, el dinero: el total del pedido 59521 calculado en coma flotante, 13.90 más 2 por 79.90, da 173.70000000000002, en naranja; en decimal da 173.70, en verde. Por eso el JSON lleva el monto como texto decimal y la moneda con su código ISO 4217: monto 173.70, moneda USD. Arriba a la derecha, la fecha 2026-10-14T19:32:05-05:00 partida en piezas: fecha, la letra T, hora y la zona, 5 horas menos que UTC, la hora de Quito. Abajo, los identificadores: un número de JSON lo lee JavaScript como coma flotante de 64 bits, que solo representa sin error los enteros hasta 9 007 199 254 740 991, dos a la 53 menos uno. El pedido 59521 cabe de sobra; un identificador de 64 bits generado al azar no, y por eso va como texto.">
+<rect x="20" y="16" width="420" height="230" rx="10" class="caja"/>
+<text x="36" y="42" class="t t-xs t-b t-m">DINERO</text>
+<text x="36" y="70" class="t t-s t-mono">13.90 + 2 × 79.90</text>
+<text x="36" y="98" class="t t-s">en float:</text>
+<text x="120" y="98" class="t t-s t-mono k-warm">173.70000000000002</text>
+<text x="36" y="122" class="t t-s">en Decimal:</text>
+<text x="120" y="122" class="t t-s t-mono k-apl">173.70</text>
+<text x="36" y="152" class="t t-xs t-m">0,1 no tiene representación exacta en binario,</text>
+<text x="36" y="166" class="t t-xs t-m">como 1/3 no la tiene en decimal</text>
+<rect x="36" y="180" width="388" height="48" rx="8" class="c-apl"/>
+<text x="50" y="202" class="t t-s t-mono">"total": {"monto": "173.70",</text>
+<text x="50" y="220" class="t t-s t-mono">          "moneda": "USD"}</text>
+<rect x="460" y="16" width="420" height="230" rx="10" class="caja"/>
+<text x="476" y="42" class="t t-xs t-b t-m">FECHAS: ISO 8601 CON ZONA</text>
+<text x="476" y="84" class="t t-mono" style="font-size:15px"><tspan class="k-apl">2026-10-14</tspan>T<tspan class="k-tra">19:32:05</tspan><tspan class="k-warm">-05:00</tspan></text>
+<path d="M476 96H566" class="ln s-apl"/><text x="521" y="114" class="t t-xs k-apl" text-anchor="middle">fecha</text>
+<path d="M575 96H647" class="ln s-tra"/><text x="611" y="114" class="t t-xs k-tra" text-anchor="middle">hora</text>
+<path d="M651 96H701" class="ln s-warm"/><text x="676" y="132" class="t t-xs k-warm" text-anchor="middle">zona</text>
+<text x="476" y="160" class="t t-s">-05:00: cinco horas menos que UTC,</text>
+<text x="476" y="178" class="t t-s">la hora de la tienda (Quito)</text>
+<text x="476" y="206" class="t t-xs t-m">sin zona, «19:32» es ambiguo en diez ciudades;</text>
+<text x="476" y="220" class="t t-xs t-m">«14/10/2026» además depende del país</text>
+<rect x="20" y="266" width="860" height="166" rx="10" class="caja"/>
+<text x="36" y="292" class="t t-xs t-b t-m">IDENTIFICADORES</text>
+<text x="36" y="318" class="t t-s">JavaScript lee todo número de JSON como coma flotante de 64 bits: los enteros son exactos solo hasta</text>
+<text x="36" y="340" class="t t-s t-mono">9 007 199 254 740 991  (2⁵³ − 1)</text>
+<rect x="36" y="356" width="390" height="56" rx="8" class="c-apl"/>
+<text x="50" y="378" class="t t-s t-mono">"pedidoId": 59521</text>
+<text x="50" y="398" class="t t-xs t-m">cabe de sobra: número</text>
+<rect x="460" y="356" width="404" height="56" rx="8" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="474" y="378" class="t t-s t-mono">"pagoId": "7345678901234567890"</text>
+<text x="474" y="398" class="t t-xs t-m">un id de 64 bits al azar no cabe: va como texto</text>
+</svg></div><figcaption><b>Fechas, dinero e identificadores en JSON.</b> Arriba a la izquierda, el dinero: <code>13.90 + 2 × 79.90</code> da <code>173.70000000000002</code> en coma flotante (naranja) y <code>173.70</code> en decimal (verde), y debajo el JSON con el monto como texto y la moneda <code>USD</code>. Arriba a la derecha, la fecha <code>2026-10-14T19:32:05-05:00</code> subrayada por partes: fecha, hora y zona, con la nota de que <code>-05:00</code> es la hora de la tienda (Quito). Abajo, los identificadores: JavaScript lee todo número de JSON como coma flotante de 64 bits, exacto solo hasta 9 007 199 254 740 991 (2⁵³ − 1); el <code>pedidoId</code> 59521 cabe de sobra, y un identificador de 64 bits generado al azar va como texto.</figcaption></figure><div class="prose"><p><b>Los identificadores</b> van como números mientras quepan, y como texto cuando no. JavaScript lee cualquier número de JSON como coma flotante de 64 bits, que representa sin error los enteros solo hasta 2⁵³ − 1, es decir 9 007 199 254 740 991. El pedido 59521 cabe de sobra. Pero un identificador de 64 bits generado por un sistema distribuido puede pasarse, y entonces el navegador lo redondea sin avisar: dos pedidos distintos quedan con el mismo número en la pantalla. Le pasó a Twitter en 2010, cuando sus identificadores crecieron, y por eso su API empezó a mandar cada uno dos veces, como número (<code>id</code>) y como texto (<code>id_str</code>). Los identificadores que no son números (un UUID, un código como <code>SKU-00017</code>) siempre van como texto.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El mismo error en dos formatos, y el céntimo que se pierde</h3></div><p>Vas a ver el error 404 de la API con el sobre de los lineamientos y con <i>Problem Details</i>, y a comprobar en tu Python el total del pedido 59521 en coma flotante y en decimal. Necesitas el proyecto con el entorno virtual activado. Desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap14_lineamientos.demo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap14_lineamientos.codigos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap14_lineamientos</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera parte de la demo, une cada campo del sobre con su equivalente en <i>Problem Details</i>.</span></li><li><span>Busca los dos <code>Content-Type</code> que imprime.</span></li><li><span>Lee la última parte: el total del pedido 59521 en <code>float</code> y en <code>Decimal</code>.</span></li></ol><p><b>Qué observar:</b> los dos errores llevan el mismo <code>traceId</code> (<code>9daa37e51b591d75</code>, de una semilla fija). El <code>codigo</code> <code>pedido-no-encontrado</code> reaparece al final de la URI de <code>type</code>, el <code>mensaje</code> pasa a <code>detail</code>, y <code>title</code> dice «Pedido no encontrado», igual para cualquier pedido que falte. El primero es <code>application/json</code> y el segundo <code>application/problem+json</code>. Al final, <code>0.1 + 0.2</code> da <code>0.30000000000000004</code> en <code>float</code> y <code>0.3</code> en <code>Decimal</code>, y el pedido 59521 da <code>173.70000000000002</code> contra <code>173.70</code>. <code>codigos.py</code> imprime las diez situaciones del laboratorio con su código y su porqué, y las pruebas terminan con <code>11 passed</code>: una de ellas pasa cada respuesta de la API por el revisor.</p></div><div class="ml"><b>En la práctica</b><p>Las guías públicas de APIs no se quedan en un documento: los equipos que las toman en serio las revisan con programas. Zalando, que publica sus <i>RESTful API Guidelines</i>, mantiene además <b>Zally</b>, un revisor de código abierto que lee la descripción OpenAPI de una API y marca las reglas que no cumple, como hace en pequeño <code>revisor.py</code> con una respuesta. Lo mismo hace <b>Spectral</b>, de Stoplight, con reglas que cada equipo escribe a su medida. El efecto en un equipo como el de Diego es que los lineamientos dejan de depender de la memoria del revisor de turno: la revisión automática marca el <code>success</code> o la ruta en singular antes de que llegue a una persona, y la discusión humana se queda con lo que un programa no puede juzgar, como si un recurso está bien elegido. El capítulo siguiente escribe esa descripción OpenAPI para la API de pedidos.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Una API predecible: el mismo sobre, los mismos códigos y los mismos nombres en todos los servicios.</b> El problema era que REST dice qué restricciones cumplir, pero no cómo nombrar, versionar ni responder, y cada equipo resolvía a su manera. Estos lineamientos de referencia fijan esas decisiones para la API de pedidos y para los demás cursos de la biblioteca: recursos en plural y en kebab-case con JSON en camelCase, la versión mayor en la ruta, el código de estado más específico para cada caso (con 400 y 422, 401 y 403, y el 404 que esconde lo ajeno bien separados), el éxito dentro de <code>data</code> sin campos que repitan el código, los errores con <code>codigo</code>, <code>mensaje</code>, <code>detalles</code> y un <code>traceId</code> que lleva al registro, la paginación por cursor con <code>meta</code> y <code>Link</code>, y las fechas con zona, el dinero en decimal con su moneda y los identificadores grandes como texto. <i>Problem Details</i> (<a href="https://www.rfc-editor.org/rfc/rfc9457" target="_blank" rel="noopener">RFC 9457</a>) es la alternativa estándar para los errores, y la elección depende de quién lee la API. Lo que no se negocia es usar una sola forma en todos lados. El capítulo siguiente escribe todo esto en un contrato que una máquina puede leer.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué la ruta usa kebab-case y el JSON camelCase, en lugar de un solo estilo?</summary><p>En la ruta, las minúsculas con guiones evitan sorpresas con servidores que no distinguen mayúsculas y con guiones bajos que se esconden en un enlace subrayado. En el JSON, camelCase es la forma en que JavaScript, el lenguaje de casi todos los clientes, nombra sus propiedades.</p></details><details><summary>¿Cuándo merece una API pasar de <code>/api/v1</code> a <code>/api/v2</code>?</summary><p>Solo ante un cambio que rompe a los clientes: quitar o renombrar un campo de la respuesta, volver obligatorio uno de la petición, cambiar un tipo. Agregar un campo opcional no la merece.</p></details><details><summary>¿Qué problema trae un campo <code>"success": true</code> en el cuerpo?</summary><p>Repite lo que ya dice el código de estado, y lo repetido termina contradiciéndose: aparecen respuestas <code>200</code> con <code>"success": false</code>, y nadie sabe si salió bien.</p></details><details><summary>Un pedido llega con una línea de cantidad 0. ¿400 o 422, y por qué?</summary><p>422, en estos lineamientos: el JSON se pudo leer, pero no cumple una regla del negocio. El 400 queda para lo que no se pudo leer (JSON roto, un parámetro con un valor imposible).</p></details><details><summary>¿Para quién es cada parte de un error: <code>codigo</code>, <code>mensaje</code>, <code>detalles</code> y <code>traceId</code>?</summary><p>El código es para el programa (estable, en kebab-case), el mensaje para la persona, los detalles para marcar cada campo y el <code>traceId</code> para encontrar la petición en el registro.</p></details><details><summary>¿Por qué la paginación por desplazamiento repite pedidos cuando llegan pedidos nuevos, y el cursor no?</summary><p>Porque el desplazamiento cuenta posiciones, y los pedidos nuevos al principio corren todo hacia atrás. El cursor recuerda el último elemento visto y pide los que vienen después de él.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el <b><i>JSON hijacking</b></i> y qué cambio en los navegadores lo volvió imposible?<small>Pista: busca «JSON hijacking array constructor».</small></li><li>¿Qué diferencia hay entre el <b>redondeo bancario</b> (<i>banker's rounding</i>, al par) y el redondeo hacia arriba en la mitad, y cuál usa <code>Decimal.quantize</code> de Python por defecto?<small>Pista: busca «ROUND_HALF_EVEN Python decimal».</small></li><li>¿Cómo se pagina por cursor cuando la lista se ordena por un campo que se repite, como una fecha con dos pedidos en el mismo segundo?<small>Pista: busca «keyset pagination tie breaker».</small></li><li>¿Qué son los <b>identificadores ordenables por tiempo</b> como Snowflake, ULID o UUID versión 7, y por qué se usan en sistemas distribuidos?<small>Pista: busca «UUIDv7 <a href="https://www.rfc-editor.org/rfc/rfc9562" target="_blank" rel="noopener">RFC 9562</a>».</small></li><li>¿Qué es la cabecera <code>Deprecation</code> y en qué se diferencia de <code>Sunset</code>?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc9745" target="_blank" rel="noopener">RFC 9745</a> Deprecation header».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.rfc-editor.org/rfc/rfc9457" target="_blank" rel="noopener">RFC 9457: Problem Details for HTTP APIs <small>el estándar alternativo para los errores, que reemplazó al RFC 7807, en inglés</small></a><a class="vid" href="https://opensource.zalando.com/restful-api-guidelines/" target="_blank" rel="noopener">RESTful API Guidelines <small>las guías públicas de Zalando, una de las más completas, con reglas numeradas y su porqué, en inglés</small></a><a class="vid" href="https://github.com/microsoft/api-guidelines" target="_blank" rel="noopener">Microsoft REST API Guidelines <small>las guías de Microsoft para sus APIs REST, en inglés</small></a><a class="vid" href="https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api" target="_blank" rel="noopener">Using pagination in the REST API <small>cómo pagina la API de GitHub con la cabecera <code>Link</code>, en inglés</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc3339" target="_blank" rel="noopener">RFC 3339: Date and Time on the Internet <small>el perfil de ISO 8601 que usan los protocolos de Internet, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="14-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const CODIGOS=[200,201,202,204,400,401,403,404,409,422,500];
+  const CASOS=[
+    ['Renata consulta su pedido 59521, que existe.',200,'OK: la representación va en data.',{204:'204 es para cuando no hay nada que devolver, y aquí está el pedido.'}],
+    ['Renata crea un pedido nuevo (una «Cafetera modelo A» y una «Olla modelo E»).',201,'Created, con la cabecera Location: /api/v1/pedidos/60234.',{200:'200 funciona, pero 201 dice «se creó algo» y Location dice dónde.'}],
+    ['El pago queda en manos de la Pasarela Ejemplo, que confirma minutos después.',202,'Accepted: se aceptó, pero no terminó. Location apunta a dónde consultar el estado (capítulo 17).',{201:'Todavía no hay un pago aprobado que devolver: se aceptó la orden, nada más.',200:'200 diría que ya terminó.'}],
+    ['Renata borra la tarjeta que tenía guardada; no hay nada que devolver.',204,'No Content: salió bien y la respuesta no lleva cuerpo.',{200:'200 con un cuerpo vacío confunde: ¿hay data o no?'}],
+    ['La app manda un JSON cortado: le falta la llave del final.',400,'Bad Request: el servidor ni siquiera pudo leer la petición.',{422:'422 es para un JSON que se entiende pero no cumple las reglas. Este no se pudo leer.'}],
+    ['La petición llega sin token, o con un token vencido.',401,'Unauthorized (en realidad, «no autenticado»), con la cabecera WWW-Authenticate.',{403:'403 es «sé quién eres y no puedes». Aquí no se sabe quién es.'}],
+    ['Renata, con su sesión, pide un pedido de otra clienta.',404,'Not Found: no se revela que el pedido existe. 403 si ya sabe que existe y solo le falta el permiso.',{403:'403 confirma que ese pedido existe: es información para un curioso. Por eso los lineamientos responden 404.'}],
+    ['Alguien intenta pagar el pedido 59521, que ya está entregado.',409,'Conflict: la petición es correcta, pero choca con el estado del recurso.',{422:'El cuerpo cumple las reglas; lo que impide pagar es el estado del pedido. Eso es 409.',400:'La petición se pudo leer sin problemas.'}],
+    ['Un pedido llega con una línea de cantidad 0.',422,'Unprocessable Content: el JSON se entiende, pero no cumple las reglas.',{400:'Hay quien usa 400 para todo error del cliente. Los lineamientos separan: 400 si no se pudo leer, 422 si no cumple las reglas.'}],
+    ['La base de datos no responde mientras se guarda el pedido.',500,'Internal Server Error: un mensaje genérico; el detalle, en el registro con el traceId.',{503:'503 se usa cuando el servicio sabe que está sobrecargado o en mantenimiento, a veces con Retry-After. Una falla inesperada es 500.'}]
+  ];
+  const resp={};
+  function pintar(){
+    $('#r14b-lista').innerHTML=CASOS.map(([t,c,x,pistas],i)=>{
+      const r=resp[i];const est=r===undefined?'':(r===c?'bien':'mal');
+      let fb='';
+      if(r!==undefined){
+        fb='<div class="r14b-fb"><b class="'+(r===c?'si':'no')+'">'+(r===c?'Bien: '+c+'.':'Es '+c+', no '+r+'.')+'</b> '+x+(r!==c&&pistas[r]?' <br>'+pistas[r]:'')+'</div>';
+      }
+      return '<div class="r14b-carta '+est+'"><p>'+(i+1)+'. '+t+'</p><div class="btns" role="group" aria-label="Código para la situación '+(i+1)+'">'+
+        CODIGOS.map(k=>'<button type="button" data-i="'+i+'" data-c="'+k+'" aria-pressed="'+(r===k)+'">'+k+'</button>').join('')+'</div>'+fb+'</div>';
+    }).join('');
+    const n=Object.keys(resp).length, ok=Object.keys(resp).filter(i=>resp[i]===CASOS[i][1]).length;
+    let t='<b>Respondidas:</b> '+n+' de 10 · <b>Aciertos:</b> '+ok+'.';
+    if(n===0)t+=' Primero: ¿salió bien? Después: ¿de quién es la culpa?';
+    else if(n===10)t+=ok===10?' Todas bien. Los que más se confunden: 400 y 422, 401 y 403, y el 404 que esconde un pedido ajeno.':' Revisa las tarjetas en naranja: 400 y 422, 401 y 403, y 404 y 403 son los pares que más se confunden.';
+    $('#r14b-out').innerHTML=t;
+  }
+  $('#r14b-lista').addEventListener('click',ev=>{
+    const b=ev.target.closest('button');if(!b)return;
+    resp[b.dataset.i]=+b.dataset.c;pintar();
+    const nuevo=raiz.querySelector('button[data-i="'+b.dataset.i+'"][data-c="'+b.dataset.c+'"]');if(nuevo)nuevo.focus();
+  });
+  $('#r14b-reini').addEventListener('click',()=>{for(const k in resp)delete resp[k];pintar();});
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="14-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const CAMEL=/^[a-z][a-zA-Z0-9]*$/, KEBAB=/^[a-z0-9]+(-[a-z0-9]+)*$/, DEC=/^-?\d+(\.\d+)?$/, MON=/^[A-Z]{3}$/;
+  const FH=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/, SF=/^\d{4}-\d{2}-\d{2}$/;
+  const RED=['success','ok','exito','status','statusCode','code','message','resultado'];
+  const DIN=['monto','precio','precioUnitario','total','subtotal','importe','saldo','descuento'];
+  const VERB=['obtener','crear','actualizar','borrar','eliminar','listar','pagar','cancelar','buscar','get','create','update','delete','list','pay','cancel'];
+  const MAX=9007199254740991;
+  const EJ={
+    'Buena':[200,'/api/v1/pedidos/59521',{data:{pedidoId:59521,clienteId:1042,estado:'entregado',canal:'web',creadoEn:'2026-10-14T19:32:05-05:00',total:{monto:'173.70',moneda:'USD'}}}],
+    'Mala':[200,'/api/v1/pedidos/59521',{success:true,data:{pedido_id:59521,clienteId:1042,Estado:'entregado',creadoEn:'2026-10-14 19:32:05',total:173.7}}],
+    'Error malo':[404,'/api/obtenerPedido/99999',{success:false,error:{codigo:'PEDIDO_NO_ENCONTRADO',mensaje:'No existe el pedido 99999.'}}],
+    'Error bueno':[404,'/api/v1/pedidos/99999',{error:{codigo:'pedido-no-encontrado',mensaje:'No existe el pedido 99999.'},traceId:'4a6f188a424e617b'}],
+    'Lista':[200,'/api/v1/pedidos',{data:[{pedidoId:60234,estado:'creado'},{pedidoId:59521,estado:'entregado'}],meta:{limite:2,siguienteCursor:null}}],
+    'Pago raro':[201,'/api/v1/pago',{data:{pagoId:7345678901234567890,monto:{monto:22.9},pagadoEn:1792024505},error:null}]
+  };
+  const H=[];
+  function h(regla,donde,msg){H.push([regla,donde,msg]);}
+  const esFecha=c=>c.endsWith('En')||c.endsWith('At')||c.startsWith('fecha');
+  const esId=c=>c==='id'||c.endsWith('Id');
+  const esNum=v=>typeof v==='number';
+  function recorrer(v,donde){
+    if(Array.isArray(v)){v.forEach((x,i)=>recorrer(x,donde+'['+i+']'));return;}
+    if(!v||typeof v!=='object')return;
+    for(const [c,x] of Object.entries(v)){
+      const aqui=donde?donde+'.'+c:c;
+      if(!CAMEL.test(c))h('clave-no-camel',aqui,'las claves van en camelCase');
+      if(DIN.includes(c)){
+        if(esNum(x))h('dinero-como-numero',aqui,'usa {"monto": "173.70", "moneda": "USD"}');
+        else if(x&&typeof x==='object'&&!Array.isArray(x)){
+          if(typeof x.monto!=='string'||!DEC.test(x.monto))h('monto-no-decimal',aqui,'el monto va como texto decimal');
+          if(typeof x.moneda!=='string'||!MON.test(x.moneda))h('dinero-sin-moneda',aqui,'falta la moneda ISO 4217 (USD)');
+        }
+      }
+      if(esFecha(c)&&x!==null&&x!==undefined){
+        if(esNum(x))h('fecha-como-numero',aqui,'usa ISO 8601 con zona, no segundos');
+        else if(typeof x==='string'&&!(FH.test(x)||SF.test(x)))h('fecha-sin-zona',aqui,'ISO 8601 con zona: 2026-10-14T19:32:05-05:00');
+      }
+      if(esId(c)&&esNum(x)&&Number.isInteger(x)&&Math.abs(x)>MAX)h('id-grande',aqui,'un id así de grande va como texto');
+      if(!DIN.includes(c))recorrer(x,aqui);
+    }
+  }
+  function revisar(cuerpo,estado){
+    if(estado===204){if(cuerpo!==null&&cuerpo!==undefined&&cuerpo!=='')h('204-con-cuerpo','(cuerpo)','un 204 no lleva cuerpo');return;}
+    if(!cuerpo||typeof cuerpo!=='object'||Array.isArray(cuerpo)){h('sobre-no-objeto','(cuerpo)','la respuesta va dentro de un objeto');return;}
+    for(const c in cuerpo)if(RED.includes(c))h('campo-redundante',c,'el código de estado ya dice si salió bien');
+    let perm;
+    if(estado>=400){
+      perm=['error','traceId'];
+      if('data' in cuerpo)h('error-con-data','data','un error no trae data');
+      const e=cuerpo.error;
+      if(!e||typeof e!=='object'||Array.isArray(e))h('falta-error','error','falta {"error": {"codigo", "mensaje"}}');
+      else{
+        if(typeof e.codigo!=='string')h('error-incompleto','error.codigo','falta el código');
+        else if(!KEBAB.test(e.codigo))h('codigo-no-kebab','error.codigo','kebab-case: pedido-no-encontrado');
+        if(typeof e.mensaje!=='string')h('error-incompleto','error.mensaje','falta el mensaje');
+        if('detalles' in e&&!Array.isArray(e.detalles))h('detalles-no-lista','error.detalles','va una lista');
+        if('traceId' in e)h('traceid-adentro','error.traceId','el traceId va fuera de error');
+      }
+      if(typeof cuerpo.traceId!=='string')h('falta-traceid','traceId','todo error lleva su traceId');
+    }else{
+      perm=['data','meta'];
+      if('error' in cuerpo)h('exito-con-error','error','un 2xx no trae error, ni siquiera null');
+      if(!('data' in cuerpo))h('falta-data','data','el éxito va en {"data": ...}');
+    }
+    for(const c in cuerpo)if(!perm.includes(c)&&!RED.includes(c)&&c!=='error'&&c!=='data')h('fuera-del-sobre',c,'va dentro de data o de meta');
+    recorrer(cuerpo,'');
+  }
+  function revisarRuta(ruta){
+    const camino=ruta.split('?')[0];
+    if(!/^\/api\/v\d+(\/|$)/.test(camino))h('ruta-sin-version',camino,'empieza con /api/v1');
+    for(const s of camino.split('/').filter(Boolean)){
+      if(s==='api'||/^v\d+$/.test(s)||/^\d+$/.test(s)||s.startsWith('{'))continue;
+      if(!KEBAB.test(s))h('ruta-no-kebab',s,'minúsculas con guiones');
+      const prim=s.split(/[-_]|(?<=[a-z])(?=[A-Z])/)[0].toLowerCase();
+      if(VERB.includes(prim))h('ruta-con-verbo',s,'el verbo lo pone el método HTTP');
+      else if(!s.toLowerCase().endsWith('s'))h('ruta-en-singular',s,'las colecciones van en plural');
+    }
+  }
+  function esc(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+  function correr(){
+    H.length=0;
+    const texto=$('#r14a-json').value.trim();
+    const estado=+$('#r14a-est').value;
+    let cuerpo=null,okJson=true;
+    if(texto){try{cuerpo=JSON.parse(texto);}catch(e){okJson=false;}}
+    if(!okJson){
+      $('#r14a-res').innerHTML='<ul class="r14a-lista"><li><span class="r14a-regla">json-invalido</span>El cuerpo no es JSON válido: revisa comillas, comas y llaves.</li></ul>';
+      $('#r14a-out').innerHTML='<b>Sin revisar:</b> primero tiene que ser JSON.';return;
+    }
+    revisar(texto?cuerpo:null,estado);
+    const ruta=$('#r14a-ruta').value.trim();
+    if(ruta)revisarRuta(ruta);
+    $('#r14a-res').innerHTML=H.length?'<ul class="r14a-lista">'+H.map(([r,d,m])=>'<li><span class="r14a-regla">'+r+'</span><code>'+esc(d)+'</code> · '+esc(m)+'</li>').join('')+'</ul>':'<div class="r14a-bien">✓ Cumple los lineamientos.</div>';
+    const reglas=[...new Set(H.map(x=>x[0]))];
+    let t='<b>Hallazgos:</b> '+H.length+(H.length?' ('+reglas.length+' regla'+(reglas.length>1?'s':'')+' distintas).':'.');
+    if(reglas.includes('campo-redundante'))t+=' El campo redundante es el más común: el código '+estado+' ya lo dice.';
+    else if(reglas.includes('dinero-como-numero'))t+=' En float, 13.90 + 2 × 79.90 da 173.70000000000002.';
+    else if(!H.length)t+=' Prueba a cambiar el estado a 404 sin tocar el cuerpo: un éxito con código de error también se marca.';
+    $('#r14a-out').innerHTML=t;
+  }
+  $('#r14a-pres').innerHTML=Object.keys(EJ).map(k=>'<button type="button" data-k="'+k+'">'+k+'</button>').join('');
+  function cargar(k){const [e,r,c]=EJ[k];$('#r14a-est').value=String(e);$('#r14a-ruta').value=r;$('#r14a-json').value=JSON.stringify(c,null,2);
+    raiz.querySelectorAll('#r14a-pres button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===k)));correr();}
+  $('#r14a-pres').addEventListener('click',ev=>{const b=ev.target.closest('button');if(b)cargar(b.dataset.k);});
+  $('#r14a-json').addEventListener('input',correr);
+  $('#r14a-ruta').addEventListener('input',correr);
+  $('#r14a-est').addEventListener('change',correr);
+  cargar('Mala');
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="14-lab-3"]');
+  const $=s=>raiz.querySelector(s);
+  let lista,lim,off,cur,pagO,pagC,vistosO,vistosC,inicial,nuevos;
+  function b64(t){return btoa(t).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_');}
+  function reiniciar(){
+    lista=[];for(let i=59521;i>=59510;i--)lista.push(i);
+    lim=+$('#r14c-lim').value;off=0;cur=null;pagO=[];pagC=[];vistosO=new Set();vistosC=new Set();inicial=59521;nuevos=new Set();
+    pintar();
+  }
+  function siguiente(){
+    const po=lista.slice(off,off+lim);off+=lim;
+    const pc=(cur===null?lista:lista.filter(i=>i<cur)).slice(0,lim);
+    if(pc.length)cur=pc[pc.length-1];
+    pagO.push(po.map(i=>[i,vistosO.has(i)]));po.forEach(i=>vistosO.add(i));
+    pagC.push(pc.map(i=>[i,vistosC.has(i)]));pc.forEach(i=>vistosC.add(i));
+    pintar();
+  }
+  function llega(){const n=Math.max(...lista,inicial)+1;lista.unshift(n);nuevos.add(n);pintar();}
+  function sale(){
+    const vistos=lista.filter(i=>vistosO.has(i)&&vistosC.has(i));
+    const vistoEnLista=vistos.length>1?vistos[1]:vistos[0];
+    if(vistoEnLista===undefined){pintar('Todavía no hay pedidos vistos: pide la primera página.');return;}
+    lista=lista.filter(i=>i!==vistoEnLista);pintar('Salió de la lista el '+vistoEnLista+' (por ejemplo, se canceló y la lista filtra los «creados»).');
+  }
+  function saltadosO(){return lista.slice(0,off).filter(i=>i<=inicial&&!vistosO.has(i));}
+  function saltadosC(){return cur===null?[]:lista.filter(i=>i>=cur&&i<=inicial&&!vistosC.has(i));}
+  function chips(pags){return pags.map((p,k)=>'<div class="r14c-pag"><span class="n">pág. '+(k+1)+'</span>'+(p.length?p.map(([i,r])=>'<span class="r14c-chip '+(r?'rep':'visto')+'">'+i+'</span>').join(''):'<span class="hint">vacía</span>')+'</div>').join('');}
+  function pintar(aviso){
+    const sO=saltadosO(),sC=saltadosC();
+    $('#r14c-lista').innerHTML=lista.map(i=>{
+      let c='r14c-chip';if(nuevos.has(i))c+=' nuevo';
+      if(sO.includes(i))c+=' salto';
+      return '<span class="'+c+'">'+i+'</span>';
+    }).join('');
+    $('#r14c-qo').textContent='?desplazamiento='+off+'&limite='+lim;
+    $('#r14c-qc').textContent=cur===null?'?limite='+lim+' (sin cursor todavía)':'?cursor='+b64('antesDe:'+cur)+'&limite='+lim;
+    $('#r14c-po').innerHTML=chips(pagO);$('#r14c-pc').innerHTML=chips(pagC);
+    const repO=pagO.flat().filter(x=>x[1]).length,repC=pagC.flat().filter(x=>x[1]).length;
+    let t=(aviso?aviso+' ':'')+'<b>Desplazamiento:</b> '+repO+' repetido'+(repO===1?'':'s')+', '+sO.length+' saltado'+(sO.length===1?'':'s')+(sO.length?' ('+sO.join(', ')+')':'')+'. <b>Cursor:</b> '+repC+' repetido'+(repC===1?'':'s')+', '+sC.length+' saltado'+(sC.length===1?'':'s')+'.';
+    if(!pagO.length)t+=' Pide la página 1, haz llegar dos pedidos y pide la página 2.';
+    else if(repO&&!repC)t+=' El desplazamiento cuenta posiciones; los pedidos nuevos corrieron todo hacia atrás.';
+    $('#r14c-out').innerHTML=t;
+  }
+  $('#r14c-sig').addEventListener('click',siguiente);
+  $('#r14c-nuevo').addEventListener('click',llega);
+  $('#r14c-sale').addEventListener('click',sale);
+  $('#r14c-reini').addEventListener('click',reiniciar);
+  $('#r14c-lim').addEventListener('change',reiniciar);
+  reiniciar();
+})();
+</script>
+</body>
+</html>

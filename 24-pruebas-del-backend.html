@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pruebas del backend · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="pruebas-del-backend">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 24 DE 25</span><h1>Pruebas del backend</h1><p class="lede">Un servicio no se prueba solo con funciones: tiene una base de datos, una API que otros consumen, mensajes que llegan dos veces y una carga que algún día se dispara. Este capítulo prueba la rebanada «crear pedido» del servicio de Tienda Ejemplo capa por capa: el caso de uso sin framework, la persistencia contra una base SQLite real y nueva en cada prueba, la API por HTTP de verdad, un contrato que escribe el consumidor y verifica el proveedor, la mensajería con duplicados y cola de muertos, la clave de idempotencia y una prueba de carga cuyos números hay que saber leer. La pirámide, TDD y los dobles de prueba están en Ingeniería de software; aquí se aplican al backend.</p></header>
+<section><h2>Qué se prueba en un servicio (la pirámide, TDD y los dobles de prueba están en Ingeniería de software)</h2><div class="prose"><p>El servicio de pedidos de Tienda Ejemplo creció mucho en este curso: tiene una API con sus lineamientos, una base de datos, una clave de idempotencia, mensajes que van y vienen, un gateway delante y defensas contra la Pasarela Ejemplo. Diego Paz tiene que cambiarlo cada semana, y cada cambio puede romper algo que no está a la vista: un campo que el servicio de envíos lee, una transacción que deja un pedido a medias, un mensaje que, si llega dos veces, marca un pago doble.</p><p>La metodología general de las pruebas (por qué probar, la pirámide de pruebas, cómo se escribe una buena prueba unitaria, los dobles de prueba, la cobertura y TDD) está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/08-pruebas.html" target="_blank" rel="noopener">Ingeniería de software, cap. 8 «Pruebas: de la pirámide a TDD»</a>, y este capítulo la da por sabida. Lo que agrega es lo propio de un servicio: qué cosas tiene un backend que una función suelta no tiene, y qué prueba atrapa cada una.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en la inspección de un edificio nuevo. El ingeniero no revisa solo los planos: revisa que cada viga aguante (la pieza sola), que las cañerías conecten de verdad con la red de agua del barrio (la pieza con lo que tiene alrededor), que las puertas abran hacia donde dicen los planos de evacuación que reciben los bomberos (lo que otros esperan del edificio) y que el ascensor aguante a diez personas a la vez (la carga). Cada revisión encuentra fallas que las otras no pueden ver.</p></div><div class="prose"><p>Un servicio tiene, por lo menos, cinco cosas que pueden romperse por separado, y cada una tiene su tipo de prueba:</p><div class="tbl"><table><thead><tr><th>Lo que puede romperse</th><th>La prueba que lo atrapa</th><th>En el proyecto</th></tr></thead><tbody><tr><td>Una regla de negocio (el total, una validación)</td><td><b>Unitaria</b> del caso de uso, sin framework</td><td><code>test_unitarias.py</code></td></tr><tr><td>La conversación con la base (SQL, restricciones, transacciones)</td><td><b>De integración</b> contra una base real</td><td><code>test_integracion.py</code></td></tr><tr><td>El borde HTTP (códigos, cabeceras, el sobre de respuesta)</td><td><b>De API</b>, con peticiones de verdad</td><td><code>test_api.py</code></td></tr><tr><td>Lo que otro servicio espera de la respuesta</td><td><b>De contrato</b>, escrita por el consumidor</td><td><code>test_contrato.py</code></td></tr><tr><td>Los mensajes duplicados, los reintentos, la clave de idempotencia</td><td><b>De mensajería e idempotencia</b></td><td><code>test_mensajeria.py</code>, <code>test_idempotencia.py</code></td></tr></tbody></table></div><p>Y hay una sexta, de otra naturaleza: cuánto aguanta. Esa se mide con una <b>prueba de carga</b>, al final del capítulo. Todas viven en <code>cap24_pruebas_del_backend/</code>, que trae la rebanada «crear pedido» completa: el caso de uso, la base, la API, el broker en memoria y el contrato.</p></div><figure class="fig fig-esquema" id="24-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:720px" role="img" aria-label="Qué prueba atrapa cada parte de un servicio. En el centro, la rebanada crear pedido como una columna de cuatro bloques: la API, el caso de uso CrearPedido, el repositorio con SQL y transacciones, y la base SQLite. A la izquierda, cada tipo de prueba con un corchete sobre los bloques que ejercita: las unitarias solo el caso de uso, con un repositorio falso; las de integración, el repositorio y la base real; las de API, la columna completa por HTTP. A la derecha, el servicio envios con su contrato apuntando a la API, y un broker con un mensaje duplicado apuntando al consumidor. Abajo, las pruebas y el tiempo de cada archivo: 7 unitarias en 0,03 segundos, 6 de integración en 0,41 y 6 de API en 0,81.">
+<defs>
+<marker id="f24d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="450" y="24" class="t t-xs t-b t-m" text-anchor="middle">LA REBANADA «CREAR PEDIDO»</text>
+<rect x="340" y="36" width="220" height="62" rx="8" class="c-apl"/><text x="450" y="62" class="t t-s t-b k-apl" text-anchor="middle">API</text><text x="450" y="82" class="t t-xs" text-anchor="middle">HTTP · sobre · códigos</text>
+<rect x="340" y="108" width="220" height="62" rx="8" class="c-tra"/><text x="450" y="134" class="t t-s t-b k-tra" text-anchor="middle">caso de uso CrearPedido</text><text x="450" y="154" class="t t-xs" text-anchor="middle">reglas · Decimal</text>
+<rect x="340" y="180" width="220" height="62" rx="8" class="c-red"/><text x="450" y="206" class="t t-s t-b k-red" text-anchor="middle">repositorio</text><text x="450" y="226" class="t t-xs" text-anchor="middle">SQL · transacciones</text>
+<rect x="340" y="252" width="220" height="62" rx="8" class="c-fis"/><text x="450" y="278" class="t t-s t-b k-fis" text-anchor="middle">base SQLite</text><text x="450" y="298" class="t t-xs" text-anchor="middle">migraciones · restricciones</text>
+<path d="M320 112H306V166H320" class="ln" style="stroke-width:2"/>
+<text x="296" y="134" class="t t-s t-b" text-anchor="end">unitarias</text><text x="296" y="152" class="t t-xs t-m" text-anchor="end">con un repositorio falso</text>
+<path d="M266 184H252V310H266" class="ln" style="stroke-width:2"/>
+<text x="242" y="240" class="t t-s t-b" text-anchor="end">integración</text><text x="242" y="258" class="t t-xs t-m" text-anchor="end">base real y nueva</text>
+<path d="M146 40H132V310H146" class="ln" style="stroke-width:2"/>
+<text x="122" y="66" class="t t-s t-b" text-anchor="end">API</text><text x="122" y="84" class="t t-xs t-m" text-anchor="end">HTTP de verdad,</text><text x="122" y="98" class="t t-xs t-m" text-anchor="end">toda la columna</text>
+<rect x="680" y="40" width="190" height="56" rx="8" class="d-casa"/><text x="775" y="64" class="t t-s t-b k-casa" text-anchor="middle">servicio envios</text><text x="775" y="82" class="t t-xs" text-anchor="middle">contrato: campos y tipos</text>
+<path d="M680 68H564" class="ln" marker-end="url(#f24d1-a)"/>
+<text x="622" y="60" class="t t-xs t-b" text-anchor="middle">contrato</text>
+<rect x="680" y="150" width="190" height="80" rx="8" class="d-sis"/><text x="775" y="174" class="t t-s t-b k-sis" text-anchor="middle">broker en memoria</text><text x="775" y="194" class="t t-xs" text-anchor="middle">pago-61562 × 2</text><text x="775" y="210" class="t t-xs" text-anchor="middle">reintentos · cola de muertos</text>
+<path d="M680 190H564" class="ln" marker-end="url(#f24d1-a)"/>
+<text x="622" y="182" class="t t-xs t-b" text-anchor="middle">mensajería</text>
+<path d="M20 340H880" class="ln ln-d"/>
+<text x="20" y="364" class="t t-xs t-b t-m">PRUEBAS Y TIEMPO POR ARCHIVO (EN LA MÁQUINA DONDE SE ESCRIBIÓ EL CURSO)</text>
+<rect x="20" y="376" width="9" height="20" class="c-tra"/><text x="36" y="391" class="t t-xs t-mono">unitarias 7 · 0,03 s</text>
+<rect x="190" y="376" width="122" height="20" class="c-red"/><text x="320" y="391" class="t t-xs t-mono">integración 6 · 0,41 s</text>
+<rect x="490" y="376" width="243" height="20" class="c-apl"/><text x="740" y="391" class="t t-xs t-mono">API 6 · 0,81 s</text>
+<text x="20" y="414" class="t t-xs t-m">contrato 3 · 0,19 s   mensajería 4 · 0,32 s   idempotencia 3 · 0,51 s   (barras proporcionales al tiempo)</text>
+</svg></div><figcaption><b>Qué prueba atrapa cada parte de un servicio.</b> En el centro, la rebanada «crear pedido» como una columna vertical de cuatro bloques apilados: la API (HTTP, el sobre, los códigos), el caso de uso (<code>CrearPedido</code>, las reglas, el <code>Decimal</code>), el repositorio (SQL y transacciones) y la base SQLite. A la izquierda, cada tipo de prueba con un corchete que abarca los bloques que ejercita: las unitarias solo el caso de uso, con un repositorio falso; las de integración, el repositorio y la base real; las de API, la columna completa por HTTP. A la derecha, fuera de la columna, el servicio <code>envios</code> con su contrato apuntando a la API, y un broker con un mensaje duplicado apuntando al consumidor. Abajo, el número de pruebas y el tiempo de cada archivo: 7 unitarias en 0,03 s, 6 de integración en 0,41 s, 6 de API en 0,81 s.</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Corre la suite del servicio capa por capa</h3></div><p>Vas a correr cada capa de pruebas por separado y a comparar cuántas pruebas tiene y cuánto tarda. Necesitas el proyecto <code>pedidos-ejemplo</code> con su entorno virtual activado, como en el capítulo 1. Desde la carpeta del proyecto:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m pytest cap24_pruebas_del_backend/test_unitarias.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap24_pruebas_del_backend/test_integracion.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap24_pruebas_del_backend/test_api.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap24_pruebas_del_backend --durations=3</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota cuántas pruebas pasan en cada comando y el tiempo que informa.</span></li><li><span>En el último, lee la lista de las tres pruebas más lentas y busca en qué archivo está cada una.</span></li></ol><p><b>Qué observar:</b> <code>7 passed</code>, <code>6 passed</code> y <code>6 passed</code>, y el último, <code>29 passed</code>. Las siete unitarias terminan en centésimas de segundo; las de integración y de API tardan diez o veinte veces más, porque abren archivos, crean bases y levantan un servidor. Entre las más lentas no aparece ninguna unitaria. En la máquina donde se escribió el curso fueron 0,03 s, 0,41 s y 0,81 s; en la tuya serán otros, pero la proporción se parece.</p></div></section>
+<section><h2>Unitarias por slice: el caso de uso sin framework</h2><div class="prose"><p>El capítulo 5 presentó la organización por <b>rebanadas verticales</b> (<i>vertical slices</i>): cada funcionalidad, como «crear pedido», con su caso de uso, su acceso a datos y su ruta HTTP juntos. Esa organización paga en las pruebas. Si el caso de uso no sabe nada de HTTP ni de SQL, y recibe su repositorio y su reloj desde afuera, se puede probar en milisegundos con un repositorio falso:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class RepositorioEnMemoria:                 # un fake: funciona de verdad, con un diccionario</span>
+<span class="ln">    def __init__(self): self.pedidos = {}</span>
+<span class="ln">    def guardar(self, pedido):</span>
+<span class="ln">        pedido_id = 60234 + len(self.pedidos)</span>
+<span class="ln">        self.pedidos[pedido_id] = pedido</span>
+<span class="ln">        return pedido_id</span>
+<span class="ln"></span>
+<span class="ln">def test_el_pedido_nuevo_de_renata_suma_90_80_exactos():</span>
+<span class="ln">    caso, repo = nuevo_caso()               # CrearPedido(RepositorioEnMemoria(), catálogo, reloj fijo)</span>
+<span class="ln">    pedido = caso.ejecutar(1042, [{"sku": "SKU-00040", "cantidad": 1}, {"sku": "SKU-00061", "cantidad": 1}])</span>
+<span class="ln">    assert pedido.total == Decimal("90.80")</span>
+<span class="ln">    assert repo.buscar(60234) is pedido</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Lo que se prueba aquí son las reglas: que el total del pedido nuevo de Renata, el 60234, dé exactamente 90,80 (una «Cafetera modelo A» de 22,90 más una «Olla modelo E» de 67,90), que un pedido sin líneas se rechace con <code>pedido-sin-lineas</code>, que una cantidad cero, una cantidad <code>"2"</code> escrita como texto o un <code>true</code> produzcan el detalle <code>cantidad-invalida</code> en el campo correcto, y que nada de eso llegue al repositorio. La prueba <code>test_con_float_la_suma_no_da_exacto</code> deja escrito por qué el dinero va en <code>Decimal</code>: en Python, <code>22.9 + 67.9</code> da <code>90.80000000000001</code>.</p><p>Lo que <b>no</b> se prueba aquí es lo que no es del caso de uso: ni el SQL, ni los códigos HTTP, ni el JSON. Una prueba unitaria que levanta un servidor deja de ser unitaria, y una que mockea el SQL línea por línea prueba la implementación y no el comportamiento, la discusión de clásicos y mockistas del capítulo 8 de «Ingeniería de software». El repositorio falso es un <i>fake</i> en el vocabulario de Meszaros: funciona, con un atajo. El reloj fijo es un <i>stub</i>.</p></div></section>
+<section><h2>De integración con contenedores: una base de datos real en cada prueba</h2><div class="prose"><p>El repositorio falso hace que las unitarias sean rápidas, pero esconde todo lo que pasa en la base: un SQL mal escrito, una restricción que rechaza un dato, una transacción que deja un pedido sin sus líneas, un dinero que vuelve de la base como <code>90.8</code> en lugar de <code>"90.80"</code>. Para eso están las <b>pruebas de integración</b> (<i>integration tests</i>) contra la base de verdad.</p><p>La regla de oro es que <b>cada prueba empiece con una base real y limpia</b>. Real, porque una base en memoria de otro motor (probar con SQLite lo que en producción corre en PostgreSQL) no tiene los mismos tipos, las mismas restricciones ni los mismos errores. Limpia, porque una prueba que depende de lo que dejó la anterior falla según el orden en que se corran: es una prueba inestable. Muchos equipos lo resuelven con <b>Testcontainers</b>, una biblioteca que levanta en un contenedor una base del mismo motor y la misma versión que producción para cada prueba o conjunto de pruebas; necesita Docker, y los contenedores son tema de <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>.</p><p>El proyecto sigue la misma idea sin Docker, porque su base de producción es SQLite: cada prueba recibe un <b>archivo nuevo</b>, con las migraciones aplicadas y la semilla cargada. Lo hace una <i>fixture</i> de pytest:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">@pytest.fixture</span>
+<span class="ln">def base(tmp_path):                                   # tmp_path: una carpeta nueva por prueba</span>
+<span class="ln">    conexion = abrir_base(tmp_path / "pedidos.db")    # migraciones + el pedido 59521 de la semilla</span>
+<span class="ln">    yield conexion</span>
+<span class="ln">    conexion.close()</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="24-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:720px" role="img" aria-label="Una base real y nueva en cada prueba. Tres carriles, uno por prueba de test_integracion.py. Cada carril tiene cuatro pasos: carpeta nueva, migraciones con las cuatro tablas y PRAGMA user_version 4, semilla con el pedido 59521, y la prueba: guardar el 60234, provocar un error de integridad o revisar la cuenta. Al final de cada carril la base se descarta. Entre carriles, una flecha tachada: nada pasa de una prueba a la otra. Al costado, en gris, la misma idea con Testcontainers: un contenedor de PostgreSQL por conjunto de pruebas, que necesita Docker.">
+<defs>
+<marker id="f24d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-b t-m">FIXTURE base(tmp_path): POR CADA PRUEBA</text>
+<g>
+<rect x="20" y="40" width="120" height="50" rx="8" class="caja"/><text x="80" y="62" class="t t-s t-b" text-anchor="middle">carpeta nueva</text><text x="80" y="78" class="t t-xs t-mono" text-anchor="middle">tmp_path</text>
+<rect x="160" y="40" width="130" height="50" rx="8" class="c-red"/><text x="225" y="62" class="t t-s t-b k-red" text-anchor="middle">migraciones</text><text x="225" y="78" class="t t-xs t-mono" text-anchor="middle">user_version = 4</text>
+<rect x="310" y="40" width="120" height="50" rx="8" class="c-fis"/><text x="370" y="62" class="t t-s t-b k-fis" text-anchor="middle">semilla</text><text x="370" y="78" class="t t-xs" text-anchor="middle">pedido 59521</text>
+<rect x="450" y="40" width="270" height="50" rx="8" class="c-enl"/><text x="585" y="62" class="t t-s t-b k-enl" text-anchor="middle">prueba 1</text><text x="585" y="78" class="t t-xs" text-anchor="middle">guarda el 60234 y lo vuelve a leer</text>
+<text x="745" y="70" class="t t-s">🗑 se descarta</text>
+<path d="M140 65H158M290 65H308M430 65H448" class="ln"/>
+</g>
+<g>
+<rect x="20" y="130" width="120" height="50" rx="8" class="caja"/><text x="80" y="152" class="t t-s t-b" text-anchor="middle">carpeta nueva</text><text x="80" y="168" class="t t-xs t-mono" text-anchor="middle">tmp_path</text>
+<rect x="160" y="130" width="130" height="50" rx="8" class="c-red"/><text x="225" y="152" class="t t-s t-b k-red" text-anchor="middle">migraciones</text><text x="225" y="168" class="t t-xs t-mono" text-anchor="middle">user_version = 4</text>
+<rect x="310" y="130" width="120" height="50" rx="8" class="c-fis"/><text x="370" y="152" class="t t-s t-b k-fis" text-anchor="middle">semilla</text><text x="370" y="168" class="t t-xs" text-anchor="middle">pedido 59521</text>
+<rect x="450" y="130" width="270" height="50" rx="8" class="c-enl"/><text x="585" y="152" class="t t-s t-b k-enl" text-anchor="middle">prueba 2</text><text x="585" y="168" class="t t-xs" text-anchor="middle">dos «línea 1»: IntegrityError y ROLLBACK</text>
+<text x="745" y="160" class="t t-s">🗑 se descarta</text>
+<path d="M140 155H158M290 155H308M430 155H448" class="ln"/>
+</g>
+<g>
+<rect x="20" y="220" width="120" height="50" rx="8" class="caja"/><text x="80" y="242" class="t t-s t-b" text-anchor="middle">carpeta nueva</text><text x="80" y="258" class="t t-xs t-mono" text-anchor="middle">tmp_path</text>
+<rect x="160" y="220" width="130" height="50" rx="8" class="c-red"/><text x="225" y="242" class="t t-s t-b k-red" text-anchor="middle">migraciones</text><text x="225" y="258" class="t t-xs t-mono" text-anchor="middle">user_version = 4</text>
+<rect x="310" y="220" width="120" height="50" rx="8" class="c-fis"/><text x="370" y="242" class="t t-s t-b k-fis" text-anchor="middle">semilla</text><text x="370" y="258" class="t t-xs" text-anchor="middle">pedido 59521</text>
+<rect x="450" y="220" width="270" height="50" rx="8" class="c-enl"/><text x="585" y="242" class="t t-s t-b k-enl" text-anchor="middle">prueba 3</text><text x="585" y="258" class="t t-xs" text-anchor="middle">cuenta los pedidos: 1 (el 60234 no está)</text>
+<text x="745" y="250" class="t t-s">🗑 se descarta</text>
+<path d="M140 245H158M290 245H308M430 245H448" class="ln"/>
+</g>
+<path d="M800 92V126M800 182V216" class="ln ln-d"/>
+<path d="M790 100L810 118M810 100L790 118M790 190L810 208M810 190L790 208" class="ln s-warm" style="stroke-width:2"/>
+<text x="820" y="114" class="t t-xs k-warm">nada pasa</text>
+<text x="820" y="128" class="t t-xs k-warm">de una a otra</text>
+<path d="M20 300H880" class="ln ln-d"/>
+<rect x="20" y="314" width="860" height="52" rx="8" class="d-inet"/>
+<text x="36" y="336" class="t t-s t-b k-inet">La misma idea con Testcontainers</text>
+<text x="36" y="354" class="t t-xs">un contenedor de PostgreSQL del mismo motor y versión que producción, por prueba o por conjunto de pruebas (necesita Docker)</text>
+</svg></div><figcaption><b>Una base real y nueva en cada prueba.</b> Tres carriles horizontales, uno por prueba de <code>test_integracion.py</code>. Cada carril tiene cuatro pasos: «carpeta nueva» (tmp_path), «migraciones» (las cuatro tablas, <code>PRAGMA user_version = 4</code>), «semilla» (el pedido 59521) y «la prueba» (guardar el 60234, provocar un error de integridad, revisar la cuenta). Al final de cada carril, la base se descarta con una papelera. Una flecha vertical punteada entre el carril 1 y el 2, tachada: «nada pasa de una prueba a la otra». Al costado, en gris, la misma idea con Testcontainers: un contenedor de PostgreSQL por conjunto de pruebas, con la nota «necesita Docker».</figcaption></figure><div class="prose"><p>Con eso, las pruebas de integración pueden comprobar lo que el fake escondía. <code>test_guardar_y_leer_devuelve_el_mismo_pedido</code> guarda un pedido y lo vuelve a leer: el total vuelve como <code>Decimal("90.80")</code> porque se guardó como texto, y la fecha vuelve con su zona horaria. <code>test_la_base_rechaza_una_cantidad_cero</code> comprueba que la restricción <code>CHECK (cantidad &gt; 0)</code> existe de verdad. Y la más importante, <code>test_si_una_linea_falla_no_queda_el_pedido_a_medias</code>, intenta guardar un pedido con dos líneas número 1: la segunda viola la clave primaria, y la prueba verifica que el pedido tampoco quedó, porque las dos inserciones estaban en una sola transacción. Sin la transacción, esa es la única prueba de toda la suite que se pone roja.</p><p><code>test_cada_prueba_empieza_con_una_base_limpia</code> parece obvia, pero es la red de seguridad de todas las demás: comprueba que el pedido que creó otra prueba no está.</p></div></section>
+<section><h2>Probar la API: peticiones, códigos y sobre de respuesta</h2><div class="prose"><p>La API es lo que ven los clientes, y tiene sus propias formas de romperse: un <code>200</code> donde iba un <code>201</code>, una <code>Location</code> que falta, un campo <code>success</code> que se coló en el sobre, un error sin <code>traceId</code>. Se prueba desde afuera, con peticiones HTTP de verdad a un servidor que corre en un puerto libre, con su propia base nueva. La fixture <code>api</code> del proyecto lo levanta para cada prueba con un reloj fijo, para que <code>creadoEn</code> sea siempre <code>2026-12-02T10:00:00-05:00</code>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def test_crear_responde_201_con_location_y_el_sobre_data(api):</span>
+<span class="ln">    codigo, cabeceras, cuerpo = api.pedir("POST", "/api/v1/pedidos", PEDIDO)</span>
+<span class="ln">    assert codigo == 201</span>
+<span class="ln">    assert cabeceras["Location"] == "/api/v1/pedidos/60234"</span>
+<span class="ln">    assert list(cuerpo) == ["data"]                       # solo data: sin success ni otros campos</span>
+<span class="ln">    assert cuerpo["data"]["total"] == {"monto": "90.80", "moneda": "USD"}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Las pruebas de la API comprueban los lineamientos del capítulo 14, uno por uno: el éxito dentro de <code>data</code> y nada más; el error con <code>codigo</code>, <code>mensaje</code>, <code>detalles</code> cuando corresponde, y <code>traceId</code>; el <code>404</code> con el código <code>pedido-no-encontrado</code>; el <code>422</code> con el detalle de la línea mala; el <code>400</code> cuando el cuerpo ni siquiera es JSON; y que lo que se creó se pueda leer en la <code>Location</code>. No repiten todas las reglas del caso de uso: una sola línea inválida alcanza para comprobar que el error de negocio llega bien traducido a HTTP. Las combinaciones de reglas ya las cubren las unitarias, que son mucho más baratas.</p><p>En un framework como FastAPI o Spring, estas pruebas se escriben con un cliente de pruebas que llama a la aplicación sin abrir un puerto (<code>TestClient</code> en FastAPI, <code>MockMvc</code> en Spring). Es más rápido, y válido; abrir un puerto real, como hace el proyecto, prueba además el servidor HTTP y sus cabeceras.</p></div></section>
+<section><h2>Pruebas de contrato dirigidas por el consumidor</h2><div class="prose"><p>El servicio de envíos lee la API de pedidos para saber qué despachar: el número del pedido, su estado, el SKU y la cantidad de cada línea, y el total para el seguro del envío. Un día, el equipo de pedidos decide que <code>total</code> se llame <code>importe</code> y que <code>cantidad</code> viaje como texto, por una buena razón interna. Actualiza sus pruebas de la API y todo queda en verde. El lunes, envíos deja de despachar.</p><p>El problema es que las pruebas de la API las escribe el proveedor, y prueban lo que el proveedor cree que importa. Una <b>prueba de contrato dirigida por el consumidor</b> (<i>consumer-driven contract test</i>) invierte quién escribe: el consumidor deja por escrito qué peticiones hace y qué campos, con qué tipos, necesita de cada respuesta, y el proveedor corre esa lista contra su servicio real en su propia integración continua. Ian Robinson describió el patrón en 2006, en un artículo publicado en el sitio de Martin Fowler, y la herramienta más usada para hacerlo hoy es Pact, de código abierto, con versiones para Java, JavaScript, Python, Go y otros lenguajes.</p><p>El contrato de envíos está en <code>contrato/envios.json</code>, y dice solo lo que envíos usa:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{"descripcion": "el pedido 59521 existe",</span>
+<span class="ln"> "peticion": {"metodo": "GET", "ruta": "/api/v1/pedidos/59521"},</span>
+<span class="ln"> "respuesta": {"estado": 200,</span>
+<span class="ln">               "cuerpo": {"data": {"pedidoId": "número", "estado": "texto",</span>
+<span class="ln">                                   "lineas": [{"sku": "texto", "cantidad": "número"}],</span>
+<span class="ln">                                   "total": {"monto": "texto", "moneda": "texto"}}}}}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="24-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:740px" role="img" aria-label="Un contrato dirigido por el consumidor, de punta a punta. A la izquierda, el equipo de envios escribe el contrato: dos interacciones, con los campos y tipos que usa. En el centro, el contrato publicado y compartido por los dos equipos; en Pact, en un servidor llamado broker. A la derecha, el equipo de pedidos corre el verificador en su integración continua: levanta el servicio con una base nueva, hace cada petición del contrato y compara la forma de la respuesta. Abajo, dos desenlaces: en verde, el contrato se cumple y se puede desplegar; en naranja, data.total falta y data.lineas[].cantidad se esperaba número, y el despliegue se detiene antes de producción.">
+<defs>
+<marker id="f24d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<rect x="20" y="30" width="250" height="190" rx="10" class="d-casa"/>
+<text x="36" y="54" class="t t-s t-b k-casa">① consumidor: envios</text>
+<text x="36" y="76" class="t t-xs">escribe lo que usa, y nada más:</text>
+<text x="36" y="100" class="t t-xs t-mono">GET /api/v1/pedidos/59521 → 200</text>
+<text x="48" y="118" class="t t-xs t-mono">pedidoId: número</text>
+<text x="48" y="134" class="t t-xs t-mono">estado: texto</text>
+<text x="48" y="150" class="t t-xs t-mono">lineas[]: sku, cantidad</text>
+<text x="48" y="166" class="t t-xs t-mono">total: monto, moneda</text>
+<text x="36" y="190" class="t t-xs t-mono">GET /api/v1/pedidos/1 → 404</text>
+<text x="48" y="206" class="t t-xs t-mono">error.codigo · traceId</text>
+<path d="M270 125H338" class="ln" marker-end="url(#f24d3-a)"/>
+<text x="304" y="116" class="t t-xs" text-anchor="middle">publica</text>
+<rect x="340" y="80" width="200" height="90" rx="10" class="caja"/>
+<text x="440" y="108" class="t t-s t-b" text-anchor="middle">② el contrato</text>
+<text x="440" y="128" class="t t-xs t-mono" text-anchor="middle">contrato/envios.json</text>
+<text x="440" y="150" class="t t-xs t-m" text-anchor="middle">(en Pact: el Pact Broker)</text>
+<path d="M540 125H608" class="ln" marker-end="url(#f24d3-a)"/>
+<text x="574" y="116" class="t t-xs" text-anchor="middle">lee</text>
+<rect x="610" y="30" width="270" height="190" rx="10" class="c-tra"/>
+<text x="626" y="54" class="t t-s t-b k-tra">③ proveedor: pedidos (CI)</text>
+<text x="626" y="80" class="t t-xs">· levanta el servicio con base nueva</text>
+<text x="626" y="100" class="t t-xs">· hace cada petición del contrato</text>
+<text x="626" y="120" class="t t-xs">· compara la forma: campos y tipos</text>
+<text x="626" y="140" class="t t-xs">· ignora los campos de más</text>
+<text x="626" y="170" class="t t-xs t-mono">python -m cap24_pruebas_del_</text>
+<text x="626" y="186" class="t t-xs t-mono">backend.contrato.verificar</text>
+<path d="M745 220V262M745 220L560 290" class="ln" marker-end="url(#f24d3-a)"/>
+<rect x="360" y="292" width="250" height="88" rx="10" class="c-enl"/>
+<text x="376" y="316" class="t t-s t-b k-enl">ok · el contrato se cumple</text>
+<text x="376" y="338" class="t t-xs">ok el pedido 59521 existe</text>
+<text x="376" y="354" class="t t-xs">ok un pedido que no existe</text>
+<text x="376" y="370" class="t t-xs t-b">→ se puede desplegar</text>
+<rect x="630" y="264" width="250" height="116" rx="10" class="d-sis"/>
+<text x="646" y="288" class="t t-s t-b k-sis">FALLA · total → importe</text>
+<text x="646" y="310" class="t t-xs t-mono">data.total: falta</text>
+<text x="646" y="326" class="t t-xs t-mono">data.lineas[].cantidad:</text>
+<text x="646" y="342" class="t t-xs t-mono">  se esperaba número</text>
+<text x="646" y="366" class="t t-xs t-b">→ el despliegue se detiene</text>
+</svg></div><figcaption><b>Un contrato dirigido por el consumidor, de punta a punta.</b> Tres columnas. A la izquierda, el equipo de <code>envios</code> escribe el contrato: dos interacciones, con los campos y tipos que usa. En el centro, el contrato publicado, compartido por los dos equipos (en Pact, en un servidor llamado broker). A la derecha, el equipo de <code>pedidos</code> corre el verificador en su integración continua: levanta el servicio con una base nueva, hace cada petición del contrato y compara la forma de la respuesta. Abajo, dos desenlaces: en verde, «el contrato se cumple: se puede desplegar»; en naranja, «data.total: falta · data.lineas[].cantidad: se esperaba número», y el despliegue se detiene antes de llegar a producción.</figcaption></figure><div class="prose"><p>Los valores del contrato son <b>tipos</b>, no valores: a envíos no le importa que el estado sea <code>"entregado"</code>, sino que haya un estado y sea un texto. Y los campos de más se ignoran: si pedidos agrega <code>fechaEstimada</code>, el contrato sigue cumpliéndose, la regla del lector tolerante del capítulo anterior. El verificador, <code>contrato/verificar.py</code>, levanta el proveedor con una base nueva, hace cada petición y compara la forma de la respuesta campo por campo.</p><p>Las pruebas de contrato tienen un lugar preciso. No reemplazan las pruebas de la API, que comprueban el comportamiento del proveedor; comprueban que el proveedor no le quite a nadie algo que usa. Y no reemplazan las de punta a punta, pero evitan la mayoría de ellas: en lugar de levantar los cinco servicios juntos para ver si se entienden, cada par se verifica por separado, en segundos. Con muchos consumidores, el contrato de cada uno se publica en un servidor compartido (el Pact Broker, en el caso de Pact), y antes de desplegar se pregunta si la versión nueva cumple todos los contratos vigentes.</p></div><div class="lab" id="24-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una prueba de contrato: el proveedor cambia un campo y el consumidor avisa</h3></div><p class="hint">Tres consumidores leen la API de pedidos (envíos, la web y el script del equipo de datos), y cada uno declaró en su contrato los campos que usa. Haz un cambio en la respuesta del proveedor (renombrar, quitar, cambiar un tipo, agregar un campo o cambiar un valor) y mira qué contratos fallan, con qué mensaje, y si el proveedor puede desplegar. Después cambia un consumidor a «copia toda la respuesta» y mira qué pasa con un cambio inofensivo.</p><style>
+[id="24-lab-2"] .c24b-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:4px 0 6px}
+[id="24-lab-2"] .c24b-resp{border-radius:8px;background:var(--paper);padding:8px 10px;font:500 .76rem/1.5 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="24-lab-2"] .c24b-resp .cambio{color:var(--warm);font-weight:700}
+[id="24-lab-2"] .c24b-cons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px}
+[id="24-lab-2"] .c24b-cons > div{border:1.5px solid var(--line);border-top-width:5px;border-radius:8px;padding:8px 10px;background:var(--card);min-width:0}
+[id="24-lab-2"] .c24b-cons h4{margin:0 0 2px;font:700 .9rem var(--f-display)}
+[id="24-lab-2"] .c24b-cons small{display:block;font:500 .72rem/1.4 var(--f-mono);color:var(--muted);overflow-wrap:anywhere}
+[id="24-lab-2"] .c24b-cons .c24b-est{font:700 .76rem var(--f-display);margin-top:6px;display:block}
+[id="24-lab-2"] .c24b-cons > div.ok{border-top-color:var(--good)} [id="24-lab-2"] .c24b-cons > div.ok .c24b-est{color:var(--good)}
+[id="24-lab-2"] .c24b-cons > div.mal{border-top-color:var(--warm);background:var(--warm-soft)} [id="24-lab-2"] .c24b-cons > div.mal .c24b-est{color:var(--warm)}
+[id="24-lab-2"] .c24b-cons label{display:flex;gap:6px;align-items:center;font:500 .76rem var(--f-display);margin-top:6px}
+[id="24-lab-2"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<span class="c24b-rot">Cambio en la respuesta del proveedor (GET /api/v1/pedidos/59521)</span>
+<div class="btns" id="c24b-cambio" role="group" aria-label="Cambio del proveedor">
+  <button type="button" data-c="ninguno" aria-pressed="true">ninguno</button>
+  <button type="button" data-c="importe" aria-pressed="false">total → importe</button>
+  <button type="button" data-c="texto" aria-pressed="false">cantidad como texto</button>
+  <button type="button" data-c="nombre" aria-pressed="false">quitar lineas[].nombre</button>
+  <button type="button" data-c="cliente" aria-pressed="false">clienteId → cliente {…}</button>
+  <button type="button" data-c="nuevo" aria-pressed="false">agregar fechaEstimada</button>
+  <button type="button" data-c="mayus" aria-pressed="false">estado en mayúsculas</button>
+</div>
+<div class="c24b-resp" id="c24b-resp"></div>
+<span class="c24b-rot">Los contratos de los consumidores</span>
+<div class="c24b-cons" id="c24b-cons"></div>
+<div class="readout texto" id="c24b-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El proveedor «mejora» su respuesta y el contrato lo detiene</h3></div><p>Vas a verificar el contrato de envíos contra el servicio de pedidos, y después a correr una prueba que simula el cambio de <code>total</code> por <code>importe</code> y de <code>cantidad</code> a texto. Necesitas el proyecto con su entorno virtual activado. Desde la carpeta del proyecto:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap24_pruebas_del_backend.contrato.verificar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap24_pruebas_del_backend/test_api.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest cap24_pruebas_del_backend/rojo_contrato.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee lo que imprime el verificador para cada interacción.</span></li><li><span>Abre <code>cap24_pruebas_del_backend/rojo_contrato.py</code> y mira qué hace <code>formato_mejorado</code> con la respuesta.</span></li><li><span>Lee el mensaje con que falla el tercer comando.</span></li></ol><p><b>Qué observar:</b> el verificador dice <code>ok</code> en <code>el pedido 59521 existe</code> y en <code>un pedido que no existe</code>, y termina en <code>El contrato se cumple.</code> El tercer comando falla a propósito con <code>El contrato de envios no se cumple: data.lineas[].cantidad: se esperaba número, llegó "1"; data.lineas[].cantidad: se esperaba número, llegó "2"; data.total: falta</code>. Si el equipo de pedidos hubiera hecho ese cambio, habría actualizado <code>test_api.py</code> para que siguiera en verde; el contrato, que escribe envíos, es lo que lo habría detenido.</p></div></section>
+<section><h2>Probar la mensajería, la idempotencia y los reintentos</h2><div class="prose"><p>Los capítulos 16, 20 y 21 dejaron tres promesas que solo una prueba puede cumplir: un pago reenviado con la misma <code>Idempotency-Key</code> no crea un segundo pedido; un mensaje que llega dos veces (porque la entrega es «al menos una vez») no se aplica dos veces; y un mensaje que siempre falla termina en la cola de muertos en lugar de reintentarse para siempre. Son promesas sobre <b>lo que pasa cuando algo se repite</b>, y las pruebas normales nunca repiten nada. Hay que provocarlo a propósito.</p><p>El proyecto usa un broker en memoria, una versión mínima de RabbitMQ o Kafka con su semántica: si el manejador lanza una excepción, el mensaje vuelve a la cola; al tercer intento fallido, va a la cola de muertos. Con él, las pruebas de <code>test_mensajeria.py</code> provocan cada caso:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">def test_el_mismo_mensaje_dos_veces_se_aplica_una_sola_vez(base):</span>
+<span class="ln">    crear_pedido_60234(base)</span>
+<span class="ln">    broker = BrokerEnMemoria()</span>
+<span class="ln">    broker.publicar("pagos", pago())</span>
+<span class="ln">    broker.publicar("pagos", pago())                        # el broker lo entrega de nuevo</span>
+<span class="ln">    assert broker.procesar("pagos", ConsumidorPagoAprobado(base)) == 2   # los dos se confirman…</span>
+<span class="ln">    assert estado(base) == "pagado"                          # …y el pedido cambió una vez</span>
+<span class="ln">    assert base.execute("SELECT count(*) FROM mensajes_procesados").fetchone()[0] == 1</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="24-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:740px" role="img" aria-label="Tres pruebas de mensajería, tres repeticiones provocadas. Fila 1, duplicado: el mensaje pago-61562 entra dos veces; la primera cambia el pedido 60234 a pagado y anota el id en mensajes_procesados; la segunda encuentra el id y no hace nada; las dos se confirman. Fila 2, fallo pasajero: el primer intento lanza ConnectionError y el mensaje vuelve a la cola; el segundo sale bien. Fila 3, siempre falla: el pedido 99999 no existe; tres intentos y el mensaje termina en la cola de muertos, con la base sin cambios.">
+<defs>
+<marker id="f24d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="90" y="24" class="t t-xs t-b t-m" text-anchor="middle">BROKER</text>
+<text x="420" y="24" class="t t-xs t-b t-m" text-anchor="middle">CONSUMIDOR DE PAGO-APROBADO</text>
+<text x="760" y="24" class="t t-xs t-b t-m" text-anchor="middle">BASE</text>
+<text x="20" y="52" class="t t-s t-b">1. Duplicado</text>
+<rect x="20" y="62" width="140" height="56" rx="8" class="d-sis"/><text x="90" y="84" class="t t-xs t-mono" text-anchor="middle">pago-61562</text><text x="90" y="102" class="t t-xs t-mono" text-anchor="middle">pago-61562 (otra vez)</text>
+<path d="M160 90H258" class="ln" marker-end="url(#f24d4-a)"/>
+<rect x="260" y="62" width="320" height="56" rx="8" class="c-tra"/>
+<text x="272" y="84" class="t t-xs">1.º: ¿id ya procesado? no → pagado + anota el id</text>
+<text x="272" y="102" class="t t-xs">2.º: ¿id ya procesado? sí → no hace nada</text>
+<path d="M580 90H658" class="ln" marker-end="url(#f24d4-a)"/>
+<rect x="660" y="62" width="220" height="56" rx="8" class="c-fis"/><text x="672" y="84" class="t t-xs">60234: pagado (una vez)</text><text x="672" y="102" class="t t-xs">mensajes_procesados: 1 fila</text>
+<text x="20" y="160" class="t t-s t-b">2. Fallo pasajero</text>
+<rect x="20" y="170" width="140" height="56" rx="8" class="d-sis"/><text x="90" y="192" class="t t-xs t-mono" text-anchor="middle">pago-61562</text><text x="90" y="210" class="t t-xs" text-anchor="middle">vuelve a la cola</text>
+<path d="M160 198H258" class="ln" marker-end="url(#f24d4-a)"/>
+<rect x="260" y="170" width="320" height="56" rx="8" class="c-tra"/>
+<text x="272" y="192" class="t t-xs">intento 1: ConnectionError → nack</text>
+<text x="272" y="210" class="t t-xs">intento 2: sale bien → ack</text>
+<path d="M580 198H658" class="ln" marker-end="url(#f24d4-a)"/>
+<rect x="660" y="170" width="220" height="56" rx="8" class="c-fis"/><text x="672" y="192" class="t t-xs">60234: pagado</text><text x="672" y="210" class="t t-xs">intentos del mensaje: 2</text>
+<text x="20" y="268" class="t t-s t-b">3. Siempre falla</text>
+<rect x="20" y="278" width="140" height="56" rx="8" class="d-sis"/><text x="90" y="300" class="t t-xs t-mono" text-anchor="middle">pago-99999</text><text x="90" y="318" class="t t-xs" text-anchor="middle">pedido inexistente</text>
+<path d="M160 306H258" class="ln" marker-end="url(#f24d4-a)"/>
+<rect x="260" y="278" width="320" height="56" rx="8" class="c-tra"/>
+<text x="272" y="300" class="t t-xs">intentos 1, 2 y 3: LookupError → ROLLBACK</text>
+<text x="272" y="318" class="t t-xs">al tercero: a la cola de muertos</text>
+<rect x="660" y="278" width="220" height="56" rx="8" class="c-fis"/><text x="672" y="300" class="t t-xs">sin cambios</text><text x="672" y="318" class="t t-xs">mensajes_procesados: 0 filas</text>
+<path d="M420 334V356" class="ln" marker-end="url(#f24d4-a)"/>
+<rect x="330" y="358" width="180" height="32" rx="8" class="d-inet"/><text x="420" y="379" class="t t-s t-b k-inet" text-anchor="middle">cola de muertos</text>
+</svg></div><figcaption><b>Tres pruebas de mensajería, tres repeticiones provocadas.</b> Tres filas, una por prueba, cada una con el broker a la izquierda, el consumidor de <code>pago-aprobado</code> en el centro y la base a la derecha. Fila 1, «duplicado»: el mensaje <code>pago-61562</code> entra dos veces; la primera cambia el pedido 60234 a <code>pagado</code> y anota el id en <code>mensajes_procesados</code>; la segunda encuentra el id y no hace nada; las dos se confirman. Fila 2, «fallo pasajero»: el primer intento lanza <code>ConnectionError</code> y el mensaje vuelve a la cola; el segundo sale bien. Fila 3, «siempre falla»: el pedido 99999 no existe; tres intentos, y el mensaje termina en la cola de muertos, con la base sin cambios.</figcaption></figure><div class="prose"><p>El consumidor es un <b>receptor idempotente</b> (<i>idempotent receiver</i>), el patrón del capítulo 21: anota el identificador de cada mensaje en la misma transacción en que cambia el pedido, y antes de aplicar uno, mira si ya lo anotó. La clave está en «la misma transacción»: si se anotara después, un corte entre los dos pasos dejaría el pedido pagado sin anotar, y el reenvío lo procesaría otra vez.</p><p>La idempotencia de la API se prueba igual, por HTTP: dos <code>POST</code> con la misma <code>Idempotency-Key</code> devuelven el mismo pedido, el segundo con la cabecera <code>Idempotent-Replayed: true</code>, y el pedido 60235 no existe; dos <code>POST</code> sin clave crean dos pedidos, que es justo lo que la clave evita; y la misma clave con otro cuerpo responde <code>422</code> con <code>clave-reutilizada</code>. Los reintentos con espera, el timeout y el circuit breaker se probaron en el capítulo 22 con un reloj que la prueba adelanta a mano, sin esperar un solo segundo: la misma técnica sirve para cualquier lógica que dependa del tiempo.</p></div><div class="lab" id="24-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una suite del servicio de pedidos: rompe el código y mira qué capa de pruebas lo atrapa</h3></div><p class="hint">Ocho errores que se cuelan en el servicio de pedidos: el dinero en coma flotante, la cantidad sin validar, el guardado sin transacción, un <code>success</code> en el sobre, la cantidad como texto, el consumidor que no es idempotente, la clave de idempotencia ignorada y un código de error renombrado. Activa uno o varios y mira qué archivos de pruebas se ponen en rojo y cuáles siguen en verde. Los resultados no son inventados: salen de aplicar cada error al proyecto y correr sus 29 pruebas.</p><style>
+[id="24-lab-1"] .p24a-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:4px 0 6px}
+[id="24-lab-1"] .p24a-bugs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:6px 14px}
+[id="24-lab-1"] .p24a-bugs label{display:flex;gap:8px;align-items:flex-start;font:500 .84rem/1.35 var(--f-display)}
+[id="24-lab-1"] .p24a-bugs input{margin-top:3px}
+[id="24-lab-1"] .p24a-arch{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
+[id="24-lab-1"] .p24a-arch div{border:1.5px solid var(--line);border-left-width:6px;border-radius:8px;padding:7px 9px;background:var(--card);min-width:0}
+[id="24-lab-1"] .p24a-arch b{display:block;font:700 .84rem var(--f-mono);overflow-wrap:anywhere}
+[id="24-lab-1"] .p24a-arch span{display:block;font:600 .74rem var(--f-display)}
+[id="24-lab-1"] .p24a-arch small{display:block;font:500 .72rem/1.35 var(--f-mono);color:var(--muted);overflow-wrap:anywhere;margin-top:3px}
+[id="24-lab-1"] .p24a-arch div.verde{border-left-color:var(--good)} [id="24-lab-1"] .p24a-arch div.verde span{color:var(--good)}
+[id="24-lab-1"] .p24a-arch div.rojo{border-left-color:var(--warm);background:var(--warm-soft)} [id="24-lab-1"] .p24a-arch div.rojo span{color:var(--warm)}
+[id="24-lab-1"] .readout.texto{display:block;line-height:1.55;font-family:var(--f-body)}
+</style>
+<span class="p24a-rot">Errores que se cuelan en el código</span>
+<div class="p24a-bugs" id="p24a-bugs"></div>
+<span class="p24a-rot">Los archivos de pruebas de cap24_pruebas_del_backend</span>
+<div class="p24a-arch" id="p24a-arch"></div>
+<div class="readout texto" id="p24a-out" aria-live="polite"></div></div></section>
+<section><h2>Pruebas de carga y su lectura (la observabilidad en producción está en DevOps)</h2><div class="prose"><p>Todas las pruebas anteriores preguntan si el servicio hace lo correcto. Una <b>prueba de carga</b> (<i>load test</i>) pregunta otra cosa: cuánto tarda y cuánto aguanta cuando muchos clientes piden a la vez. Se generan peticiones desde varios hilos o procesos, se mide el tiempo de cada una y se resume. Las herramientas más conocidas son k6, Locust (escrita en Python), Gatling y JMeter. El proyecto trae una mínima, <code>carga.py</code>, para aprender a leer los números, que es la parte difícil.</p></div><figure class="fig fig-comparacion" id="24-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:720px" role="img" aria-label="El promedio esconde la cola. Dos histogramas de tiempos de respuesta, con el eje en milisegundos. Arriba, la corrida normal: casi todas las respuestas entre 3 y 15 milisegundos, con el promedio en 7,9, la mediana en 7,1, el p95 en 14,8 y el p99 en 26,4, muy juntos. Abajo, la corrida con una respuesta lenta de cada cincuenta: el mismo bulto a la izquierda y un grupo pequeño y aislado cerca de 300 milisegundos. El promedio apenas sube, a 12,9; la mediana baja a 4,3; el p99 salta a 304. Uno de cada cien clientes espera eso, y en una página con veinte llamadas casi uno de cada cinco se cruza con al menos una.">
+<text x="20" y="26" class="t t-s t-b">Corrida normal (500 peticiones; eje de 0 a 40 ms)</text>
+<path d="M60 150H860" class="ln"/>
+<g><rect x="121" y="138" width="18" height="12" class="c-red"/><rect x="141" y="120" width="18" height="30" class="c-red"/><rect x="161" y="98" width="18" height="52" class="c-red"/><rect x="181" y="76" width="18" height="74" class="c-red"/><rect x="201" y="70" width="18" height="80" class="c-red"/><rect x="221" y="84" width="18" height="66" class="c-red"/><rect x="241" y="100" width="18" height="50" class="c-red"/><rect x="261" y="114" width="18" height="36" class="c-red"/><rect x="281" y="124" width="18" height="26" class="c-red"/><rect x="301" y="132" width="18" height="18" class="c-red"/><rect x="321" y="138" width="18" height="12" class="c-red"/><rect x="341" y="141" width="18" height="9" class="c-red"/><rect x="361" y="144" width="18" height="6" class="c-red"/><rect x="401" y="146" width="18" height="4" class="c-red"/><rect x="441" y="147" width="18" height="3" class="c-red"/><rect x="501" y="148" width="18" height="2" class="c-red"/><rect x="581" y="148" width="18" height="2" class="c-red"/><rect x="661" y="149" width="18" height="1" class="c-red"/></g>
+<path d="M202 40V150" class="ln s-enl" style="stroke-width:2"/><text x="198" y="36" class="t t-xs k-enl" text-anchor="end">p50 7,1</text>
+<path d="M218 50V150" class="ln" style="stroke-width:2"/><text x="224" y="54" class="t t-xs">promedio 7,9</text>
+<path d="M356 70V150" class="ln s-warm ln-d"/><text x="362" y="76" class="t t-xs k-warm">p95 14,8</text>
+<path d="M588 90V150" class="ln s-warm" style="stroke-width:2"/><text x="594" y="96" class="t t-xs k-warm t-b">p99 26,4</text>
+<text x="60" y="168" class="t t-xs t-m">0 ms</text><text x="460" y="168" class="t t-xs t-m" text-anchor="middle">20 ms</text><text x="860" y="168" class="t t-xs t-m" text-anchor="end">40 ms</text>
+<text x="20" y="214" class="t t-s t-b">Una respuesta lenta de cada cincuenta (+0,3 s; eje de 0 a 500 ms)</text>
+<path d="M60 340H860" class="ln"/>
+<g>
+<rect x="62" y="300" width="6" height="40" class="c-red"/><rect x="69" y="262" width="6" height="78" class="c-red"/><rect x="76" y="290" width="6" height="50" class="c-red"/><rect x="83" y="316" width="6" height="24" class="c-red"/><rect x="90" y="330" width="6" height="10" class="c-red"/>
+<rect x="540" y="330" width="10" height="10" class="d-sis"/><rect x="552" y="326" width="10" height="14" class="d-sis"/><rect x="564" y="332" width="10" height="8" class="d-sis"/><rect x="600" y="336" width="10" height="4" class="d-sis"/>
+</g>
+<path d="M67 228V340" class="ln s-enl" style="stroke-width:2"/><text x="72" y="224" class="t t-xs k-enl">p50 4,3</text>
+<path d="M81 246V340" class="ln" style="stroke-width:2"/><text x="88" y="250" class="t t-xs">promedio 12,9</text>
+<path d="M546 252V340" class="ln s-warm" style="stroke-width:2"/><text x="555" y="258" class="t t-xs k-warm t-b">p99 304,3</text>
+<text x="555" y="274" class="t t-xs k-warm">el 1 % más lento</text>
+<text x="60" y="358" class="t t-xs t-m">0 ms</text><text x="460" y="358" class="t t-xs t-m" text-anchor="middle">250 ms</text><text x="860" y="358" class="t t-xs t-m" text-anchor="end">500 ms</text>
+<text x="20" y="390" class="t t-s">Con veinte llamadas por página: 1 − 0,99²⁰ ≈ 18 % de las páginas se cruzan con al menos una respuesta del 1 % más lento.</text>
+</svg></div><figcaption><b>El promedio esconde la cola.</b> Dos histogramas de tiempos de respuesta, uno sobre otro, con el eje horizontal en milisegundos (de 0 a 40 ms arriba y de 0 a 500 ms abajo). Arriba, la corrida normal: casi todas las respuestas entre 3 y 15 ms, con el promedio (7,9 ms), la mediana o p50 (7,1 ms), el p95 (14,8 ms) y el p99 (26,4 ms) marcados con líneas verticales muy juntas. Abajo, la corrida con una respuesta lenta de cada cincuenta: el mismo bulto a la izquierda y un grupo pequeño y aislado cerca de 300 ms. El promedio apenas se mueve, a 12,9 ms, y la mediana hasta baja, a 4,3 ms; el p99 salta a 304 ms. Una nota: «uno de cada cien clientes espera eso, y en una página con veinte llamadas, casi todos se cruzan con al menos una».</figcaption></figure><div class="prose"><p>La primera regla es <b>no leer el promedio solo</b>. El promedio mezcla en un número a los clientes rápidos y a los lentos, y los lentos casi desaparecen. Los <b>percentiles</b> (<i>percentiles</i>) dicen lo que vive cada grupo: el p50, o mediana, es el tiempo que la mitad de las peticiones no supera; el p95 y el p99, el que no supera el 95 y el 99 %. En la corrida de la práctica, con una respuesta lenta de cada cincuenta, el promedio pasa de 7,9 a 12,9 ms (nadie se alarmaría) y el p99 pasa de 26 a 304 ms. Uno de cada cien clientes espera más de tres décimas de segundo; y si la página de Renata hace veinte llamadas al servicio, la probabilidad de que al menos una caiga en ese 1 % lento es de casi una en cinco.</p><p>Las otras reglas son de método:</p><ul><li><b>Calentar antes de medir.</b> Las primeras peticiones pagan el arranque: conexiones nuevas, cachés vacías, código que todavía no se compiló a máquina en los lenguajes que lo hacen. <code>carga.py</code> hace cincuenta peticiones que no cuenta.</li><li><b>No medir en la misma máquina.</b> Si el generador de carga y el servicio comparten procesador, se roban tiempo, y los números miden a los dos juntos. El proyecto lo hace en la misma máquina porque es un ejemplo; una prueba de verdad lanza la carga desde otra máquina.</li><li><b>Cuidado con la omisión coordinada</b> (<i>coordinated omission</i>). Un generador que espera la respuesta antes de enviar la siguiente petición deja de enviar justo cuando el servicio está lento, y sin querer omite las mediciones peores. Gil Tene, que le dio nombre al problema, recomienda generar la carga a un ritmo fijo, independiente de las respuestas, como hacen k6 o wrk2.</li><li><b>Comparar contra un objetivo.</b> «983 peticiones por segundo» no dice nada sin una meta: el p99 que el servicio promete (sus objetivos de nivel de servicio, tema de <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">DevOps</a>) y la carga que espera la promoción del viernes.</li></ul><p>Las pruebas de carga no se corren en cada cambio, como las demás, porque tardan minutos y necesitan un ambiente parecido a producción. Se corren antes de una fecha importante, después de cambios grandes y de forma periódica, comparando con la corrida anterior para notar si el servicio se volvió más lento. Y una vez en producción, lo que se mira son los percentiles reales con métricas y trazas, que también son tema de DevOps.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Lee una prueba de carga: el promedio y el p99</h3></div><p>Vas a correr la prueba de carga mínima dos veces: con el servicio normal y con una respuesta lenta de cada cincuenta. Necesitas el proyecto con su entorno virtual activado. Desde la carpeta del proyecto:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap24_pruebas_del_backend.carga</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap24_pruebas_del_backend.carga --lento-cada 50</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota, de cada corrida, las peticiones por segundo, el promedio, el p50, el p99 y el máximo.</span></li><li><span>Calcula cuánto cambió cada número de una corrida a la otra.</span></li></ol><p><b>Qué observar:</b> en la máquina donde se escribió el curso, la primera dio unas 980 peticiones por segundo, <code>promedio 7.9 ms</code> y <code>p99 26.4 ms</code>; la segunda, <code>promedio 12.9 ms</code> y <code>p99 304.3 ms</code>. Tus números serán otros (dependen del equipo y de lo que esté corriendo), pero la forma se repite: el promedio sube poco, la mediana casi no cambia y el p99 se dispara por encima de 300 ms, porque el 2 % de las respuestas tarda 0,3 s más. Si solo miraras el promedio, no verías el problema.</p></div><div class="ml"><b>En la práctica</b><p>En un equipo con este servicio, las capas se reparten así en la integración continua: las unitarias, las de integración, las de API, las de contrato y las de mensajería corren en cada cambio, y la suite completa del proyecto tarda unos dos segundos, lo que permite correrla cien veces por día sin pensarlo. Las de contrato del lado del consumidor corren en el repositorio de envíos y publican el contrato; las del lado del proveedor lo verifican antes de cada despliegue. Las de carga corren de noche contra un ambiente de pruebas, y su informe se compara con el de la noche anterior. Y cada error que llega a producción trae, antes de su arreglo, la prueba que lo habría atrapado, en la capa más baja que pueda verlo.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Probar cada slice de punta a punta con dependencias reales en contenedores.</b> Un servicio tiene más formas de romperse que una función, y cada una tiene su prueba. Las unitarias prueban las reglas del caso de uso, sin framework y con dobles, en milisegundos. Las de integración prueban la conversación con la base contra una base real y limpia en cada prueba: un contenedor del mismo motor con Testcontainers, o en el proyecto, un archivo SQLite nuevo. Las de API prueban el borde HTTP desde afuera, con los códigos, las cabeceras y el sobre de los lineamientos. Las de contrato las escribe el consumidor y las corre el proveedor, para no quitarle a nadie lo que usa. Las de mensajería e idempotencia repiten a propósito lo que en producción se repite solo: mensajes duplicados, fallos pasajeros, reintentos con la misma clave. Y las de carga se leen por percentiles, porque el promedio esconde la cola. En el capítulo siguiente, todo lo que este curso enseñó se convierte en instrucciones para pedirle a un asistente de IA un backend de producción, y estas pruebas son la forma de comprobar que lo entregó.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué el caso de uso <code>CrearPedido</code> se puede probar en milisegundos?</summary><p>Porque no sabe nada de HTTP ni de SQL: recibe su repositorio, su catálogo y su reloj desde afuera, y la prueba le pasa un repositorio falso en memoria y un reloj fijo.</p></details><details><summary>¿Qué error dejaría pasar la suite si no existieran las pruebas de integración?</summary><p>Por ejemplo, guardar el pedido y sus líneas sin transacción: el repositorio falso no tiene transacciones, y solo la prueba contra la base real comprueba que un fallo en una línea no deja el pedido a medias.</p></details><details><summary>¿Por qué cada prueba de integración usa una base nueva?</summary><p>Para que sea repetible e independiente: si las pruebas compartieran la base, cada una dependería de lo que dejaron las anteriores y fallaría según el orden en que se corran.</p></details><details><summary>¿Quién escribe una prueba de contrato dirigida por el consumidor y quién la corre?</summary><p>La escribe el consumidor (envíos), con las peticiones que hace y los campos que necesita; la corre el proveedor (pedidos) contra su servicio real, antes de desplegar.</p></details><details><summary>¿Por qué el consumidor de <code>pago-aprobado</code> anota el id del mensaje en la misma transacción en que cambia el pedido?</summary><p>Para que las dos cosas pasen juntas o ninguna: si se anotara después, un corte entre los dos pasos dejaría el pedido pagado sin anotar, y el mensaje reenviado se aplicaría otra vez.</p></details><details><summary>En la prueba de carga, ¿por qué el p99 cambia tanto y el promedio tan poco?</summary><p>Porque solo el 2 % de las respuestas se volvió lento: en el promedio se diluye entre las demás, pero el p99, que mira al 1 % más lento, cae justo dentro de ese grupo.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es una prueba de contrato «dirigida por el proveedor», como las de Spring Cloud Contract, y en qué se diferencia de Pact?<small>Pista: busca «Spring Cloud Contract vs Pact».</small></li><li>¿Qué pregunta responde el comando <code>can-i-deploy</code> del Pact Broker?<small>Pista: busca «Pact Broker can-i-deploy».</small></li><li>¿Qué es una prueba de picos (<i>spike test</i>) y qué defensa del capítulo 22 pone a prueba?<small>Pista: busca «spike testing load shedding».</small></li><li>¿Qué son los histogramas HDR y por qué se usan para guardar latencias en lugar de un promedio?<small>Pista: busca «HdrHistogram».</small></li><li>¿Qué es una prueba de resistencia (<i>soak test</i>) y qué tipo de error encuentra que una prueba de carga corta no ve?<small>Pista: busca «soak test memory leak».</small></li><li>¿Qué son las pruebas de mutación y cómo se parece el laboratorio de este capítulo a lo que hace una herramienta como mutmut?<small>Pista: busca «mutation testing mutmut».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://martinfowler.com/articles/consumerDrivenContracts.html" target="_blank" rel="noopener">Consumer-Driven Contracts: A Service Evolution Pattern <small>el artículo de Ian Robinson (2006) que describió los contratos dirigidos por el consumidor, en inglés</small></a><a class="vid" href="https://docs.pact.io/" target="_blank" rel="noopener">Pact <small>la documentación de Pact, la herramienta de contratos dirigidos por el consumidor, en inglés</small></a><a class="vid" href="https://testcontainers.com/" target="_blank" rel="noopener">Testcontainers <small>el sitio de la biblioteca que levanta dependencias reales en contenedores para las pruebas, en inglés</small></a><a class="vid" href="https://martinfowler.com/articles/practical-test-pyramid.html" target="_blank" rel="noopener">The Practical Test Pyramid <small>Ham Vocke recorre las pruebas de un servicio, incluidas las de contrato, en inglés</small></a><a class="vid" href="https://grafana.com/docs/k6/latest/" target="_blank" rel="noopener">Grafana k6 <small>la documentación de k6, una herramienta de pruebas de carga de código abierto, en inglés</small></a><a class="vid" href="https://docs.locust.io/en/stable/" target="_blank" rel="noopener">Locust <small>la documentación de Locust, una herramienta de pruebas de carga escrita en Python, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="24-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const BASE={pedidoId:59521,clienteId:1042,creadoEn:'2026-10-14T19:32:05-05:00',estado:'entregado',
+    lineas:[{linea:1,sku:'SKU-00017',nombre:'Reloj de pared modelo C',cantidad:1,precioUnitario:{monto:'13.90',moneda:'USD'}},
+            {linea:2,sku:'SKU-00088',nombre:'Parlante modelo D',cantidad:2,precioUnitario:{monto:'79.90',moneda:'USD'}}],
+    total:{monto:'173.70',moneda:'USD'}};
+  const CONS=[
+    {n:'envios',usa:'pedidoId, estado, lineas[].sku, lineas[].cantidad, total',forma:{pedidoId:'número',estado:'texto',lineas:[{sku:'texto',cantidad:'número'}],total:{monto:'texto',moneda:'texto'}}},
+    {n:'web',usa:'pedidoId, clienteId, lineas[].nombre, lineas[].precioUnitario, total',forma:{pedidoId:'número',clienteId:'número',lineas:[{nombre:'texto',cantidad:'número',precioUnitario:{monto:'texto',moneda:'texto'}}],total:{monto:'texto',moneda:'texto'}}},
+    {n:'datos (el script de Natalia)',usa:'pedidoId, clienteId, creadoEn, total.monto',forma:{pedidoId:'número',clienteId:'número',creadoEn:'texto',total:{monto:'texto'}}}
+  ];
+  let cambio='ninguno';const estricto=[false,false,false];
+  function copia(o){return JSON.parse(JSON.stringify(o));}
+  function respuesta(){
+    const r=copia(BASE);
+    if(cambio==='importe'){r.importe=r.total;delete r.total;}
+    if(cambio==='texto')r.lineas.forEach(l=>l.cantidad=String(l.cantidad));
+    if(cambio==='nombre')r.lineas.forEach(l=>delete l.nombre);
+    if(cambio==='cliente'){const id=r.clienteId;delete r.clienteId;r.cliente={clienteId:id,nombre:'Renata Ortiz'};}
+    if(cambio==='nuevo')r.fechaEstimada='2026-10-17';
+    if(cambio==='mayus')r.estado='ENTREGADO';
+    return r;
+  }
+  const TIPO={número:v=>typeof v==='number',texto:v=>typeof v==='string'};
+  function forma(esp,real,ruta,estrictoModo){
+    let f=[];
+    if(Array.isArray(esp)){if(!Array.isArray(real)||!real.length)return [ruta+': se esperaba una lista'];real.forEach(e=>f=f.concat(forma(esp[0],e,ruta+'[]',estrictoModo)));return [...new Set(f)];}
+    if(typeof esp==='object'){
+      if(typeof real!=='object'||real===null)return [ruta+': se esperaba un objeto'];
+      for(const k in esp){const c=ruta?ruta+'.'+k:k;if(!(k in real))f.push(c+': falta');else f=f.concat(forma(esp[k],real[k],c,estrictoModo));}
+      if(estrictoModo)for(const k in real)if(!(k in esp))f.push((ruta?ruta+'.'+k:k)+': campo inesperado');
+      return f;
+    }
+    return TIPO[esp](real)?[]:[ruta+': se esperaba '+esp+', llegó '+JSON.stringify(real)];
+  }
+  function completa(r){return copia(BASE);} // un consumidor que «copia toda la respuesta» exige todo lo de BASE, con sus tipos
+  function tipos(o){if(Array.isArray(o))return [tipos(o[0])];if(typeof o==='object')return Object.fromEntries(Object.entries(o).map(([k,v])=>[k,tipos(v)]));return typeof o==='number'?'número':'texto';}
+  function pintar(){
+    const r=respuesta();
+    let txt=JSON.stringify({data:r}).replace(/,"/g,', "').replace(/":/g,'": ').replace(/</g,'&lt;');
+    $('#c24b-resp').innerHTML=txt;
+    let rotos=[];
+    $('#c24b-cons').innerHTML=CONS.map((c,i)=>{
+      const esp=estricto[i]?tipos(completa(r)):c.forma;
+      const fallas=forma(esp,r,'data',estricto[i]).slice(0,4);
+      if(fallas.length)rotos.push(c.n);
+      return '<div class="'+(fallas.length?'mal':'ok')+'"><h4>'+c.n+'</h4><small>usa: '+(estricto[i]?'toda la respuesta, sin campos extra':c.usa)+'</small>'+
+        '<span class="c24b-est">'+(fallas.length?'el contrato FALLA':'el contrato se cumple')+'</span>'+(fallas.length?'<small>'+fallas.join('<br>')+'</small>':'')+
+        '<label><input type="checkbox" data-i="'+i+'"'+(estricto[i]?' checked':'')+'> copia toda la respuesta</label></div>';
+    }).join('');
+    let msg=rotos.length?'El proveedor <b>no puede desplegar</b>: rompe a '+rotos.join(', ')+'. ':'El proveedor <b>puede desplegar</b>: ningún contrato falla. ';
+    if(cambio==='mayus'&&!rotos.length)msg+='Ojo: «ENTREGADO» sigue siendo un texto, y un contrato por tipos no lo ve. Si envíos compara con "entregado", se rompe igual: Pact tiene comparadores por expresión regular para estos casos.';
+    else if(cambio==='nuevo'&&!rotos.length)msg+='Agregar un campo no rompe a quien declara solo lo que usa: es el lector tolerante.';
+    else if(cambio==='nuevo')msg+='Un consumidor que exige la respuesta entera se rompe hasta con un campo nuevo e inofensivo: el contrato debe decir solo lo que de verdad usa.';
+    else if(cambio==='nombre')msg+='Quitar nombre solo rompe a la web, que lo muestra: sin contratos, el proveedor no sabría a quién avisar.';
+    $('#c24b-out').innerHTML=msg;
+  }
+  $('#c24b-cambio').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;cambio=b.dataset.c;
+    $('#c24b-cambio').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));pintar();});
+  $('#c24b-cons').addEventListener('change',ev=>{const i=ev.target.dataset.i;if(i===undefined)return;estricto[+i]=ev.target.checked;pintar();});
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="24-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const ARCH=[['unitarias',7,'0,03 s'],['integracion',6,'0,41 s'],['api',6,'0,81 s'],['contrato',3,'0,19 s'],['mensajeria',4,'0,32 s'],['idempotencia',3,'0,51 s']];
+  // Resultado de aplicar cada error al proyecto y correr sus pruebas (no es una estimación)
+  const BUGS=[
+    {k:'float',t:'el total se suma en coma flotante',pega:{unitarias:'test_el_pedido_nuevo_de_renata_suma_90_80_exactos',integracion:'test_guardar_y_leer_devuelve_el_mismo_pedido'}},
+    {k:'cant',t:'se deja de validar la cantidad',pega:{unitarias:'test_cada_linea_mala_trae_su_detalle',api:'test_una_linea_invalida_es_422_con_detalles'}},
+    {k:'tx',t:'el pedido y sus líneas se guardan sin transacción',pega:{integracion:'test_si_una_linea_falla_no_queda_el_pedido_a_medias'}},
+    {k:'success',t:'el 201 agrega "success": true al sobre',pega:{api:'test_crear_responde_201_con_location_y_el_sobre_data',idempotencia:'test_reintentar_con_la_misma_clave_no_duplica'}},
+    {k:'texto',t:'la cantidad viaja como texto ("2")',pega:{contrato:'test_el_proveedor_cumple_el_contrato_de_envios'}},
+    {k:'idem',t:'el consumidor de pago-aprobado deja de mirar los ids procesados',pega:{mensajeria:'test_el_mismo_mensaje_dos_veces_se_aplica_una_sola_vez'}},
+    {k:'clave',t:'la API ignora Idempotency-Key',pega:{idempotencia:'test_reintentar_con_la_misma_clave_no_duplica'}},
+    {k:'404',t:'el código pedido-no-encontrado pasa a llamarse no-encontrado',pega:{api:'test_un_pedido_que_no_existe_es_404_con_codigo_y_traceid'}}
+  ];
+  $('#p24a-bugs').innerHTML=BUGS.map(b=>'<label><input type="checkbox" data-k="'+b.k+'"> '+b.t+'</label>').join('');
+  function pintar(){
+    const act=BUGS.filter(b=>$('input[data-k="'+b.k+'"]').checked);
+    $('#p24a-arch').innerHTML=ARCH.map(([a,n,t])=>{
+      const fallas=act.filter(b=>b.pega[a]).map(b=>b.pega[a]);
+      const uniq=[...new Set(fallas)];
+      return '<div class="'+(uniq.length?'rojo':'verde')+'"><b>test_'+a+'.py</b><span>'+(uniq.length?'ROJO':'verde')+' · '+n+' pruebas · '+t+'</span>'+(uniq.length?'<small>falla, entre otras: '+uniq.join(', ')+'</small>':'')+'</div>';
+    }).join('');
+    let txt;
+    if(!act.length)txt='Sin errores, los seis archivos pasan: <b>29 passed</b>. Activa uno y mira qué capa lo atrapa.';
+    else{
+      const cap=act.map(b=>Object.keys(b.pega));
+      const solos=act.filter(b=>Object.keys(b.pega).length===1).map(b=>'«'+b.t+'» solo lo ve test_'+Object.keys(b.pega)[0]+'.py');
+      txt='Con '+act.length+' error'+(act.length>1?'es':'')+', se ponen en rojo '+new Set(cap.flat()).size+' de 6 archivos. ';
+      if(solos.length)txt+=solos.join('; ')+': sin esa capa, el error llegaría a producción.';
+      else txt+='Cada error lo ve más de una capa: la más barata que lo atrapa es la que conviene mirar primero.';
+    }
+    $('#p24a-out').innerHTML=txt;
+  }
+  $('#p24a-bugs').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+</body>
+</html>

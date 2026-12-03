@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Autenticación y autorización · Backend y APIs · Backend y APIs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="autenticacion">
+<header class="topbar"><a class="brand" href="index.html">Backend y <b>APIs</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 11 DE 25</span><h1>Autenticación y autorización</h1><p class="lede">Hasta aquí, el servicio de pedidos le contesta a cualquiera que le pregunte. Este capítulo le enseña a hacer dos preguntas en orden: quién eres (autenticar) y qué puedes hacer con este pedido (autorizar). Recorre las sesiones con cookie y los tokens, abre un JWT para ver su cabecera, su carga y su firma, sigue el flujo de OAuth 2.0 con PKCE y OpenID Connect contra un proveedor de identidad simulado en tu máquina, fija la regla de que los servicios validan tokens pero no los emiten, y compara RBAC con ABAC frente al pedido 59521 de Renata y a uno ajeno.</p></header>
+<section><h2>Autenticar y autorizar: quién eres y qué puedes hacer</h2><div class="prose"><p>El servicio de pedidos de Diego Paz ya responde rápido, gracias a la caché del capítulo anterior. Pero tiene un problema que nadie notó mientras solo lo usaban las pruebas: <code>GET /api/v1/pedidos/59521</code> le devuelve el pedido de Renata Ortiz, con su total y su estado, a cualquiera que escriba esa dirección. Y cambiar el número por otro devuelve el pedido de otra persona. Antes de abrir la tienda al público, el servicio tiene que aprender a hacer dos preguntas.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un edificio de oficinas. En la entrada, el guardia te pide la cédula y te da una credencial con tu nombre y tu foto: eso es <b>identificarte</b>. Más tarde, frente a la puerta del piso 7, un lector mira tu credencial y decide si te deja pasar: eso es <b>dar permiso</b>. Son dos momentos distintos y dos preguntas distintas. El guardia no sabe a qué pisos vas; el lector de la puerta no te pide la cédula otra vez, confía en la credencial. Y que tengas credencial no significa que entres a todos lados.</p></div><div class="prose"><p>La primera pregunta es la <b>autenticación</b> (<i>authentication</i>, <i>authn</i>): comprobar quién está del otro lado, con algo que la persona sabe (una contraseña), tiene (un teléfono, una llave de seguridad) o es (una huella). Su resultado es una <b>identidad</b>: «esta petición es de la clienta 1042». La segunda es la <b>autorización</b> (<i>authorization</i>, <i>authz</i>): decidir si esa identidad puede hacer esa acción sobre ese recurso. ¿Puede la clienta 1042 ver el pedido 59521? Sí, es suyo. ¿Y el 59530? No: es de Martina García, otra clienta.</p><p>El orden importa, y HTTP tiene un código para cada falla:</p><ul><li><b>401 Unauthorized</b>: no sé quién eres. Falta la credencial, venció o no es válida. La respuesta lleva la cabecera <code>WWW-Authenticate</code>, que dice cómo identificarse (<code>Bearer</code>, en una API con tokens). El nombre es un error histórico de la norma: debería llamarse «no autenticado».</li><li><b>403 Forbidden</b>: sé quién eres y no puedes. Reintentar con la misma credencial no sirve.</li></ul></div><figure class="fig fig-esquema" id="11-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 330" style="min-width:760px" role="img" aria-label="Autenticar y autorizar son dos preguntas distintas, en orden. Una petición GET /api/v1/pedidos/59521 entra por la izquierda. Primera pregunta, autenticar: quién eres. Se revisa la credencial, por ejemplo un token o una cookie de sesión; si falta o no vale, la respuesta es 401 Unauthorized con la cabecera WWW-Authenticate; si vale, sale una identidad: sub igual a cliente-1042, roles cliente. Segunda pregunta, autorizar: qué puedes hacer con este recurso. Se revisa la política con la identidad, el pedido y la acción; si no puede, 403 Forbidden; si puede, 200 con el pedido. Abajo, una nota: 401 significa no sé quién eres y 403 significa sé quién eres y no puedes; el nombre Unauthorized del 401 es un error histórico de la norma.">
+<defs>
+<marker id="f11d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f11d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="14" y="70" width="150" height="64" rx="8" class="caja"/>
+<text x="89" y="96" class="t t-s t-b" text-anchor="middle">petición</text>
+<text x="89" y="116" class="t t-xs t-mono" text-anchor="middle">GET /pedidos/59521</text>
+<path d="M164 102H206" class="ln" marker-end="url(#f11d1-a)"/>
+<rect x="210" y="44" width="250" height="116" rx="10" class="c-red"/>
+<text x="335" y="70" class="t t-b k-red" text-anchor="middle">① Autenticar</text>
+<text x="335" y="92" class="t t-s" text-anchor="middle">¿quién eres?</text>
+<text x="335" y="116" class="t t-xs t-mono" text-anchor="middle">Authorization: Bearer eyJ…</text>
+<text x="335" y="134" class="t t-xs t-mono" text-anchor="middle">o Cookie: sid=…</text>
+<path d="M460 102H502" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f11d1-g)"/>
+<text x="481" y="94" class="t t-xs" text-anchor="middle">sí</text>
+<rect x="506" y="44" width="250" height="116" rx="10" class="c-enl"/>
+<text x="631" y="70" class="t t-b k-enl" text-anchor="middle">② Autorizar</text>
+<text x="631" y="92" class="t t-s" text-anchor="middle">¿qué puedes hacer con esto?</text>
+<text x="631" y="116" class="t t-xs t-mono" text-anchor="middle">sub=cliente-1042, roles=[cliente]</text>
+<text x="631" y="134" class="t t-xs t-mono" text-anchor="middle">pedido.clienteId = 1042</text>
+<path d="M756 102H798" class="ln" style="stroke:var(--good);stroke-width:2" marker-end="url(#f11d1-g)"/>
+<rect x="802" y="76" width="86" height="52" rx="8" class="c-enl"/>
+<text x="845" y="99" class="t t-s t-b k-enl" text-anchor="middle">200</text>
+<text x="845" y="117" class="t t-xs t-m" text-anchor="middle">EL PEDIDO</text>
+<path d="M335 160V200" class="ln" style="stroke:var(--warm)" marker-end="url(#f11d1-w)"/>
+<rect x="230" y="204" width="210" height="52" rx="8" class="d-sis"/>
+<text x="335" y="226" class="t t-s t-b k-sis" text-anchor="middle">401 Unauthorized</text>
+<text x="335" y="244" class="t t-xs t-mono" text-anchor="middle">WWW-Authenticate: Bearer</text>
+<path d="M631 160V200" class="ln" style="stroke:var(--warm)" marker-end="url(#f11d1-w)"/>
+<rect x="526" y="204" width="210" height="52" rx="8" class="d-sis"/>
+<text x="631" y="226" class="t t-s t-b k-sis" text-anchor="middle">403 Forbidden</text>
+<text x="631" y="244" class="t t-xs t-mono" text-anchor="middle">sin-permiso</text>
+<text x="345" y="186" class="t t-xs" style="fill:var(--warm)">falta o no vale</text>
+<text x="641" y="186" class="t t-xs" style="fill:var(--warm)">la política dice que no</text>
+<text x="14" y="290" class="t t-s"><tspan class="t-b">401</tspan> = «no sé quién eres» (vuelve a identificarte) · <tspan class="t-b">403</tspan> = «sé quién eres y no puedes» (no insistas).</text>
+<text x="14" y="312" class="t t-s t-m">El nombre «Unauthorized» del 401 es un error histórico de la norma: en realidad significa «no autenticado».</text>
+</svg></div><figcaption><b>Autenticar y autorizar, en orden.</b> Una petición <code>GET /pedidos/59521</code> entra por la izquierda. Primera caja, en azul, «① Autenticar: ¿quién eres?», que mira <code>Authorization: Bearer eyJ…</code> o <code>Cookie: sid=…</code>; si falta o no vale, sale hacia abajo a <code>401 Unauthorized</code> con <code>WWW-Authenticate: Bearer</code>. Si vale, sigue a la segunda caja, en verde, «② Autorizar: ¿qué puedes hacer con esto?», que compara la identidad (<code>sub=cliente-1042</code>, <code>roles=[cliente]</code>) con el pedido (<code>clienteId = 1042</code>); si la política dice que no, sale a <code>403 Forbidden</code> con el código <code>sin-permiso</code>. Si dice que sí, <code>200</code> con el pedido. Abajo, la diferencia en una línea: 401 es «no sé quién eres» y 403 es «sé quién eres y no puedes».</figcaption></figure><div class="prose"><p>Las dos respuestas usan el sobre de error del curso, con códigos como <code>no-autenticado</code>, <code>token-invalido</code>, <code>token-vencido</code> y <code>sin-permiso</code>. Un matiz que se ve en el <a href="18-seguridad-de-apis.html">capítulo 18</a>: cuando el recurso es de otra persona, muchas APIs responden <code>404</code> en lugar de <code>403</code>, para no confirmar que ese pedido existe. Aquí el servicio responde <code>403</code> para que se vea la diferencia.</p></div></section>
+<section><h2>Sesiones con cookie frente a tokens</h2><div class="prose"><p>Una vez que alguien se identificó, ¿cómo se acuerda el servidor en la petición siguiente? HTTP no tiene memoria: cada petición llega sola. Hay dos respuestas, y las dos se usan hoy.</p><p>La primera es la <b>sesión con cookie</b> (<i>session cookie</i>). Al iniciar sesión, el servidor guarda en un almacén una fila con un identificador al azar, el <b>id de sesión</b> (<i>session ID</i>), y los datos del usuario, y le manda al navegador solo el identificador: <code>Set-Cookie: sid=A2qM…; HttpOnly; Secure; SameSite=Lax</code>. En cada petición, el navegador devuelve la cookie y el servidor busca el <code>sid</code>. Es el modelo de la web desde los noventa, y el que usan por omisión Django, Rails, Laravel o ASP.NET. Los atributos de la cookie se vieron en el <a href="02-http-a-fondo.html">capítulo 2</a>.</p><p>La segunda es el <b>token</b> (<i>token</i>). En lugar de guardar quién eres, el servidor te entrega un texto que lo dice, firmado para que nadie pueda falsificarlo, y tú lo mandas en cada petición: <code>Authorization: Bearer eyJ…</code>. Un <b>token portador</b> (<i>bearer token</i>, <a href="https://www.rfc-editor.org/rfc/rfc6750" target="_blank" rel="noopener">RFC 6750</a>) funciona como un billete: quien lo porta, lo usa. El servidor no busca nada en ninguna base; le basta con comprobar la firma y el vencimiento. Es lo que usan las apps móviles, las integraciones entre servidores y los sistemas con muchos servicios.</p></div><figure class="fig fig-comparacion" id="11-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Sesión con cookie frente a token. Arriba, la sesión: uno, el navegador inicia sesión; dos, el servidor guarda en su almacén de sesiones la fila sid igual a A2qM… con el usuario cliente-1042 y responde Set-Cookie sid con HttpOnly, Secure y SameSite Lax; tres, en cada petición el navegador manda la cookie y el servidor busca el sid en el almacén. Cerrar la sesión es borrar la fila. Abajo, el token: uno, la aplicación obtiene un token firmado del proveedor de identidad; dos, en cada petición lo manda en la cabecera Authorization Bearer; tres, el servicio valida la firma y el vencimiento con la clave pública, sin buscar nada en ninguna base. Cerrar la sesión no lo invalida: vale hasta exp, salvo que se revoque. A la derecha, una tabla: dónde vive el estado, cómo se revoca, quién lo puede usar y el riesgo típico de cada uno.">
+<defs>
+<marker id="f11d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="14" y="26" class="t t-b">Sesión con cookie: el servidor recuerda</text>
+<rect x="14" y="44" width="120" height="40" rx="8" class="caja"/>
+<text x="74" y="69" class="t t-s t-b" text-anchor="middle">navegador</text>
+<rect x="224" y="44" width="130" height="40" rx="8" class="c-red"/>
+<text x="289" y="69" class="t t-s t-b k-red" text-anchor="middle">servicio</text>
+<rect x="430" y="44" width="160" height="40" rx="8" class="c-tra"/>
+<text x="510" y="62" class="t t-s t-b k-tra" text-anchor="middle">almacén de sesiones</text>
+<text x="510" y="77" class="t t-xs t-m" text-anchor="middle">REDIS O LA BASE</text>
+<path d="M74 84V200" class="vida"/>
+<path d="M289 84V200" class="vida"/>
+<path d="M510 84V200" class="vida"/>
+<path d="M74 108H285" class="ln" marker-end="url(#f11d2-a)"/>
+<text x="82" y="102" class="t t-s">① inicia sesión</text>
+<path d="M289 126H506" class="ln" marker-end="url(#f11d2-a)"/>
+<text x="298" y="120" class="t t-xs t-mono">guarda sid → cliente-1042</text>
+<path d="M285 148H78" class="ln" marker-end="url(#f11d2-a)"/>
+<text x="82" y="142" class="t t-xs t-mono">② Set-Cookie: sid=A2qM…; HttpOnly</text>
+<path d="M74 172H285" class="ln" marker-end="url(#f11d2-a)"/>
+<text x="82" y="166" class="t t-xs t-mono">③ Cookie: sid=A2qM…</text>
+<path d="M289 188H506" class="ln ln-d" marker-end="url(#f11d2-a)"/>
+<text x="298" y="184" class="t t-xs t-mono">¿quién es A2qM…?</text>
+<path d="M14 214H600" class="ln"/>
+<text x="14" y="240" class="t t-b">Token: el que llega trae su propia prueba</text>
+<rect x="14" y="258" width="120" height="40" rx="8" class="caja"/>
+<text x="74" y="283" class="t t-s t-b" text-anchor="middle">aplicación</text>
+<rect x="224" y="258" width="130" height="40" rx="8" class="c-red"/>
+<text x="289" y="283" class="t t-s t-b k-red" text-anchor="middle">servicio</text>
+<rect x="430" y="258" width="160" height="40" rx="8" class="c-enl"/>
+<text x="510" y="276" class="t t-s t-b k-enl" text-anchor="middle">clave pública</text>
+<text x="510" y="291" class="t t-xs t-m" text-anchor="middle">EN MEMORIA</text>
+<path d="M74 298V414" class="vida"/>
+<path d="M289 298V414" class="vida"/>
+<path d="M510 298V414" class="vida"/>
+<text x="82" y="322" class="t t-s">① ya tiene un token firmado</text>
+<path d="M74 346H285" class="ln" marker-end="url(#f11d2-a)"/>
+<text x="82" y="340" class="t t-xs t-mono">② Authorization: Bearer eyJ…</text>
+<path d="M289 370H506" class="ln ln-d" marker-end="url(#f11d2-a)"/>
+<text x="298" y="364" class="t t-xs t-mono">③ ¿firma y exp válidos?</text>
+<text x="298" y="398" class="t t-s t-m">sin consultar ninguna base</text>
+<rect x="620" y="44" width="266" height="370" rx="10" class="caja"/>
+<text x="640" y="70" class="t t-s t-b">dónde vive el estado</text>
+<text x="640" y="88" class="t t-s">sesión: en el servidor</text>
+<text x="640" y="106" class="t t-s">token: dentro del token</text>
+<text x="640" y="140" class="t t-s t-b">cerrar sesión o revocar</text>
+<text x="640" y="158" class="t t-s">sesión: borrar la fila, inmediato</text>
+<text x="640" y="176" class="t t-s">token: esperar exp o llevar una</text>
+<text x="640" y="194" class="t t-s">lista de revocados</text>
+<text x="640" y="228" class="t t-s t-b">quién lo usa bien</text>
+<text x="640" y="246" class="t t-s">sesión: navegador del mismo sitio</text>
+<text x="640" y="264" class="t t-s">token: apps móviles, otras APIs,</text>
+<text x="640" y="282" class="t t-s">muchos servicios</text>
+<text x="640" y="316" class="t t-s t-b">riesgo típico</text>
+<text x="640" y="334" class="t t-s">sesión: CSRF (se mitiga con</text>
+<text x="640" y="352" class="t t-s">SameSite y un token anti-CSRF)</text>
+<text x="640" y="370" class="t t-s">token: robo por XSS si se guarda</text>
+<text x="640" y="388" class="t t-s">donde JavaScript lo lee</text>
+</svg></div><figcaption><b>Sesión con cookie frente a token.</b> Arriba, la sesión: tres participantes (el navegador, el servicio y el almacén de sesiones, en Redis o en la base). ① El navegador inicia sesión; el servicio guarda <code>sid → cliente-1042</code>; ② responde <code>Set-Cookie: sid=A2qM…; HttpOnly</code>; ③ en cada petición llega <code>Cookie: sid=A2qM…</code> y el servicio pregunta al almacén «¿quién es A2qM…?». Abajo, el token: la aplicación ya tiene un token firmado, ② lo manda en <code>Authorization: Bearer eyJ…</code> y ③ el servicio comprueba la firma y <code>exp</code> con la clave pública que tiene en memoria, sin consultar ninguna base. A la derecha, una tabla: dónde vive el estado, cómo se revoca, quién lo usa bien y el riesgo típico de cada uno.</figcaption></figure><div class="prose"><p>La diferencia que más pesa es la <b>revocación</b>. Con una sesión, cerrarla es borrar una fila, y la cookie deja de servir en ese instante. Con un token autocontenido no hay nada que borrar: vale hasta que vence. Por eso los tokens de acceso duran poco, entre 5 y 15 minutos.</p><p>¿Cuál conviene? Para una aplicación web servida por el mismo backend, la sesión con cookie sigue siendo lo más simple y seguro. Para una app móvil, una integración entre servidores o muchos servicios que necesitan saber quién eres, el token. Para una aplicación de una sola página (<i>SPA</i>), el borrador «OAuth 2.0 for Browser-Based Applications» de la IETF recomienda una mezcla: un pequeño <b>backend para el frontend</b> (<i>Backend for Frontend</i>, BFF) guarda los tokens y el navegador solo tiene una cookie con él, así un ataque de XSS no puede leer el token. Cómo se roba una sesión o un token está en <a href="https://aaramirez.github.io/seguridad-informatica/temario.html" target="_blank" rel="noopener">Seguridad informática</a>, capítulo 8.</p></div></section>
+<section><h2>JWT por dentro: cabecera, carga y firma; expiración, rotación de claves y revocación</h2><div class="prose"><p>El formato de token más usado es el <b>JWT</b> (<i>JSON Web Token</i>, token web de JSON), definido en <a href="https://www.rfc-editor.org/rfc/rfc7519" target="_blank" rel="noopener">RFC 7519</a> (2015), que se pronuncia como la palabra inglesa <i>jot</i>. Ya apareció en el proyecto final de <a href="https://aaramirez.github.io/aplicaciones-web/16-proyecto-integrador.html" target="_blank" rel="noopener">Aplicaciones web</a>; aquí se abre del todo. Un JWT son tres trozos de texto separados por puntos:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjbGllbnRlLTEwNDIiLCJuYW1lIjoiUmVuYXRhIE9ydGl6Iiwicm9sZXMiOlsiY2xpZW50ZSJdLCJpYXQiOjE3OTIwMjQ1MDUsImV4cCI6MTc5MjAyNTQwNX0.voL3fbbR5LslEIvvtIxdOlVrEnSk8vfVSoHU5eHHfpk</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ul><li>La <b>cabecera</b> (<i>header</i>) dice cómo se firmó: <code>{"alg": "HS256", "typ": "JWT"}</code>. Con varias claves, lleva también <code>kid</code> (<i>key ID</i>), cuál de ellas.</li><li>La <b>carga</b> (<i>payload</i>) lleva los <b>reclamos</b> (<i>claims</i>), afirmaciones sobre el usuario: <code>{"sub": "cliente-1042", "name": "Renata Ortiz", "roles": ["cliente"], "iat": 1792024505, "exp": 1792025405}</code>.</li><li>La <b>firma</b> (<i>signature</i>) es un código calculado sobre los dos primeros trozos con una clave. Con HS256, es un HMAC-SHA256 con un secreto compartido.</li></ul><p>Los dos primeros trozos están en <b>Base64URL</b>, una forma de escribir bytes con letras, números, guiones y guiones bajos, que se puede poner en una URL. Eso significa que cualquiera puede leerlos, sin ninguna clave: un JWT está <b>codificado, no cifrado</b>. Nunca lleva datos secretos. Lo que lo protege es la firma: si alguien cambia una sola letra de la carga, la firma que el servidor recalcula deja de coincidir.</p></div><figure class="fig fig-esquema" id="11-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Un JWT por dentro. Arriba, el token de Renata como tres trozos separados por puntos: la cabecera en rojo, la carga en azul y la firma en verde. Debajo de cada trozo, lo que es al decodificar Base64URL: la cabecera es el JSON alg HS256, typ JWT; la carga es el JSON con sub cliente-1042, name Renata Ortiz, roles cliente, iat y exp; la firma son 32 bytes que resultan de HMAC-SHA256 de cabecera punto carga con el secreto. Una nota: la cabecera y la carga se leen sin la clave, están codificadas, no cifradas; lo que impide alterarlas es la firma. Abajo, los reclamos registrados de RFC 7519 con su significado: iss, quién lo emitió; sub, de quién es; aud, para quién es; exp, cuándo vence; nbf, desde cuándo vale; iat, cuándo se emitió; jti, su identificador único. Y en la cabecera, kid, qué clave lo firmó.">
+<rect x="14" y="20" width="872" height="72" rx="10" class="caja"/>
+<text x="30" y="48" class="t t-s t-mono t-b" style="fill:var(--warm)">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9</text>
+<text x="272" y="48" class="t t-s t-mono t-b">.</text>
+<text x="282" y="48" class="t t-s t-mono t-b" style="fill:var(--accent)">eyJzdWIiOiJjbGllbnRlLTEwNDIiLCJuYW1lIjoiUmVuYXRhIE9ydGl6Iiwicm9sZXMi…</text>
+<text x="30" y="76" class="t t-s t-mono t-b">.</text>
+<text x="40" y="76" class="t t-s t-mono t-b" style="fill:var(--good)">voL3fbbR5LslEIvvtIxdOlVrEnSk8vfVSoHU5eHHfpk</text>
+<text x="400" y="76" class="t t-xs t-m">TRES TROZOS EN BASE64URL, SEPARADOS POR PUNTOS</text>
+<rect x="14" y="112" width="250" height="150" rx="10" class="d-sis"/>
+<text x="30" y="136" class="t t-b k-sis">Cabecera</text>
+<text x="30" y="160" class="t t-s t-mono">{</text>
+<text x="44" y="180" class="t t-s t-mono">"alg": "HS256",</text>
+<text x="44" y="200" class="t t-s t-mono">"typ": "JWT"</text>
+<text x="30" y="220" class="t t-s t-mono">}</text>
+<text x="30" y="248" class="t t-xs t-m">CON QUÉ SE FIRMÓ (Y kid: QUÉ CLAVE)</text>
+<rect x="278" y="112" width="330" height="150" rx="10" class="c-red"/>
+<text x="294" y="136" class="t t-b k-red">Carga (payload)</text>
+<text x="294" y="158" class="t t-s t-mono">{"sub": "cliente-1042",</text>
+<text x="300" y="176" class="t t-s t-mono">"name": "Renata Ortiz",</text>
+<text x="300" y="194" class="t t-s t-mono">"roles": ["cliente"],</text>
+<text x="300" y="212" class="t t-s t-mono">"iat": 1792024505,</text>
+<text x="300" y="230" class="t t-s t-mono">"exp": 1792025405}</text>
+<text x="294" y="252" class="t t-xs t-m">LOS RECLAMOS (CLAIMS): QUIÉN Y HASTA CUÁNDO</text>
+<rect x="622" y="112" width="264" height="150" rx="10" class="c-enl"/>
+<text x="638" y="136" class="t t-b k-enl">Firma</text>
+<text x="638" y="160" class="t t-s t-mono">HMAC-SHA256(</text>
+<text x="652" y="180" class="t t-s t-mono">cabecera + "." + carga,</text>
+<text x="652" y="200" class="t t-s t-mono">secreto)</text>
+<text x="638" y="224" class="t t-s">32 bytes en Base64URL</text>
+<text x="638" y="248" class="t t-xs t-m">RS256: CLAVE PRIVADA / PÚBLICA</text>
+<text x="14" y="292" class="t t-s"><tspan class="t-b">Codificado no es cifrado:</tspan> la cabecera y la carga se leen sin la clave (jwt.io lo hace). Lo que impide cambiarlas es la firma.</text>
+<path d="M14 310H886" class="ln"/>
+<text x="14" y="334" class="t t-xs t-m">LOS RECLAMOS REGISTRADOS (RFC 7519) QUE TODO SERVICIO REVISA</text>
+<rect x="14" y="346" width="120" height="44" rx="8" class="caja"/>
+<text x="74" y="366" class="t t-s t-mono t-b" text-anchor="middle">iss</text>
+<text x="74" y="382" class="t t-xs" text-anchor="middle">quién lo emitió</text>
+<rect x="139" y="346" width="120" height="44" rx="8" class="caja"/>
+<text x="199" y="366" class="t t-s t-mono t-b" text-anchor="middle">sub</text>
+<text x="199" y="382" class="t t-xs" text-anchor="middle">de quién es</text>
+<rect x="264" y="346" width="120" height="44" rx="8" class="caja"/>
+<text x="324" y="366" class="t t-s t-mono t-b" text-anchor="middle">aud</text>
+<text x="324" y="382" class="t t-xs" text-anchor="middle">para quién es</text>
+<rect x="389" y="346" width="120" height="44" rx="8" class="caja"/>
+<text x="449" y="366" class="t t-s t-mono t-b" text-anchor="middle">exp</text>
+<text x="449" y="382" class="t t-xs" text-anchor="middle">cuándo vence</text>
+<rect x="514" y="346" width="120" height="44" rx="8" class="caja"/>
+<text x="574" y="366" class="t t-s t-mono t-b" text-anchor="middle">nbf</text>
+<text x="574" y="382" class="t t-xs" text-anchor="middle">desde cuándo vale</text>
+<rect x="639" y="346" width="120" height="44" rx="8" class="caja"/>
+<text x="699" y="366" class="t t-s t-mono t-b" text-anchor="middle">iat</text>
+<text x="699" y="382" class="t t-xs" text-anchor="middle">cuándo se emitió</text>
+<rect x="764" y="346" width="122" height="44" rx="8" class="caja"/>
+<text x="825" y="366" class="t t-s t-mono t-b" text-anchor="middle">jti</text>
+<text x="825" y="382" class="t t-xs" text-anchor="middle">su id único</text>
+<text x="14" y="420" class="t t-s">Validar = algoritmo de una lista fija (nunca el que diga el token, nunca «none») · firma · exp y nbf · iss · aud.</text>
+<text x="14" y="444" class="t t-s t-m">Los tiempos van en segundos desde el 1 de enero de 1970 (UTC): 1792025405 − 1792024505 = 900 s, 15 minutos.</text>
+</svg></div><figcaption><b>Un JWT por dentro.</b> Arriba, el token de Renata en tres colores: la cabecera en naranja, la carga en azul y la firma en verde, separadas por puntos. Debajo, cada trozo decodificado: la cabecera <code>{"alg": "HS256", "typ": "JWT"}</code>; la carga con <code>sub</code>, <code>name</code>, <code>roles</code>, <code>iat</code> y <code>exp</code>; y la firma, <code>HMAC-SHA256(cabecera + "." + carga, secreto)</code>, 32 bytes en Base64URL. Una nota: codificado no es cifrado. Abajo, los siete reclamos registrados de <a href="https://www.rfc-editor.org/rfc/rfc7519" target="_blank" rel="noopener">RFC 7519</a>, cada uno en su caja: <code>iss</code> (quién lo emitió), <code>sub</code> (de quién es), <code>aud</code> (para quién es), <code>exp</code> (cuándo vence), <code>nbf</code> (desde cuándo vale), <code>iat</code> (cuándo se emitió) y <code>jti</code> (su identificador único), y la lista de lo que todo servicio valida.</figcaption></figure><div class="prose"><p>Los números de <code>iat</code> y <code>exp</code> son segundos desde el 1 de enero de 1970 en UTC: <code>1792024505</code> es el 14 de octubre de 2026 a las 19:35:05 en Quito, el momento en que se aprobó el pago del pedido 59521, y <code>exp</code> es 900 segundos después. El token vale 15 minutos.</p><p>Validar un JWT es más que comprobar la firma. El servicio tiene que revisar, en este orden:</p><ol class="steps"><li><span><b>El algoritmo</b>, contra una lista fija que decide el servidor. Nunca el que diga el token. En 2015 se publicaron vulnerabilidades en varias bibliotecas que aceptaban tokens con <code>"alg": "none"</code> (sin firma) o que confundían una clave pública con un secreto HMAC. <a href="https://www.rfc-editor.org/rfc/rfc8725" target="_blank" rel="noopener">RFC 8725</a> (2020), las buenas prácticas de JWT, lo dice sin rodeos: el validador elige el algoritmo.</span></li><li><span><b>La firma</b>, con la clave que corresponde al <code>kid</code>.</span></li><li><span><b>El tiempo</b>: <code>exp</code> en el futuro y <code>nbf</code> en el pasado, con unos segundos de tolerancia para los relojes desfasados.</span></li><li><span><b>El emisor</b> (<code>iss</code>) y <b>la audiencia</b> (<code>aud</code>): que lo haya emitido quien debe, y que sea para este servicio. Un token para la API de pagos no debería abrir la de pedidos.</span></li></ol><p>El proyecto lo escribe con la biblioteca estándar en <code>jwt_hs256.py</code>, como lo hizo Aplicaciones web, para que se vea cada paso. En un servicio de verdad se usa una biblioteca probada: PyJWT o Authlib en Python, jjwt o Nimbus en Java, <code>jose</code> en Node, <code>System.IdentityModel.Tokens.Jwt</code> en .NET.</p></div><div class="lab" id="11-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Decodificar y validar un JWT: cambia un carácter de la carga y mira fallar la firma</h3></div><p class="hint">El token de Renata, con su cabecera, su carga y su firma de colores. Edítalo a mano o usa los botones: cambia una letra del nombre, hazte administrador o quita la firma con <code>"alg": "none"</code>. Mueve el reloj para ver cuándo vence y cambia el secreto con que valida el servidor. Al final, prueba «volver a firmar» y piensa quién podría hacer eso.</p><style>
+[id="11-lab-1"] .b11j-tok{font:500 .78rem/1.5 var(--f-mono);word-break:break-all;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0}
+[id="11-lab-1"] .b11j-tok .h{color:var(--warm)} [id="11-lab-1"] .b11j-tok .p{color:var(--accent)} [id="11-lab-1"] .b11j-tok .f{color:var(--good)}
+[id="11-lab-1"] textarea{width:100%;box-sizing:border-box;min-height:84px;font:500 .78rem/1.45 var(--f-mono);background:var(--card);color:var(--ink);border:1.5px solid var(--line);border-radius:8px;padding:8px;resize:vertical;word-break:break-all}
+[id="11-lab-1"] .b11j-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin:10px 0}
+[id="11-lab-1"] .b11j-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="11-lab-1"] .b11j-col h4{margin:0 0 4px;font:700 .8rem var(--f-display);letter-spacing:.06em;text-transform:uppercase}
+[id="11-lab-1"] .b11j-col pre{margin:0;font:500 .76rem/1.45 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="11-lab-1"] .b11j-h h4{color:var(--warm)} [id="11-lab-1"] .b11j-p h4{color:var(--accent)} [id="11-lab-1"] .b11j-f h4{color:var(--good)}
+[id="11-lab-1"] .b11j-checks{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;font:500 .84rem var(--f-body)}
+[id="11-lab-1"] .b11j-checks li::before{content:"· ";font-weight:700}
+[id="11-lab-1"] .b11j-checks li.si{color:var(--good)} [id="11-lab-1"] .b11j-checks li.si::before{content:"✓ "}
+[id="11-lab-1"] .b11j-checks li.no{color:var(--warm);font-weight:600} [id="11-lab-1"] .b11j-checks li.no::before{content:"✗ "}
+[id="11-lab-1"] .b11j-checks li.na{color:var(--muted)}
+[id="11-lab-1"] .b11j-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="11-lab-1"] input[type=text]{width:100%;box-sizing:border-box;font:500 .8rem var(--f-mono);background:var(--card);color:var(--ink);border:1.5px solid var(--line);border-radius:8px;padding:6px 8px}
+[id="11-lab-1"] .readout.texto{display:block;line-height:1.55}
+[id="11-lab-1"] .ctl{min-width:0}
+[id="11-lab-1"] .ctl input[type=text]{grid-column:1/-1}
+</style>
+<p class="hint">El token de Renata Ortiz que imprime <code>python -m cap11_autenticacion.demo</code>, firmado con HS256 y el secreto de ejemplo. Todo se calcula aquí, en tu navegador (SHA-256 y HMAC escritos en JavaScript); nada viaja a ningún servidor. No pegues aquí tokens de verdad.</p>
+<span class="b11j-rot">El token (puedes editarlo)</span>
+<textarea id="b11j-txt" spellcheck="false" aria-label="Token JWT"></textarea>
+<div class="btns" id="b11j-acc" role="group" aria-label="Cambios al token">
+  <button type="button" data-a="original">el original</button>
+  <button type="button" data-a="letra">cambiar una letra del nombre</button>
+  <button type="button" data-a="admin">hacerse admin</button>
+  <button type="button" data-a="none">«alg»: «none» sin firma</button>
+  <button type="button" data-a="refirmar">volver a firmar con el secreto</button>
+</div>
+<div class="b11j-tok" id="b11j-color" aria-hidden="true"></div>
+<div class="ctls">
+  <label class="ctl" for="b11j-min">Minutos después de emitido <output id="b11j-min-o">1</output>
+    <input type="range" id="b11j-min" min="0" max="30" step="1" value="1">
+  </label>
+  <label class="ctl" for="b11j-sec">Secreto con que valida el servidor
+    <input type="text" id="b11j-sec" value="secreto-de-ejemplo-no-usar-en-produccion" spellcheck="false">
+  </label>
+</div>
+<div class="b11j-cols">
+  <div class="b11j-col b11j-h"><h4>Cabecera</h4><pre id="b11j-cab"></pre></div>
+  <div class="b11j-col b11j-p"><h4>Carga (los reclamos)</h4><pre id="b11j-car"></pre></div>
+  <div class="b11j-col b11j-f"><h4>Lo que revisa el servidor</h4><ul class="b11j-checks" id="b11j-chk"></ul></div>
+</div>
+<div class="readout texto" id="b11j-out" aria-live="polite"></div></div><div class="prose"><p><b>Expiración y renovación.</b> Para que Renata no inicie sesión cada 15 minutos existe el <b>token de refresco</b> (<i>refresh token</i>): uno de vida larga que solo sirve para pedirle al emisor tokens de acceso nuevos, nunca para llamar a la API. Hoy se recomienda <b>rotarlo</b>: cada uso entrega uno nuevo e invalida el anterior, y si alguien usa uno viejo, el emisor detecta el robo y corta toda la familia.</p><p><b>Rotación de claves.</b> Las claves de firma también se cambian. Para que los tokens vivos no se rompan, el emisor publica la nueva junto a la vieja, cada una con su <code>kid</code>, en un <b>JWKS</b> (<i>JSON Web Key Set</i>, conjunto de claves web de JSON, <a href="https://www.rfc-editor.org/rfc/rfc7517" target="_blank" rel="noopener">RFC 7517</a>); los tokens nuevos se firman con la nueva, los viejos se validan con la vieja hasta que vencen, y después la vieja se retira. El <code>ValidadorJWKS</code> del proyecto guarda las claves en memoria y, si le llega un <code>kid</code> desconocido, vuelve a bajarlas una vez.</p><p><b>Revocación.</b> Para cortar un token antes de que venza (un teléfono robado, un empleado que se va), hay tres caminos: tokens tan cortos que la espera no importe; una <b>lista de revocados</b> (<i>denylist</i>) con el <code>jti</code> de cada token cortado; o tokens <b>opacos</b> que el servicio verifica preguntándole al emisor, con la <b>introspección</b> de <a href="https://www.rfc-editor.org/rfc/rfc7662" target="_blank" rel="noopener">RFC 7662</a>. El proyecto usa la lista, con la caché con TTL del <a href="10-caches-y-segundo-plano.html">capítulo 10</a>: cada <code>jti</code> se guarda solo hasta que su token habría vencido. La ironía es que la lista vuelve a poner un almacén compartido en cada petición, justo lo que el token quería evitar; por eso se usa para casos puntuales.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Un JWT por dentro, en jwt.io y en tu terminal</h3></div><p>Vas a leer el token de ejemplo de Renata en jwt.io, una herramienta pública y sin registro, y a compararlo con lo que imprime la demo del capítulo. Usa solo este token de ejemplo: nunca pegues en una página web un token de un sistema de verdad. Primero, en la terminal, con el proyecto y su entorno virtual activado, desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap11_autenticacion.demo</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Copia la primera línea larga que imprime, el token, y pégala en el cuadro «Encoded» de https://jwt.io.</span></li><li><span>Mira la cabecera y la carga decodificadas a la derecha. Escribe en el campo del secreto <code>secreto-de-ejemplo-no-usar-en-produccion</code>.</span></li><li><span>Cambia una letra de la parte azul del token y mira el aviso sobre la firma.</span></li></ol><p><b>Qué observar:</b> jwt.io muestra la misma cabecera y la misma carga que la demo, sin ninguna clave: un JWT está codificado, no cifrado. Con el secreto correcto, la firma aparece como verificada; con una letra cambiada, deja de serlo, igual que en las líneas de la demo que terminan en <code>token-invalido</code>. La demo también rechaza el token con <code>"alg": "none"</code> y marca <code>token-vencido</code> 16 minutos después. Las etiquetas de jwt.io pueden cambiar con el tiempo.</p></div></section>
+<section><h2>OAuth 2.0: los flujos que se usan hoy, con PKCE para apps móviles y SPA</h2><div class="prose"><p>Hasta aquí, el token aparecía «ya emitido». ¿Quién lo emite, y cómo lo obtiene la app de la tienda sin que Renata le entregue su contraseña? Ese es el problema que resuelve <b>OAuth 2.0</b> (<a href="https://www.rfc-editor.org/rfc/rfc6749" target="_blank" rel="noopener">RFC 6749</a>, <a href="https://www.rfc-editor.org/rfc/rfc2012" target="_blank" rel="noopener">2012</a>), un marco de <b>autorización delegada</b>: Renata autoriza a una aplicación a actuar en su nombre ante una API, sin darle su contraseña.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es como la llave de valet de un auto. Cuando dejas el auto en el estacionamiento de un restaurante, no le das al valet tu llavero completo con la llave de tu casa: le das una llave que solo arranca el motor, no abre la cajuela y quizá no deja pasar de cierta velocidad. Si el valet la pierde, cambias esa llave, no todas las cerraduras de tu vida. OAuth le da a cada aplicación su llave de valet: un token con permisos limitados y vida corta.</p></div><div class="prose"><p>OAuth define cuatro papeles: el <b>dueño del recurso</b> (<i>resource owner</i>), Renata; el <b>cliente</b> (<i>client</i>), la aplicación de la tienda; el <b>servidor de autorización</b> (<i>authorization server</i>), que autentica y emite los tokens; y el <b>servidor de recursos</b> (<i>resource server</i>), la API de pedidos. Y define varios <b>flujos</b> (<i>grants</i>) para obtener el token. <a href="https://www.rfc-editor.org/rfc/rfc9700" target="_blank" rel="noopener">RFC 9700</a> (enero de 2025), las buenas prácticas de seguridad de OAuth 2.0, dejó claro cuáles siguen vigentes:</p><div class="tbl"><table><thead><tr><th>Flujo</th><th>Para qué</th><th>Hoy</th></tr></thead><tbody><tr><td>Código de autorización con PKCE</td><td>una persona usa una app (web, SPA, móvil)</td><td>el recomendado para todos los clientes</td></tr><tr><td>Credenciales del cliente (<i>client credentials</i>)</td><td>un servidor llama a otro, sin persona</td><td>vigente</td></tr><tr><td>Autorización de dispositivo (<a href="https://www.rfc-editor.org/rfc/rfc8628" target="_blank" rel="noopener">RFC 8628</a>)</td><td>un televisor o una consola, sin teclado cómodo</td><td>vigente</td></tr><tr><td>Token de refresco</td><td>renovar el token de acceso</td><td>vigente, con rotación</td></tr><tr><td>Implícito (<i>implicit</i>)</td><td>SPA, el token en la URL</td><td>desaconsejado</td></tr><tr><td>Contraseña del dueño (<i>password grant</i>)</td><td>la app pide la contraseña y la reenvía</td><td>no debe usarse</td></tr></tbody></table></div><p>El flujo central es el de <b>código de autorización</b> (<i>authorization code</i>). La aplicación manda a Renata al servidor de autorización, ella inicia sesión allí, y el servidor la devuelve con un <b>código</b> de un solo uso que la aplicación cambia por los tokens en una llamada directa. Una aplicación de servidor se identifica en ese canje con su <code>client_secret</code>. Pero una SPA o una app móvil no pueden guardar un secreto, porque cualquiera puede leer su código: son <b>clientes públicos</b> (<i>public clients</i>). Y el código viaja por la URL del navegador, donde puede quedar en el historial o, en un teléfono, en manos de otra app que registró la misma dirección de regreso. Si un atacante lo roba, ¿qué impide que lo canjee primero?</p><p>La respuesta es <b>PKCE</b> (<i>Proof Key for Code Exchange</i>, prueba de clave para el canje del código, <a href="https://www.rfc-editor.org/rfc/rfc7636" target="_blank" rel="noopener">RFC 7636</a> de 2015), que se pronuncia como el inglés <i>pixy</i>. La aplicación inventa un secreto de un solo uso, el <b>verificador</b> (<code>code_verifier</code>, de 43 a 128 caracteres), y manda a <code>/authorize</code> solo su huella, el <b>reto</b> (<code>code_challenge</code>, su SHA-256 en Base64URL). Al canjear el código, manda el verificador, y el servidor comprueba que su SHA-256 es el reto guardado. Quien robó el código no tiene el verificador, que nunca pasó por la URL. Nació para las apps móviles; <a href="https://www.rfc-editor.org/rfc/rfc9700" target="_blank" rel="noopener">RFC 9700</a> lo recomienda para todos los clientes y el borrador de OAuth 2.1 lo hace obligatorio.</p></div><figure class="fig fig-flujo" id="11-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 560" style="min-width:780px" role="img" aria-label="El flujo de código de autorización con PKCE. Cuatro participantes: Renata, la aplicación web de la tienda en su navegador, el proveedor de identidad, y la API de pedidos. Uno, la aplicación crea un code_verifier al azar y calcula el code_challenge, su SHA-256 en Base64URL. Dos, redirige el navegador a /authorize del proveedor con client_id, redirect_uri, scope, state y el code_challenge con el método S256. Tres, Renata se autentica en el proveedor, no en la aplicación. Cuatro, el proveedor responde 302 a la redirect_uri con un code de un solo uso y el mismo state. Cinco, la aplicación hace POST /token con el code y el code_verifier por un canal directo. Seis, el proveedor comprueba que SHA-256 del verificador es igual al reto guardado y responde con el access_token, el id_token, token_type Bearer y expires_in 300. Siete, la aplicación llama a la API con Authorization Bearer. Ocho, la API valida la firma con las claves públicas del proveedor y responde 200. A la derecha, las fases: en el canal del navegador, idas y vueltas por redirección; en el canal directo, el canje; y la llamada a la API.">
+<defs>
+<marker id="f11d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="14" y="14" width="110" height="44" rx="8" class="caja"/>
+<text x="69" y="41" class="t t-s t-b" text-anchor="middle">Renata</text>
+<rect x="150" y="14" width="160" height="44" rx="8" class="c-red"/>
+<text x="230" y="33" class="t t-s t-b k-red" text-anchor="middle">aplicación web</text>
+<text x="230" y="49" class="t t-xs t-m" text-anchor="middle">CLIENTE PÚBLICO</text>
+<rect x="360" y="14" width="170" height="44" rx="8" class="c-tra"/>
+<text x="445" y="33" class="t t-s t-b k-tra" text-anchor="middle">proveedor de identidad</text>
+<text x="445" y="49" class="t t-xs t-m" text-anchor="middle">EL ÚNICO QUE EMITE</text>
+<rect x="580" y="14" width="140" height="44" rx="8" class="c-enl"/>
+<text x="650" y="33" class="t t-s t-b k-enl" text-anchor="middle">API de pedidos</text>
+<text x="650" y="49" class="t t-xs t-m" text-anchor="middle">SOLO VALIDA</text>
+<path d="M69 58V540" class="vida"/>
+<path d="M230 58V540" class="vida"/>
+<path d="M445 58V540" class="vida"/>
+<path d="M650 58V540" class="vida"/>
+<rect x="220" y="76" width="20" height="44" rx="3" class="c-red"/>
+<text x="248" y="88" class="t t-s">① code_verifier al azar</text>
+<text x="248" y="106" class="t t-xs t-mono">code_challenge = BASE64URL(SHA256(v))</text>
+<path d="M230 150H441" class="ln" style="stroke:var(--accent)" marker-end="url(#f11d4-b)"/>
+<text x="240" y="138" class="t t-s t-mono">② 302 → /authorize?client_id=tienda-web</text>
+<text x="240" y="164" class="t t-xs t-mono">&amp;redirect_uri&amp;scope&amp;state&amp;code_challenge&amp;S256</text>
+<path d="M69 196H441" class="ln" marker-end="url(#f11d4-a)"/>
+<text x="80" y="190" class="t t-s">③ Renata se autentica en el proveedor (contraseña, passkey, 2.º factor)</text>
+<path d="M441 236H234" class="ln" style="stroke:var(--accent)" marker-end="url(#f11d4-b)"/>
+<text x="250" y="226" class="t t-s t-mono">④ 302 → /callback?code=Splx…&amp;state</text>
+<text x="250" y="250" class="t t-xs t-m">EL CÓDIGO DURA SEGUNDOS Y SIRVE UNA VEZ</text>
+<path d="M230 290H441" class="ln" marker-end="url(#f11d4-a)"/>
+<text x="240" y="282" class="t t-s t-mono">⑤ POST /token  code + code_verifier</text>
+<rect x="435" y="298" width="20" height="40" rx="3" class="c-tra"/>
+<text x="462" y="314" class="t t-xs t-mono">SHA256(verifier) ==</text>
+<text x="462" y="330" class="t t-xs t-mono">code_challenge ?</text>
+<path d="M441 360H234" class="ln" marker-end="url(#f11d4-a)"/>
+<text x="250" y="352" class="t t-s t-mono">⑥ 200 access_token + id_token</text>
+<text x="250" y="376" class="t t-xs t-mono">token_type: Bearer · expires_in: 300</text>
+<path d="M230 418H646" class="ln" marker-end="url(#f11d4-a)"/>
+<text x="240" y="410" class="t t-s t-mono">⑦ GET /api/v1/pedidos/59521 · Authorization: Bearer …</text>
+<rect x="640" y="428" width="20" height="40" rx="3" class="c-enl"/>
+<text x="560" y="446" class="t t-xs t-mono" text-anchor="end">firma con la clave pública (jwks_uri),</text>
+<text x="560" y="462" class="t t-xs t-mono" text-anchor="end">iss, aud, exp · ABAC</text>
+<path d="M646 496H234" class="ln" marker-end="url(#f11d4-a)"/>
+<text x="250" y="490" class="t t-s t-mono">⑧ 200 {"data": {"pedidoId": 59521, …}}</text>
+<rect x="740" y="76" width="146" height="190" rx="8" class="c-tra"/>
+<text x="813" y="100" class="t t-s t-b k-tra" text-anchor="middle">Canal del navegador</text>
+<text x="813" y="122" class="t t-s" text-anchor="middle">② a ④: redirecciones</text>
+<text x="813" y="140" class="t t-s" text-anchor="middle">por la URL</text>
+<text x="813" y="168" class="t t-s" text-anchor="middle">puede verlo otro:</text>
+<text x="813" y="186" class="t t-s" text-anchor="middle">historial, registros,</text>
+<text x="813" y="204" class="t t-s" text-anchor="middle">una app maliciosa</text>
+<text x="813" y="236" class="t t-xs t-m" text-anchor="middle">SOLO VIAJA EL RETO</text>
+<rect x="740" y="276" width="146" height="110" rx="8" class="c-red"/>
+<text x="813" y="300" class="t t-s t-b k-red" text-anchor="middle">Canal directo</text>
+<text x="813" y="322" class="t t-s" text-anchor="middle">⑤ y ⑥: el canje</text>
+<text x="813" y="350" class="t t-s" text-anchor="middle">aquí viaja el</text>
+<text x="813" y="368" class="t t-s" text-anchor="middle">verificador</text>
+<rect x="740" y="398" width="146" height="110" rx="8" class="c-enl"/>
+<text x="813" y="422" class="t t-s t-b k-enl" text-anchor="middle">La API</text>
+<text x="813" y="444" class="t t-s" text-anchor="middle">⑦ y ⑧: cada</text>
+<text x="813" y="462" class="t t-s" text-anchor="middle">petición lleva</text>
+<text x="813" y="480" class="t t-s" text-anchor="middle">el access_token</text>
+</svg></div><figcaption><b>El flujo de código de autorización con PKCE.</b> Cuatro participantes: Renata, la aplicación web (cliente público), el proveedor de identidad («el único que emite») y la API de pedidos («solo valida»). ① La aplicación crea un <code>code_verifier</code> al azar y calcula <code>code_challenge = BASE64URL(SHA256(v))</code>. ② Redirige el navegador a <code>/authorize</code> con <code>client_id=tienda-web</code>, <code>redirect_uri</code>, <code>scope</code>, <code>state</code>, <code>code_challenge</code> y <code>S256</code> (flecha azul). ③ Renata se autentica en el proveedor (contraseña, passkey, segundo factor). ④ El proveedor responde <code>302</code> a <code>/callback?code=Splx…&amp;state</code> (flecha azul): el código dura segundos y sirve una vez. ⑤ La aplicación hace <code>POST /token</code> con el código y el <code>code_verifier</code>. El proveedor comprueba que <code>SHA256(verifier)</code> es igual al reto. ⑥ Responde <code>200</code> con <code>access_token</code> e <code>id_token</code>, <code>token_type: Bearer</code> y <code>expires_in: 300</code>. ⑦ La aplicación llama a <code>GET /api/v1/pedidos/59521</code> con <code>Authorization: Bearer</code>. La API valida la firma con la clave pública, revisa <code>iss</code>, <code>aud</code> y <code>exp</code>, y autoriza; ⑧ responde <code>200</code>. A la derecha, las tres fases: el canal del navegador (pasos ② a ④, donde solo viaja el reto), el canal directo (⑤ y ⑥, donde viaja el verificador) y la API (⑦ y ⑧).</figcaption></figure><div class="prose"><p>Tres detalles más evitan ataques conocidos. El <code>state</code>, un valor al azar que la aplicación comprueba al volver, impide que la hagan terminar un flujo que no empezó (CSRF). La <code>redirect_uri</code> tiene que ser exactamente una de las registradas. Y las apps móviles abren el inicio de sesión en el navegador del sistema, no en una vista incrustada, como pide <a href="https://www.rfc-editor.org/rfc/rfc8252" target="_blank" rel="noopener">RFC 8252</a> (2017): así la app nunca toca la contraseña.</p></div><div class="lab" id="11-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El flujo de OAuth con PKCE paso a paso, con cada redirección a la vista</h3></div><p class="hint">Avanza paso a paso y mira, en cada uno, la flecha del diagrama y el mensaje exacto que viaja: la URL de <code>/authorize</code>, el <code>302</code> con el código, el <code>POST /token</code> y la llamada a la API. Pide otro <code>code_verifier</code> y mira cómo cambia el reto. Después marca «un atacante intercepta el código», recorre el flujo con PKCE y sin PKCE, y compara qué consigue el atacante en cada caso.</p><style>
+[id="11-lab-2"] .b11o-svg{width:100%;height:auto;display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:10px 0}
+[id="11-lab-2"] .b11o-svg text{font:500 11px var(--f-mono);fill:var(--muted)}
+[id="11-lab-2"] .b11o-svg .b11o-lane{font:700 11.5px var(--f-display);fill:var(--ink)}
+[id="11-lab-2"] .b11o-caja{fill:var(--paper);stroke:var(--line);stroke-width:1.5}
+[id="11-lab-2"] .b11o-vida{stroke:var(--line);stroke-dasharray:4 4}
+[id="11-lab-2"] .b11o-f{stroke:var(--muted);stroke-width:1.4;fill:none;opacity:.55}
+[id="11-lab-2"] .b11o-f.act{stroke:var(--accent);stroke-width:2.6;opacity:1}
+[id="11-lab-2"] .b11o-f.mal{stroke:var(--warm);stroke-dasharray:5 3}
+[id="11-lab-2"] .b11o-f.mal.act{stroke-width:2.6}
+[id="11-lab-2"] .b11o-svg text.act{fill:var(--ink);font-weight:700}
+[id="11-lab-2"] .b11o-svg text.mal{fill:var(--warm)}
+[id="11-lab-2"] .b11o-pt{fill:var(--muted)} [id="11-lab-2"] .b11o-pt.act{fill:var(--accent)} [id="11-lab-2"] .b11o-pt.mal{fill:var(--warm)}
+[id="11-lab-2"] .b11o-msg{font:500 .76rem/1.5 var(--f-mono);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;min-height:3em}
+[id="11-lab-2"] .b11o-cas{display:flex;flex-wrap:wrap;gap:6px 16px;font:500 .86rem var(--f-body);margin:8px 0}
+[id="11-lab-2"] .b11o-cas label{display:flex;gap:6px;align-items:center}
+[id="11-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Simulación del flujo de código de autorización con PKCE (RFC 6749 y RFC 7636) entre la aplicación web de Tienda Ejemplo, el proveedor de identidad y la API de pedidos, con las mismas direcciones que <code>cliente_pkce.py</code>. El reto se calcula de verdad con SHA-256 en tu navegador.</p>
+<div class="btns" role="group" aria-label="Pasos">
+  <button type="button" id="b11o-ant">◀ anterior</button>
+  <button type="button" id="b11o-sig">siguiente ▶</button>
+  <button type="button" id="b11o-rei">reiniciar</button>
+  <button type="button" id="b11o-otro">otro code_verifier</button>
+</div>
+<div class="b11o-cas">
+  <label><input type="checkbox" id="b11o-atac"> un atacante intercepta el código</label>
+  <label><input type="checkbox" id="b11o-sinpkce"> sin PKCE</label>
+</div>
+<svg class="b11o-svg" id="b11o-svg" viewBox="0 0 660 330" role="img" aria-label="Diagrama de secuencia del flujo de OAuth con PKCE: la aplicación, el proveedor de identidad, la API de pedidos y, si se activa, un atacante. La flecha del paso actual está resaltada."></svg>
+<div class="b11o-msg" id="b11o-msg" aria-live="polite"></div>
+<div class="readout texto" id="b11o-out" aria-live="polite"></div></div></section>
+<section><h2>OpenID Connect y el proveedor de identidad</h2><div class="prose"><p>OAuth 2.0 resuelve la autorización delegada, pero no dice quién es el usuario: el token de acceso es para la API, y la aplicación no debería abrirlo para saber el nombre de Renata. Durante años, cada proveedor resolvió eso a su manera, hasta que en febrero de 2014 la OpenID Foundation publicó <b>OpenID Connect</b> (OIDC) 1.0, una capa de identidad sobre OAuth 2.0. Agrega tres piezas:</p><ul><li>El <b>token de identidad</b> (<code>id_token</code>): un JWT para la aplicación, no para la API, con quién es el usuario (<code>sub</code>, <code>name</code>, <code>email</code>), cuándo se autenticó y un <code>nonce</code> que la aplicación mandó para evitar que le reinyecten un token viejo. Su <code>aud</code> es el <code>client_id</code> de la aplicación.</li><li>El alcance (<code>scope</code>) <code>openid</code>, que pide un <code>id_token</code>, y otros estándar como <code>profile</code> y <code>email</code>, más un punto <code>userinfo</code> para pedir los datos del usuario.</li><li>El <b>descubrimiento</b> (<i>discovery</i>): un documento en <code>/.well-known/openid-configuration</code> que dice dónde están <code>/authorize</code>, <code>/token</code> y las claves públicas (<code>jwks_uri</code>), con qué algoritmos firma y qué flujos admite. Con esa sola dirección, una biblioteca se configura sola.</li></ul><p>El servidor que hace todo esto es el <b>proveedor de identidad</b> (<i>identity provider</i>, IdP). Se puede operar uno propio, como Keycloak u Ory, o usar uno administrado, como Auth0, Okta, Microsoft Entra ID o Amazon Cognito. El botón «Iniciar sesión con Google» es OIDC.</p><p>El proyecto trae uno mínimo, <code>proveedor_identidad.py</code>, que corre en tu máquina y lo dice: no tiene contraseñas ni tokens de refresco, y simula el inicio de sesión con un parámetro <code>usuario</code>. Pero respeta la semántica: descubrimiento, <code>jwks.json</code>, <code>/authorize</code> con PKCE obligatorio, un código que dura 60 segundos y sirve una vez, y <code>/token</code>, que entrega un <code>access_token</code> para la API (<code>aud: api-pedidos</code>) y un <code>id_token</code> para la aplicación (<code>aud: tienda-web</code>), firmados con RS256 por <code>rs256.py</code>, una versión didáctica de RSA en Python puro.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El flujo completo con un proveedor de identidad en tu máquina</h3></div><p>Vas a levantar el proveedor de identidad simulado y el servicio de pedidos protegido, y a correr el flujo de código con PKCE como lo haría la aplicación web. Necesitas el proyecto con su entorno virtual activado y tres terminales en la carpeta <code>pedidos-ejemplo</code>. En la primera, el proveedor (puerto 9000, o el de <code>PUERTO_IDP</code>):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap11_autenticacion.proveedor_identidad</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda, el servicio de pedidos (puerto 8000, o el de <code>PUERTO</code>):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap11_autenticacion.api_pedidos</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la tercera:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python -m cap11_autenticacion.cliente_pkce</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe http://127.0.0.1:9000/.well-known/openid-configuration</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe http://127.0.0.1:9000/jwks.json</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -i http://127.0.0.1:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python -m cap11_autenticacion.cliente_pkce</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl http://127.0.0.1:9000/.well-known/openid-configuration</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl http://127.0.0.1:9000/jwks.json</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -i http://127.0.0.1:8000/api/v1/pedidos/59521</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Sigue los seis pasos que imprime el cliente y compáralos con el diagrama del flujo.</span></li><li><span>En el documento de descubrimiento, busca <code>jwks_uri</code>; en <code>jwks.json</code>, busca el <code>kid</code>.</span></li><li><span>Mira la respuesta de la última petición, sin token.</span></li></ol><p><b>Qué observar:</b> en el paso ② el proveedor responde <code>302</code> con una <code>Location</code> que lleva el <code>code</code> y el mismo <code>state</code>; en el ④, <code>200</code> con un <code>access_token</code> de unos 690 caracteres. El <code>id_token</code> tiene <code>aud=tienda-web</code> y el <code>access_token</code>, <code>aud=api-pedidos</code>. La API devuelve el pedido 59521 con <code>200</code>, y el atacante del paso ⑥ recibe <code>400</code> con <code>invalid_grant</code>. El descubrimiento admite solo <code>S256</code>, y <code>jwks.json</code> publica la clave <code>clave-1</code>. Sin token, la API responde <code>401</code> con <code>WWW-Authenticate: Bearer</code> y <code>no-autenticado</code>. Los valores al azar cambian en cada corrida.</p></div></section>
+<section><h2>Autenticación centralizada: los servicios validan, no emiten (los lineamientos de referencia)</h2><div class="prose"><p>Cuando el sistema de Tienda Ejemplo se divide en servicios (<code>pedidos</code>, <code>pagos</code>, <code>inventario</code>, <code>envios</code> y <code>notificaciones</code>), la peor opción es que cada uno tenga su tabla de usuarios: cinco lugares con contraseñas y Renata iniciando sesión cinco veces. La alternativa es la <b>autenticación centralizada</b>: un solo proveedor de identidad autentica y emite; todos los demás validan.</p><p>Los lineamientos de referencia que sigue este curso, y con él el resto de la biblioteca, la resumen en una regla corta: <b>los servicios validan tokens, no los emiten</b>. En detalle:</p><ul><li><b>Un solo emisor.</b> Solo el proveedor de identidad autentica a las personas y firma tokens. Ningún servicio de negocio ve una contraseña ni guarda una clave privada.</li><li><b>Firma asimétrica.</b> Los tokens se firman con RS256 o ES256: el proveedor tiene la clave privada y publica la pública en su <code>jwks_uri</code>. Con HS256, el mismo secreto sirve para validar y para emitir, así que cualquier servicio que valida podría fabricar tokens; queda solo para casos de un único servicio, como el proyecto de Aplicaciones web.</li><li><b>Validar todo, en cada servicio.</b> Algoritmo de una lista fija, firma con la clave del <code>kid</code>, <code>exp</code> y <code>nbf</code>, <code>iss</code> y <code>aud</code>. Las claves públicas se bajan una vez, se guardan en memoria y se vuelven a bajar si llega un <code>kid</code> desconocido.</li><li><b>Tokens cortos.</b> Acceso de 5 a 15 minutos; la renovación, con tokens de refresco que rotan, la hace la aplicación con el proveedor.</li><li><b>Nada secreto en la carga</b>, y el token nunca en un registro ni en una URL.</li><li><b>Autenticar en el borde, autorizar cerca del recurso.</b> El gateway puede rechazar temprano lo que no trae un token válido, pero la decisión de si Renata puede ver el pedido 59530 la toma el servicio de pedidos, que es el que sabe de quién es ese pedido.</li><li><b>Errores con el sobre del curso</b>: <code>401</code> con <code>no-autenticado</code>, <code>token-invalido</code> o <code>token-vencido</code>, y <code>WWW-Authenticate</code>; <code>403</code> con <code>sin-permiso</code>.</li></ul></div><figure class="fig fig-arquitectura" id="11-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="Autenticación centralizada: los servicios validan, no emiten. A la izquierda, el proveedor de identidad, el único con la clave privada: autentica a Renata y emite los tokens firmados. Publica sus claves públicas en /.well-known/openid-configuration y en jwks.json. En el centro, el gateway de la API, que puede hacer una primera validación. A la derecha, cuatro servicios: pedidos, pagos, inventario y envíos; cada uno baja las claves públicas una vez, las guarda en memoria y valida cada token por su cuenta: firma, iss, aud y exp, y después autoriza cerca de sus propios datos. Ninguno ve contraseñas ni tiene la clave privada. Abajo, la regla: si un servicio pudiera emitir, quien lo comprometa podría fabricar tokens para todos los demás.">
+<defs>
+<marker id="f11d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+</defs>
+<rect x="14" y="20" width="872" height="320" rx="12" class="d-oper"/>
+<text x="30" y="42" class="t t-xs t-m">LOS SISTEMAS DE TIENDA EJEMPLO</text>
+<rect x="34" y="70" width="210" height="190" rx="10" class="c-tra"/>
+<text x="139" y="98" class="t t-b k-tra" text-anchor="middle">Proveedor de</text>
+<text x="139" y="116" class="t t-b k-tra" text-anchor="middle">identidad</text>
+<text x="139" y="142" class="t t-s" text-anchor="middle">autentica a las personas</text>
+<text x="139" y="160" class="t t-s" text-anchor="middle">y EMITE los tokens</text>
+<text x="139" y="186" class="t t-xs t-m" text-anchor="middle">TIENE LA CLAVE PRIVADA</text>
+<text x="139" y="214" class="t t-xs t-mono" text-anchor="middle">/.well-known/openid-</text>
+<text x="139" y="228" class="t t-xs t-mono" text-anchor="middle">configuration</text>
+<text x="139" y="246" class="t t-xs t-mono" text-anchor="middle">/jwks.json (públicas)</text>
+<rect x="320" y="120" width="150" height="90" rx="10" class="caja"/>
+<text x="395" y="146" class="t t-s t-b" text-anchor="middle">gateway de la API</text>
+<text x="395" y="168" class="t t-s" text-anchor="middle">primera validación,</text>
+<text x="395" y="186" class="t t-s" text-anchor="middle">límites de tráfico</text>
+<rect x="560" y="56" width="170" height="52" rx="8" class="c-enl"/>
+<text x="645" y="78" class="t t-s t-b k-enl" text-anchor="middle">pedidos</text>
+<text x="645" y="96" class="t t-xs t-m" text-anchor="middle">VALIDA · AUTORIZA</text>
+<rect x="560" y="122" width="170" height="52" rx="8" class="c-enl"/>
+<text x="645" y="144" class="t t-s t-b k-enl" text-anchor="middle">pagos</text>
+<text x="645" y="162" class="t t-xs t-m" text-anchor="middle">VALIDA · AUTORIZA</text>
+<rect x="560" y="188" width="170" height="52" rx="8" class="c-enl"/>
+<text x="645" y="210" class="t t-s t-b k-enl" text-anchor="middle">inventario</text>
+<text x="645" y="228" class="t t-xs t-m" text-anchor="middle">VALIDA · AUTORIZA</text>
+<rect x="560" y="254" width="170" height="52" rx="8" class="c-enl"/>
+<text x="645" y="276" class="t t-s t-b k-enl" text-anchor="middle">envíos</text>
+<text x="645" y="294" class="t t-xs t-m" text-anchor="middle">VALIDA · AUTORIZA</text>
+<path d="M470 150L556 84" class="ln" marker-end="url(#f11d5-a)"/>
+<path d="M470 160L556 148" class="ln" marker-end="url(#f11d5-a)"/>
+<path d="M470 172L556 212" class="ln" marker-end="url(#f11d5-a)"/>
+<path d="M470 184L556 278" class="ln" marker-end="url(#f11d5-a)"/>
+<text x="476" y="118" class="t t-xs t-mono">Bearer eyJ…</text>
+<path d="M244 120H316" class="ln" marker-end="url(#f11d5-a)"/>
+<text x="250" y="112" class="t t-xs">token firmado</text>
+<path d="M556 70C450 44 300 44 246 84" class="ln ln-d" style="stroke:var(--good)" marker-end="url(#f11d5-g)"/>
+<text x="300" y="34" class="t t-xs" style="fill:var(--good)">baja las claves públicas una vez y las guarda en memoria</text>
+<rect x="750" y="86" width="126" height="190" rx="8" class="caja"/>
+<text x="813" y="110" class="t t-s t-b" text-anchor="middle">cada servicio</text>
+<text x="813" y="132" class="t t-xs t-mono" text-anchor="middle">alg ∈ {RS256}</text>
+<text x="813" y="150" class="t t-xs t-mono" text-anchor="middle">firma (kid)</text>
+<text x="813" y="168" class="t t-xs t-mono" text-anchor="middle">iss = el proveedor</text>
+<text x="813" y="186" class="t t-xs t-mono" text-anchor="middle">aud = este servicio</text>
+<text x="813" y="204" class="t t-xs t-mono" text-anchor="middle">exp &gt; ahora</text>
+<text x="813" y="230" class="t t-s" text-anchor="middle">y luego decide</text>
+<text x="813" y="248" class="t t-s" text-anchor="middle">con sus datos</text>
+<text x="14" y="372" class="t t-s"><tspan class="t-b">La regla:</tspan> un solo emisor, muchos validadores. Ningún servicio ve contraseñas ni guarda la clave privada.</text>
+<text x="14" y="396" class="t t-s t-m">Si un servicio pudiera emitir (por ejemplo, con un secreto HS256 compartido), quien lo comprometa fabricaría tokens para todos.</text>
+</svg></div><figcaption><b>Autenticación centralizada: los servicios validan, no emiten.</b> Dentro de la franja de los sistemas de Tienda Ejemplo, a la izquierda, el proveedor de identidad (en morado): autentica a las personas, emite los tokens, tiene la clave privada y publica <code>/.well-known/openid-configuration</code> y <code>/jwks.json</code>. En el centro, el gateway de la API (primera validación, límites de tráfico), que reparte el <code>Bearer eyJ…</code> a cuatro servicios en verde: pedidos, pagos, inventario y envíos, cada uno con la etiqueta «valida · autoriza». Una flecha verde punteada vuelve de los servicios al proveedor: bajan las claves públicas una vez y las guardan en memoria. A la derecha, la lista de lo que valida cada servicio: <code>alg ∈ {RS256}</code>, firma con el <code>kid</code>, <code>iss</code>, <code>aud</code> y <code>exp</code>. Abajo, la regla: un solo emisor, muchos validadores.</figcaption></figure><div class="prose"><p>El servicio de pedidos del proyecto, <code>api_pedidos.py</code>, es un validador puro: con la primera petición baja <code>jwks.json</code> del proveedor y desde entonces valida cada token en memoria. Si el proveedor rota su clave, la demo muestra que el token viejo y el nuevo siguen valiendo, con una sola descarga más.</p></div><div class="ml"><b>En la práctica</b><p>Una discusión frecuente es si el gateway valida el token y les pasa a los servicios solo la identidad, en una cabecera como <code>X-Cliente-Id</code>, o si cada servicio vuelve a validar. Lo primero es más simple, pero convierte la red interna en zona de confianza: cualquier proceso que llegue a un servicio sin pasar por el gateway puede inventarse esa cabecera. Validar en cada servicio es la idea de la <b>confianza cero</b> (<i>zero trust</i>), y cuesta poco: una firma con la clave en memoria se valida en microsegundos. Muchos equipos combinan las dos; el <a href="23-gateway-y-evolucion.html">capítulo 23</a> vuelve sobre el gateway.</p></div></section>
+<section><h2>RBAC y ABAC: roles y atributos</h2><div class="prose"><p>Autenticado el usuario, falta la segunda pregunta. La respuesta más extendida es el <b>control de acceso basado en roles</b> (<i>Role-Based Access Control</i>, RBAC): los permisos se asignan a roles y los roles a las personas. «El rol cliente puede ver y cancelar pedidos.» David Ferraiolo y Richard Kuhn, del NIST, lo formalizaron en 1992, y en 2004 se volvió la norma ANSI INCITS 359. Es fácil de auditar, y en los frameworks es un decorador: <code>@PreAuthorize("hasRole('ADMIN')")</code> en Spring o <code>[Authorize(Roles = "Admin")]</code> en ASP.NET Core.</p><p>El problema de RBAC es que no sabe nada del recurso. «El rol cliente puede ver pedidos» deja que Renata vea el pedido 59530 de Martina, porque el rol no pregunta de quién es. Es el riesgo número uno del OWASP API Security Top 10 de 2023: la <b>autorización rota a nivel de objeto</b> (<i>Broken Object Level Authorization</i>, BOLA), que el <a href="18-seguridad-de-apis.html">capítulo 18</a> explota y corrige.</p><p>El <b>control de acceso basado en atributos</b> (<i>Attribute-Based Access Control</i>, ABAC) decide con atributos del usuario (su <code>clienteId</code>, su rol, su ciudad), del recurso (de quién es el pedido, su estado, su monto), de la acción y del entorno (la hora, la red). El NIST lo describió en la guía SP 800-162 (2014). Las reglas del proyecto, en <code>politicas.py</code>, son las de una tienda real:</p><ul><li>un cliente ve y cancela <b>sus</b> pedidos, y solo cancela uno <code>creado</code> o <code>pagado</code>;</li><li>soporte ve los pedidos <b>de su ciudad</b>;</li><li>soporte reembolsa un pedido <code>entregado</code> de <b>hasta 200 USD</b>; más, lo aprueba administración.</li></ul></div><figure class="fig fig-comparacion" id="11-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="RBAC frente a ABAC. Arriba, RBAC, control de acceso basado en roles: el usuario tiene roles, cada rol tiene permisos, y la decisión es si algún rol incluye la acción: Renata tiene el rol cliente, cliente incluye ver pedidos, entonces puede ver cualquier pedido, también el 59530 de otra clienta. Abajo, ABAC, control de acceso basado en atributos: una política recibe atributos del usuario, como clienteId 1042, rol y ciudad; del recurso, como el clienteId del pedido, su estado, su ciudad y su monto; de la acción; y del entorno, como la hora; y decide: el cliente ve solo sus pedidos, soporte ve los de su ciudad y reembolsa hasta 200 dólares un pedido entregado. Con ABAC, Renata no puede ver el 59530. A la derecha, dónde vive cada uno: RBAC en los roles del token o en un decorador del framework; ABAC en el servicio, cerca de los datos, o en un motor de políticas como Open Policy Agent, Cedar o Casbin.">
+<defs>
+<marker id="f11d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+</defs>
+<text x="14" y="26" class="t t-b">RBAC: control de acceso basado en roles</text>
+<rect x="14" y="44" width="150" height="58" rx="8" class="caja"/>
+<text x="89" y="68" class="t t-s t-b" text-anchor="middle">Renata</text>
+<text x="89" y="88" class="t t-xs t-mono" text-anchor="middle">roles: [cliente]</text>
+<path d="M164 73H206" class="ln" marker-end="url(#f11d6-a)"/>
+<rect x="210" y="44" width="150" height="58" rx="8" class="c-red"/>
+<text x="285" y="68" class="t t-s t-b k-red" text-anchor="middle">rol cliente</text>
+<text x="285" y="88" class="t t-xs t-mono" text-anchor="middle">{ver, cancelar}</text>
+<path d="M360 73H402" class="ln" marker-end="url(#f11d6-a)"/>
+<rect x="406" y="44" width="200" height="58" rx="8" class="c-enl"/>
+<text x="506" y="68" class="t t-s t-b k-enl" text-anchor="middle">puede «ver»</text>
+<text x="506" y="88" class="t t-xs" text-anchor="middle">cualquier pedido, también el 59530</text>
+<text x="14" y="126" class="t t-s t-m">Simple de auditar: «¿quién es admin?». No sabe nada del recurso: de quién es, cuánto vale, de dónde.</text>
+<path d="M14 146H620" class="ln"/>
+<text x="14" y="172" class="t t-b">ABAC: control de acceso basado en atributos</text>
+<rect x="14" y="190" width="140" height="44" rx="8" class="caja"/>
+<text x="84" y="208" class="t t-xs t-m" text-anchor="middle">USUARIO</text>
+<text x="84" y="224" class="t t-xs t-mono" text-anchor="middle">clienteId 1042, rol</text>
+<rect x="14" y="240" width="140" height="44" rx="8" class="caja"/>
+<text x="84" y="258" class="t t-xs t-m" text-anchor="middle">RECURSO</text>
+<text x="84" y="274" class="t t-xs t-mono" text-anchor="middle">dueño, estado, monto</text>
+<rect x="14" y="290" width="140" height="44" rx="8" class="caja"/>
+<text x="84" y="308" class="t t-xs t-m" text-anchor="middle">ACCIÓN · ENTORNO</text>
+<text x="84" y="324" class="t t-xs t-mono" text-anchor="middle">ver · hora, red</text>
+<path d="M154 212L206 250" class="ln" marker-end="url(#f11d6-a)"/>
+<path d="M154 262H206" class="ln" marker-end="url(#f11d6-a)"/>
+<path d="M154 312L206 274" class="ln" marker-end="url(#f11d6-a)"/>
+<rect x="210" y="200" width="250" height="124" rx="10" class="c-tra"/>
+<text x="335" y="222" class="t t-s t-b k-tra" text-anchor="middle">política</text>
+<text x="222" y="244" class="t t-xs t-mono">cliente: pedido.clienteId = el suyo</text>
+<text x="222" y="262" class="t t-xs t-mono">cliente cancela: creado o pagado</text>
+<text x="222" y="280" class="t t-xs t-mono">soporte: pedido de su ciudad</text>
+<text x="222" y="298" class="t t-xs t-mono">soporte reembolsa: entregado</text>
+<text x="222" y="314" class="t t-xs t-mono">  y total ≤ 200 USD</text>
+<path d="M460 262H502" class="ln" marker-end="url(#f11d6-a)"/>
+<rect x="506" y="234" width="114" height="56" rx="8" class="d-sis"/>
+<text x="563" y="258" class="t t-s t-b k-sis" text-anchor="middle">59530: no</text>
+<text x="563" y="276" class="t t-xs" text-anchor="middle">es de la 2318</text>
+<text x="14" y="362" class="t t-s t-m">Expresa reglas reales del negocio. Necesita los datos del recurso: por eso se decide en el servicio, cerca de ellos.</text>
+<rect x="650" y="44" width="236" height="290" rx="10" class="caja"/>
+<text x="768" y="70" class="t t-s t-b" text-anchor="middle">Dónde vive cada uno</text>
+<text x="666" y="98" class="t t-s t-b k-red">RBAC</text>
+<text x="666" y="118" class="t t-s">los roles en el token,</text>
+<text x="666" y="136" class="t t-s">un decorador del framework</text>
+<text x="666" y="154" class="t t-xs t-mono">@PreAuthorize, [Authorize]</text>
+<text x="666" y="190" class="t t-s t-b k-tra">ABAC</text>
+<text x="666" y="210" class="t t-s">el servicio, junto a los</text>
+<text x="666" y="228" class="t t-s">datos, o un motor de</text>
+<text x="666" y="246" class="t t-s">políticas:</text>
+<text x="666" y="266" class="t t-xs t-mono">Open Policy Agent (Rego)</text>
+<text x="666" y="284" class="t t-xs t-mono">Cedar · Casbin · XACML</text>
+<text x="666" y="314" class="t t-s t-m">Lo común: los dos juntos.</text>
+</svg></div><figcaption><b>RBAC frente a ABAC.</b> Arriba, RBAC: Renata, con <code>roles: [cliente]</code>, tiene el rol cliente, que incluye <code>{ver, cancelar}</code>; resultado, en verde, «puede ver cualquier pedido, también el 59530». Abajo, ABAC: tres cajas de atributos (del usuario, del recurso, de la acción y el entorno) entran a una política, en morado, con las reglas del proyecto; resultado, en naranja, «59530: no, es de la 2318». A la derecha, dónde vive cada uno: RBAC en los roles del token o en un decorador del framework; ABAC en el servicio, junto a los datos, o en un motor de políticas como Open Policy Agent, Cedar, Casbin o XACML. Abajo, la nota: lo común es usar los dos juntos.</figcaption></figure><div class="prose"><p>ABAC expresa mejor el negocio, pero necesita los datos del recurso: para saber si el pedido es de Renata hay que leerlo. Por eso se decide en el servicio, no en el gateway. Cuando las reglas crecen, se sacan del código a un <b>motor de políticas</b> (<i>policy engine</i>): Open Policy Agent, con su lenguaje Rego; Cedar, que Amazon publicó como código abierto en 2023; o Casbin. Un tercer modelo, el <b>control basado en relaciones</b> (<i>ReBAC</i>), decide por relaciones como «Renata es dueña de este pedido»; lo popularizó el sistema Zanzibar que Google describió en 2019.</p></div><div class="lab" id="11-lab-3"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un editor de políticas: el mismo usuario con RBAC y con ABAC frente a un pedido ajeno</h3></div><p class="hint">Elige quién pide (Renata, un agente de soporte de Quito o administración), qué pedido (el 59521 de Renata o el 59530 de Martina) y qué acción (ver, cancelar o reembolsar). Mira la decisión de RBAC y la de ABAC lado a lado, con cada condición evaluada, y la matriz de las nueve combinaciones. Desmarca una condición de la política o mueve el límite de reembolso y mira qué deja pasar.</p><style>
+[id="11-lab-3"] .b11p-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:10px 0}
+[id="11-lab-3"] .b11p-col{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="11-lab-3"] .b11p-col h4{margin:0 0 4px;font:700 .95rem var(--f-body)}
+[id="11-lab-3"] .b11p-col .b11p-sub{display:block;font:500 .74rem var(--f-mono);color:var(--muted);margin-bottom:8px;overflow-wrap:anywhere}
+[id="11-lab-3"] .b11p-dec{font:700 1rem var(--f-display);padding:4px 10px;border-radius:999px;display:inline-block;margin:4px 0 6px}
+[id="11-lab-3"] .b11p-dec.si{background:var(--good-soft);color:var(--good)} [id="11-lab-3"] .b11p-dec.no{background:var(--warm-soft);color:var(--warm)}
+[id="11-lab-3"] ul.b11p-reg{list-style:none;margin:0;padding:0;display:grid;gap:4px;font:500 .82rem/1.4 var(--f-body)}
+[id="11-lab-3"] ul.b11p-reg li{border-left:4px solid var(--line);padding:2px 8px}
+[id="11-lab-3"] ul.b11p-reg li.si{border-left-color:var(--good)} [id="11-lab-3"] ul.b11p-reg li.no{border-left-color:var(--warm);background:var(--warm-soft)} [id="11-lab-3"] ul.b11p-reg li.na{opacity:.5}
+[id="11-lab-3"] .b11p-cas{display:flex;flex-wrap:wrap;gap:6px 16px;font:500 .84rem var(--f-body);margin:8px 0}
+[id="11-lab-3"] .b11p-cas label{display:flex;gap:6px;align-items:center}
+[id="11-lab-3"] table{border-collapse:collapse;width:100%;font:500 .8rem var(--f-mono)}
+[id="11-lab-3"] th,[id="11-lab-3"] td{border:1px solid var(--line);padding:4px 6px;text-align:center}
+[id="11-lab-3"] th{font:700 .74rem var(--f-display);color:var(--muted)}
+[id="11-lab-3"] td.si{color:var(--good)} [id="11-lab-3"] td.no{color:var(--warm)} [id="11-lab-3"] td.dif{background:var(--mark)}
+[id="11-lab-3"] .b11p-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 6px}
+[id="11-lab-3"] .readout.texto{display:block;line-height:1.55}
+[id="11-lab-3"] .ctl{min-width:0}
+[id="11-lab-3"] select{width:100%;max-width:100%;min-width:0;grid-column:1/-1}
+</style>
+<p class="hint">Las mismas reglas que <code>politicas.py</code>. El pedido 59521 es el de Renata Ortiz (Quito, entregado, 173,70 USD); el 59530 es un pedido inventado de la clienta 2318, de Lima.</p>
+<div class="ctls">
+  <label class="ctl" for="b11p-u">Quién pide
+    <select id="b11p-u">
+      <option value="renata">Renata (rol cliente, clienteId 1042)</option>
+      <option value="soporte">agente de soporte (rol soporte, ciudad Quito)</option>
+      <option value="admin">administración (rol admin)</option>
+    </select>
+  </label>
+  <label class="ctl" for="b11p-p">Qué pedido
+    <select id="b11p-p">
+      <option value="59521">59521 · cliente 1042 · Quito · entregado · 173,70</option>
+      <option value="59530">59530 · cliente 2318 · Lima · pagado · 48,90</option>
+    </select>
+  </label>
+  <label class="ctl" for="b11p-a">Qué quiere hacer
+    <select id="b11p-a">
+      <option value="ver">ver</option>
+      <option value="cancelar">cancelar</option>
+      <option value="reembolsar">reembolsar</option>
+    </select>
+  </label>
+  <label class="ctl" for="b11p-lim">Límite de reembolso de soporte (USD) <output id="b11p-lim-o">200</output>
+    <input type="range" id="b11p-lim" min="0" max="400" step="10" value="200">
+  </label>
+</div>
+<span class="b11p-rot">Condiciones de la política ABAC (desmarca una para ver qué deja pasar)</span>
+<div class="b11p-cas" id="b11p-cas">
+  <label><input type="checkbox" data-r="duenio" checked> el cliente solo ve y cancela lo suyo</label>
+  <label><input type="checkbox" data-r="estado" checked> solo se cancela un pedido creado o pagado</label>
+  <label><input type="checkbox" data-r="ciudad" checked> soporte atiende solo su ciudad</label>
+  <label><input type="checkbox" data-r="monto" checked> soporte reembolsa hasta el límite, si está entregado</label>
+</div>
+<div class="b11p-cols">
+  <div class="b11p-col"><h4>RBAC: por rol</h4><span class="b11p-sub">permiso = rol → {acciones}</span><div id="b11p-rbac"></div></div>
+  <div class="b11p-col"><h4>ABAC: por atributos</h4><span class="b11p-sub">permiso = f(usuario, pedido, acción)</span><div id="b11p-abac"></div></div>
+</div>
+<span class="b11p-rot">Las nueve combinaciones con este pedido (resaltadas: donde RBAC y ABAC no coinciden)</span>
+<div class="tbl"><table id="b11p-tab" aria-label="Matriz de decisiones"></table></div>
+<div class="readout texto" id="b11p-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>La misma API, tres usuarios, dos pedidos</h3></div><p>Vas a pedir los dos pedidos con los tres usuarios del proveedor simulado y a comparar las respuestas con la matriz del laboratorio. Necesitas el proveedor y el servicio de la práctica anterior corriendo, cada uno en su terminal. En la tercera, desde la carpeta <code>pedidos-ejemplo</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m cap11_autenticacion.cliente_pkce renata 59530</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap11_autenticacion.cliente_pkce soporte-quito 59521</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap11_autenticacion.cliente_pkce soporte-quito 59530</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m cap11_autenticacion.cliente_pkce admin 59530</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En cada salida, mira solo el paso ⑤: el código de estado y el mensaje.</span></li><li><span>Abre <code>cap11_autenticacion/politicas.py</code> y busca la regla que produjo cada <code>403</code>.</span></li><li><span>Corre las pruebas del capítulo con <code>python -m pytest cap11_autenticacion</code>.</span></li></ol><p><b>Qué observar:</b> Renata recibe <code>403</code> con <code>sin-permiso</code> y «el pedido es del cliente 2318, no del 1042»: está autenticada, pero no autorizada para ese pedido. El agente de soporte de Quito ve el 59521 y recibe <code>403</code> con el 59530, de Lima. Administración ve los dos. Con RBAC puro, los cuatro habrían recibido <code>200</code>. Las pruebas deberían terminar con <code>18 passed</code>, entre ellas los vectores oficiales de <a href="https://www.rfc-editor.org/rfc/rfc7515" target="_blank" rel="noopener">RFC 7515</a> y <a href="https://www.rfc-editor.org/rfc/rfc7636" target="_blank" rel="noopener">RFC 7636</a>.</p></div></section>
+<section><h2>Las contraseñas y el cifrado están en Protección de datos</h2><div class="prose"><p>Este capítulo no guardó ninguna contraseña, a propósito: con la autenticación centralizada, viven en un solo lugar, el proveedor de identidad. Cómo se guardan allí (con una función lenta y con sal, como Argon2id, bcrypt o PBKDF2, nunca con un resumen rápido), cómo se reemplazan por llaves de acceso (<i>passkeys</i>), el cifrado que hay debajo de RS256 y de HTTPS, y lo que piden las leyes de datos personales está en <a href="https://aaramirez.github.io/proteccion-de-datos/temario.html" target="_blank" rel="noopener">Protección de datos</a>. El proyecto final de <a href="https://aaramirez.github.io/aplicaciones-web/16-proyecto-integrador.html" target="_blank" rel="noopener">Aplicaciones web</a> sí guarda contraseñas, con PBKDF2, porque allí no hay proveedor de identidad.</p><p>La regla que se desprende es de este curso: si tu servicio necesita una contraseña para algo, probablemente le falta un proveedor de identidad.</p></div><div class="caso"><b>Un caso real</b><p>Muchas empresas empiezan con una tabla <code>usuarios</code> en su aplicación principal y, al crecer, descubren el costo: cada sistema nuevo (el panel de soporte, la app móvil, el portal de socios) reimplementa el inicio de sesión con sus propios errores. La migración típica es poner un proveedor de identidad, conectar primero los sistemas internos con OIDC, para que los empleados entren una sola vez, y después mover a los clientes. Los servicios dejan de tener pantallas de inicio de sesión y pasan a validar tokens. Lo más delicado suele ser no obligar a todos a cambiar su contraseña: se importan los resúmenes tal cual y se recalculan con el algoritmo nuevo la próxima vez que cada persona entra.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Autenticación centralizada y autorización cerca del recurso.</b> El problema era un servicio que le contestaba a cualquiera. Autenticar responde quién eres (si falla, 401); autorizar, qué puedes hacer con este recurso (si falla, 403). El servidor recuerda la identidad con una sesión con cookie, que se revoca borrando una fila, o con un token portador, que se valida sin consultar a nadie y por eso dura poco. Un JWT es cabecera, carga y firma, codificado y no cifrado, y validarlo es mucho más que la firma: el algoritmo de una lista fija, <code>exp</code>, <code>iss</code> y <code>aud</code>, con las claves rotando por <code>kid</code> en un JWKS. OAuth 2.0 con PKCE le da a cada aplicación su llave de valet sin que vea la contraseña, y OpenID Connect agrega quién es el usuario. La regla de los lineamientos de referencia es corta: un solo proveedor emite, los servicios validan. Y la autorización vive cerca de los datos: RBAC dice qué puede hacer un rol, ABAC decide con el dueño, el estado y el monto. En el capítulo siguiente empieza la parte de APIs, con lo que había antes de REST.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>Renata manda un token válido y pide el pedido 59530, de Martina. ¿Qué código responde el servicio de este capítulo y por qué no es 401?</summary><p><code>403</code>, con <code>sin-permiso</code>. No es <code>401</code> porque la autenticación funcionó: el servicio sabe que es la clienta 1042. Lo que falla es la autorización: el pedido es de otra clienta. (El capítulo 18 explica por qué muchas APIs prefieren responder <code>404</code> en ese caso.)</p></details><details><summary>¿Por qué un JWT nunca debe llevar datos secretos en la carga?</summary><p>Porque la cabecera y la carga solo están codificadas en Base64URL, no cifradas: cualquiera que tenga el token puede leerlas sin ninguna clave. La firma impide cambiarlas, no leerlas.</p></details><details><summary>¿Por qué el validador decide el algoritmo y no lee el que trae la cabecera del token?</summary><p>Porque si confiara en la cabecera, un atacante podría mandar <code>"alg": "none"</code> (sin firma) o cambiar un algoritmo asimétrico por HS256 usando la clave pública como secreto. El servidor acepta solo los algoritmos de su lista fija.</p></details><details><summary>¿Qué problema resuelve PKCE que el código de autorización solo no resolvía?</summary><p>El robo del código en un cliente público (SPA o app móvil), que no puede guardar un <code>client_secret</code>: el código viaja por la URL del navegador y otro puede interceptarlo. Con PKCE, canjearlo exige el <code>code_verifier</code>, que nunca salió de la aplicación.</p></details><details><summary>¿Para quién es el <code>id_token</code> y para quién el <code>access_token</code>?</summary><p>El <code>id_token</code> (OpenID Connect) es para la aplicación: le dice quién es el usuario y su <code>aud</code> es el <code>client_id</code>. El <code>access_token</code> es para la API: su <code>aud</code> es la API (<code>api-pedidos</code>) y la aplicación no debería abrirlo.</p></details><details><summary>¿Por qué, con varios servicios, se firma con RS256 o ES256 y no con HS256?</summary><p>Porque con HS256 el mismo secreto sirve para validar y para emitir: cualquier servicio que valida podría fabricar tokens. Con una firma asimétrica, solo el proveedor tiene la clave privada y los servicios validan con la pública.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es la autenticación mutua con TLS (mTLS) y cómo la usan los servicios para identificarse entre sí sin tokens de usuario?<small>Pista: busca «mutual TLS service to service» y «<a href="https://www.rfc-editor.org/rfc/rfc8705" target="_blank" rel="noopener">RFC 8705</a>».</small></li><li>¿Qué son los tokens con prueba de posesión (DPoP) y qué problema de los tokens portadores resuelven?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc9449" target="_blank" rel="noopener">RFC 9449</a> DPoP».</small></li><li>¿Qué son las passkeys, qué tienen que ver con WebAuthn y FIDO2, y por qué no se pueden robar con una página falsa como una contraseña?<small>Pista: busca «passkeys WebAuthn phishing resistant».</small></li><li>¿En qué se diferencian las firmas ES256 y EdDSA de RS256, y por qué sus claves y firmas son mucho más cortas?<small>Pista: busca «JWT ES256 vs RS256 key size».</small></li><li>¿Qué es SAML 2.0 y por qué todavía lo usan muchas empresas para el inicio de sesión único de sus empleados?<small>Pista: busca «SAML vs OIDC single sign-on».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://datatracker.ietf.org/doc/html/rfc7519" target="_blank" rel="noopener">RFC 7519: JSON Web Token <small>la especificación de los JWT, con los reclamos registrados <code>iss</code>, <code>sub</code>, <code>aud</code>, <code>exp</code>, <code>nbf</code>, <code>iat</code> y <code>jti</code>, en inglés</small></a><a class="vid" href="https://datatracker.ietf.org/doc/html/rfc7636" target="_blank" rel="noopener">RFC 7636: Proof Key for Code Exchange <small>PKCE, con el ataque de intercepción del código que lo motivó y los vectores de prueba del apéndice B, en inglés</small></a><a class="vid" href="https://datatracker.ietf.org/doc/html/rfc9700" target="_blank" rel="noopener">RFC 9700: Best Current Practice for OAuth 2.0 Security <small>las buenas prácticas de 2025: PKCE para todos, sin flujo implícito ni contraseñas, en inglés</small></a><a class="vid" href="https://openid.net/specs/openid-connect-core-1_0.html" target="_blank" rel="noopener">OpenID Connect Core 1.0 <small>la especificación de OIDC, con el <code>id_token</code>, el <code>nonce</code> y el punto <code>userinfo</code>, en inglés</small></a><a class="vid" href="https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html" target="_blank" rel="noopener">Authorization Cheat Sheet <small>la guía de OWASP para implementar la autorización: negar por omisión, validar en cada petición y preferir ABAC o ReBAC a RBAC puro, en inglés</small></a><a class="vid" href="https://csrc.nist.gov/pubs/sp/800/162/upd2/final" target="_blank" rel="noopener">NIST SP 800-162 <small>la guía del NIST que define ABAC y lo compara con RBAC, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="11-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const ORIGINAL='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjbGllbnRlLTEwNDIiLCJuYW1lIjoiUmVuYXRhIE9ydGl6Iiwicm9sZXMiOlsiY2xpZW50ZSJdLCJpYXQiOjE3OTIwMjQ1MDUsImV4cCI6MTc5MjAyNTQwNX0.voL3fbbR5LslEIvvtIxdOlVrEnSk8vfVSoHU5eHHfpk';
+  const IAT=1792024505;
+  // --- SHA-256 y HMAC (FIPS 180-4 y RFC 2104), para no depender de nada externo ---
+  const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  function sha256(bytes){
+    const l=bytes.length,n=((l+9+63)>>6)<<6,m=new Uint8Array(n);m.set(bytes);m[l]=0x80;
+    const dv=new DataView(m.buffer);dv.setUint32(n-4,l*8>>>0);dv.setUint32(n-8,Math.floor(l/0x20000000));
+    const H=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]),W=new Uint32Array(64);
+    const r=(x,k)=>(x>>>k)|(x<<(32-k));
+    for(let o=0;o<n;o+=64){
+      for(let i=0;i<16;i++)W[i]=dv.getUint32(o+i*4);
+      for(let i=16;i<64;i++){const s0=r(W[i-15],7)^r(W[i-15],18)^(W[i-15]>>>3),s1=r(W[i-2],17)^r(W[i-2],19)^(W[i-2]>>>10);W[i]=(W[i-16]+s0+W[i-7]+s1)>>>0;}
+      let [a,b,c,d,e,f,g,h]=H;
+      for(let i=0;i<64;i++){const t1=(h+(r(e,6)^r(e,11)^r(e,25))+((e&f)^(~e&g))+K[i]+W[i])>>>0,t2=((r(a,2)^r(a,13)^r(a,22))+((a&b)^(a&c)^(b&c)))>>>0;h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
+      H[0]+=a;H[1]+=b;H[2]+=c;H[3]+=d;H[4]+=e;H[5]+=f;H[6]+=g;H[7]+=h;
+    }
+    const out=new Uint8Array(32),ov=new DataView(out.buffer);H.forEach((v,i)=>ov.setUint32(i*4,v));return out;
+  }
+  function hmac(clave,msg){
+    if(clave.length>64)clave=sha256(clave);
+    const k=new Uint8Array(64);k.set(clave);
+    const ip=k.map(x=>x^0x36),op=k.map(x=>x^0x5c);
+    const a=new Uint8Array(64+msg.length);a.set(ip);a.set(msg,64);
+    const ih=sha256(a),b=new Uint8Array(96);b.set(op);b.set(ih,64);return sha256(b);
+  }
+  const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
+  function b64u(bytes){let s='';bytes.forEach(x=>s+=String.fromCharCode(x));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+  function deb64u(t){if(!/^[A-Za-z0-9_-]*$/.test(t))throw new Error('caracteres fuera de Base64URL');const s=atob(t.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((t.length+3)%4));return Uint8Array.from(s,c=>c.charCodeAt(0));}
+  function json(o){return JSON.stringify(o);}
+  function firmar(c,p,secreto){return b64u(hmac(enc.encode(secreto),enc.encode(c+'.'+p)));}
+  function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+  function partes(){return $('#b11j-txt').value.trim().split('.');}
+  function accion(a){
+    const t=partes();let [c,p,f]=[t[0]||'',t[1]||'',t[2]||''];
+    let carga;try{carga=JSON.parse(dec.decode(deb64u(p)));}catch(e){carga=null;}
+    if(a==='original'){$('#b11j-txt').value=ORIGINAL;}
+    else if(a==='letra'&&carga){carga.name=(carga.name||'').replace('Renata','Renato');$('#b11j-txt').value=c+'.'+b64u(enc.encode(json(carga)))+'.'+f;}
+    else if(a==='admin'&&carga){carga.roles=['admin'];$('#b11j-txt').value=c+'.'+b64u(enc.encode(json(carga)))+'.'+f;}
+    else if(a==='none'){$('#b11j-txt').value=b64u(enc.encode('{"alg":"none","typ":"JWT"}'))+'.'+p+'.';}
+    else if(a==='refirmar'){const nc=b64u(enc.encode('{"alg":"HS256","typ":"JWT"}'));$('#b11j-txt').value=nc+'.'+p+'.'+firmar(nc,p,'secreto-de-ejemplo-no-usar-en-produccion');}
+    pintar();
+  }
+  function pintar(){
+    const min=+$('#b11j-min').value;$('#b11j-min-o').textContent=min;
+    const ahora=IAT+min*60, secreto=$('#b11j-sec').value;
+    const t=partes(), checks=[];let cab=null,car=null,errLeer='';
+    $('#b11j-color').innerHTML='<span class="h">'+esc(t[0]||'')+'</span>.<span class="p">'+esc(t[1]||'')+'</span>.<span class="f">'+esc(t[2]||'')+'</span>';
+    if(t.length!==3)errLeer='el token no tiene tres partes separadas por puntos';
+    else{try{cab=JSON.parse(dec.decode(deb64u(t[0])));car=JSON.parse(dec.decode(deb64u(t[1])));}catch(e){errLeer='la cabecera o la carga no son Base64URL con JSON';}}
+    $('#b11j-cab').textContent=cab?JSON.stringify(cab,null,2):'(no se puede leer)';
+    let cuerpo=car?JSON.stringify(car,null,2):'(no se puede leer)';
+    if(car&&car.iat)cuerpo+='\n\niat = '+new Date(car.iat*1000).toISOString().replace('.000Z','Z');
+    if(car&&car.exp)cuerpo+='\nexp = '+new Date(car.exp*1000).toISOString().replace('.000Z','Z');
+    $('#b11j-car').textContent=cuerpo;
+    let valido=false,motivo='';
+    if(errLeer){checks.push(['no','se puede leer: '+errLeer]);motivo=errLeer;}
+    else{
+      checks.push(['si','se puede leer (Base64URL y JSON)']);
+      const algOk=cab.alg==='HS256';
+      checks.push([algOk?'si':'no','algoritmo permitido: HS256 (el token dice '+JSON.stringify(cab.alg)+')']);
+      let firmaOk=false;
+      if(algOk){
+        firmaOk=t[2]===firmar(t[0],t[1],secreto);
+        checks.push([firmaOk?'si':'no','la firma coincide con HMAC-SHA256(cabecera.carga, secreto)']);
+      }else checks.push(['na','la firma ni se mira: el algoritmo lo decide el servidor, no el token']);
+      const expOk=typeof car.exp==='number'&&ahora<car.exp;
+      if(firmaOk)checks.push([expOk?'si':'no','no venció: ahora '+(expOk?'<':'≥')+' exp ('+Math.round((car.exp-ahora)/60)+' min de margen)']);
+      else checks.push(['na','el vencimiento no importa si la firma no vale']);
+      valido=algOk&&firmaOk&&expOk;
+      motivo=!algOk?'algoritmo no permitido':!firmaOk?'la firma no coincide: el token fue alterado o se firmó con otro secreto':!expOk?'el token venció':'';
+    }
+    $('#b11j-chk').innerHTML=checks.map(c=>'<li class="'+c[0]+'">'+esc(c[1])+'</li>').join('');
+    let txt;
+    if(valido)txt='<span class="ok">Válido (200).</span> El servidor confía en la carga: <code>sub</code> = '+esc(String(car.sub))+', roles = '+esc(JSON.stringify(car.roles))+'. Fíjate en que la carga se lee sin el secreto: un JWT está codificado, no cifrado.';
+    else txt='<span class="warn">Rechazado (401, '+(motivo==='el token venció'?'token-vencido':'token-invalido')+'):</span> '+esc(motivo)+'.';
+    if(!valido&&car&&cab&&cab.alg==='HS256'&&secreto==='secreto-de-ejemplo-no-usar-en-produccion'&&motivo.startsWith('la firma'))txt+=' Cambiar un solo carácter de la cabecera o de la carga cambia por completo el HMAC; sin el secreto, nadie puede calcular la firma nueva. Prueba «volver a firmar»: eso es lo que podría hacer cualquiera que tenga el secreto, y por eso en un sistema con muchos servicios conviene una firma asimétrica.';
+    $('#b11j-out').innerHTML=txt;
+  }
+  $('#b11j-acc').addEventListener('click',ev=>{const b=ev.target.closest('button');if(b)accion(b.dataset.a);});
+  $('#b11j-txt').addEventListener('input',pintar);
+  $('#b11j-sec').addEventListener('input',pintar);
+  $('#b11j-min').addEventListener('input',pintar);
+  $('#b11j-txt').value=ORIGINAL;
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="11-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  function sha256(bytes){
+    const l=bytes.length,n=((l+9+63)>>6)<<6,m=new Uint8Array(n);m.set(bytes);m[l]=0x80;
+    const dv=new DataView(m.buffer);dv.setUint32(n-4,l*8>>>0);dv.setUint32(n-8,Math.floor(l/0x20000000));
+    const H=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]),W=new Uint32Array(64);
+    const r=(x,k)=>(x>>>k)|(x<<(32-k));
+    for(let o=0;o<n;o+=64){
+      for(let i=0;i<16;i++)W[i]=dv.getUint32(o+i*4);
+      for(let i=16;i<64;i++){const s0=r(W[i-15],7)^r(W[i-15],18)^(W[i-15]>>>3),s1=r(W[i-2],17)^r(W[i-2],19)^(W[i-2]>>>10);W[i]=(W[i-16]+s0+W[i-7]+s1)>>>0;}
+      let [a,b,c,d,e,f,g,h]=H;
+      for(let i=0;i<64;i++){const t1=(h+(r(e,6)^r(e,11)^r(e,25))+((e&f)^(~e&g))+K[i]+W[i])>>>0,t2=((r(a,2)^r(a,13)^r(a,22))+((a&b)^(a&c)^(b&c)))>>>0;h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
+      H[0]+=a;H[1]+=b;H[2]+=c;H[3]+=d;H[4]+=e;H[5]+=f;H[6]+=g;H[7]+=h;
+    }
+    const out=new Uint8Array(32),ov=new DataView(out.buffer);H.forEach((v,i)=>ov.setUint32(i*4,v));return out;
+  }
+  function b64u(bytes){let s='';bytes.forEach(x=>s+=String.fromCharCode(x));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+  const ABC='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  let verificador='verificador-de-ejemplo-con-mas-de-43-caracteres-0001';
+  const CODIGO='SplxlOBeZQQYbYS6WxSbIA', ESTADO='af0ifjsldkj';
+  let paso=0;
+  const X={app:80,idp:270,api:440,atac:586};
+  function el(n,a,txt){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(txt!==undefined)e.textContent=txt;return e;}
+  function pasos(){
+    const atac=$('#b11o-atac').checked, sin=$('#b11o-sinpkce').checked;
+    const reto=b64u(sha256(new TextEncoder().encode(verificador)));
+    const auth='GET http://127.0.0.1:9000/authorize?response_type=code&client_id=tienda-web\n  &redirect_uri=http%3A%2F%2F127.0.0.1%3A8000%2Fcallback&scope=openid%20pedidos%3Aleer\n  &state='+ESTADO+(sin?'':'\n  &code_challenge='+reto+'&code_challenge_method=S256');
+    const L=[];
+    L.push({de:'app',a:'app',t:'① crea el secreto',msg:sin?'Sin PKCE, la aplicación no crea ningún secreto: una SPA o una app móvil no pueden guardar un client_secret, porque cualquiera puede leer su código.':'code_verifier  = '+verificador+'   (se queda en la aplicación)\ncode_challenge = BASE64URL(SHA256(code_verifier))\n               = '+reto,exp:sin?'Sin PKCE, nada une la petición del paso ② con el canje del paso ⑤.':'El verificador es un secreto de un solo uso, de 43 a 128 caracteres. Solo su huella (el reto) sale de la aplicación.'});
+    L.push({de:'app',a:'idp',t:'② /authorize',msg:auth,exp:'El navegador va al proveedor de identidad. La aplicación nunca ve la contraseña de Renata. El state protege contra CSRF: la aplicación lo comprobará al volver.'});
+    L.push({de:'idp',a:'idp',t:'③ Renata inicia sesión',msg:'El proveedor pide la contraseña, una passkey o un segundo factor, y muestra qué pide la aplicación (scope: openid pedidos:leer).',exp:'Autenticar es trabajo del proveedor, no de cada aplicación ni de cada servicio.'});
+    L.push({de:'idp',a:'app',t:'④ 302 con el código',msg:'HTTP/1.1 302 Found\nLocation: http://127.0.0.1:8000/callback?code='+CODIGO+'&state='+ESTADO,exp:'El código viaja por la URL del navegador: puede quedar en el historial, en un registro o, en un móvil, en otra app que registró la misma dirección de regreso. Por eso dura segundos y sirve una sola vez.'});
+    if(atac){
+      const ok=sin;
+      L.push({de:'idp',a:'atac',t:'el atacante copia el código',mal:true,msg:'code='+CODIGO+'   (robado de la redirección)',exp:'El atacante tiene el código, pero no el code_verifier, que nunca salió de la aplicación.'});
+      L.push({de:'atac',a:'idp',t:'canjea primero',mal:true,msg:'POST /token\ngrant_type=authorization_code&code='+CODIGO+'&client_id=tienda-web\n&redirect_uri=http%3A%2F%2F127.0.0.1%3A8000%2Fcallback'+(sin?'':'&code_verifier=(lo inventa)'),exp:''});
+      L.push({de:'idp',a:'atac',t:ok?'200 ¡tokens!':'400 invalid_grant',mal:true,msg:ok?'HTTP/1.1 200 OK\n{"access_token": "eyJ…", "id_token": "eyJ…", "token_type": "Bearer", "expires_in": 300}':'HTTP/1.1 400 Bad Request\n{"error": "invalid_grant", "error_description": "El code_verifier no corresponde al code_challenge (PKCE)."}',exp:ok?'Sin PKCE, el código basta: el atacante obtiene los tokens de Renata y puede ver sus pedidos. Es el ataque de intercepción del código que motivó RFC 7636.':'Con PKCE, el proveedor calcula SHA256(verificador inventado) y no da el reto guardado: el código robado no sirve. Como el proveedor lo borra al primer intento, el código queda quemado y la aplicación tendrá que pedir otro.'});
+    }
+    const quemado=atac;
+    L.push({de:'app',a:'idp',t:'⑤ /token con el verificador',msg:'POST http://127.0.0.1:9000/token\ngrant_type=authorization_code&code='+CODIGO+'&client_id=tienda-web\n&redirect_uri=http%3A%2F%2F127.0.0.1%3A8000%2Fcallback'+(sin?'':'\n&code_verifier='+verificador),exp:sin?'La aplicación canjea el código sin probar nada más.':'Ahora sí viaja el verificador, por un canal directo (no por la URL del navegador). El proveedor calcula su SHA-256 y lo compara con el reto del paso ②.'});
+    if(quemado)L.push({de:'idp',a:'app',t:'400 invalid_grant',mal:true,msg:'HTTP/1.1 400 Bad Request\n{"error": "invalid_grant", "error_description": "El código no existe, venció o ya se usó."}',exp:sin?'El atacante ya canjeó el código: la aplicación recibe un error y Renata tiene que volver a entrar, sin saber que alguien tiene sus tokens.':'El código ya se quemó con el intento del atacante. La aplicación vuelve a empezar el flujo, con un verificador nuevo, y el atacante se queda sin nada.'});
+    else{
+      L.push({de:'idp',a:'app',t:'⑥ 200 access + id token',msg:'HTTP/1.1 200 OK\nCache-Control: no-store\n{"access_token": "eyJhbGciOiJSUzI1NiIs…", "token_type": "Bearer", "expires_in": 300,\n "id_token": "eyJhbGciOiJSUzI1NiIs…", "scope": "openid pedidos:leer"}',exp:'El id_token (OpenID Connect) le dice a la aplicación quién es Renata. El access_token es para la API: lleva aud = api-pedidos, sus roles y su clienteId.'});
+      L.push({de:'app',a:'api',t:'⑦ GET /api/v1/pedidos/59521',msg:'GET http://127.0.0.1:8000/api/v1/pedidos/59521\nAuthorization: Bearer eyJhbGciOiJSUzI1NiIs…',exp:'La aplicación manda el access_token en cada petición.'});
+      L.push({de:'api',a:'app',t:'⑧ 200 { data }',msg:'HTTP/1.1 200 OK\n{"data": {"pedidoId": 59521, "clienteId": 1042, "estado": "entregado", "total": {"monto": "173.70", "moneda": "USD"}}}',exp:'La API validó la firma con la clave pública del proveedor (de su jwks_uri), revisó iss, aud y exp, y autorizó con ABAC: el pedido es de la clienta 1042. La API no emitió nada.'});
+    }
+    return L;
+  }
+  function pintar(){
+    const atac=$('#b11o-atac').checked;
+    const L=pasos(); if(paso>=L.length)paso=L.length-1;
+    const svg=$('#b11o-svg');svg.innerHTML='';
+    svg.appendChild(el('defs',{})).innerHTML='<marker id="b11o-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--muted)"/></marker><marker id="b11o-ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker><marker id="b11o-mw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>';
+    const lanes=[['app','Aplicación web'],['idp','Proveedor de identidad'],['api','API de pedidos']];
+    if(atac)lanes.push(['atac','Atacante']);
+    const alto=Math.max(330,70+L.length*24+20);svg.setAttribute('viewBox','0 0 660 '+alto);
+    lanes.forEach(([k,n])=>{
+      svg.appendChild(el('rect',{x:X[k]-72,y:8,width:144,height:30,rx:7,class:'b11o-caja'}));
+      svg.appendChild(el('text',{x:X[k],y:28,'text-anchor':'middle',class:'b11o-lane'},n));
+      svg.appendChild(el('line',{x1:X[k],y1:38,x2:X[k],y2:alto-8,class:'b11o-vida'}));
+    });
+    L.forEach((s,i)=>{
+      if(i>paso)return;
+      const y=62+i*24, act=i===paso, cls='b11o-f'+(s.mal?' mal':'')+(act?' act':'');
+      const mk=s.mal?'url(#b11o-mw)':act?'url(#b11o-ma)':'url(#b11o-m)';
+      if(s.de===s.a){
+        svg.appendChild(el('path',{d:'M'+X[s.de]+' '+(y-8)+' h26 v14 h-22',class:cls,'marker-end':mk}));
+        svg.appendChild(el('text',{x:X[s.de]+32,y:y+3,class:(act?'act ':'')+(s.mal?'mal':'')},s.t));
+      }else{
+        const x1=X[s.de],x2=X[s.a],dir=x2>x1?1:-1;
+        svg.appendChild(el('line',{x1:x1,y1:y,x2:x2-dir*4,y2:y,class:cls,'marker-end':mk}));
+        svg.appendChild(el('text',{x:(x1+x2)/2,y:y-5,'text-anchor':'middle',class:(act?'act ':'')+(s.mal?'mal':'')},s.t));
+      }
+    });
+    const s=L[paso];
+    $('#b11o-msg').textContent=s.msg;
+    $('#b11o-out').innerHTML='<b>Paso '+(paso+1)+' de '+L.length+'.</b> '+s.exp;
+    $('#b11o-ant').disabled=paso===0;$('#b11o-sig').disabled=paso===L.length-1;
+  }
+  $('#b11o-ant').addEventListener('click',()=>{if(paso>0)paso--;pintar();});
+  $('#b11o-sig').addEventListener('click',()=>{paso++;pintar();});
+  $('#b11o-rei').addEventListener('click',()=>{paso=0;pintar();});
+  $('#b11o-otro').addEventListener('click',()=>{
+    const r=new Uint8Array(48);crypto.getRandomValues(r);
+    verificador=Array.from(r,x=>ABC[x%ABC.length]).join('');paso=0;pintar();
+  });
+  $('#b11o-atac').addEventListener('change',()=>{paso=Math.min(paso,3);pintar();});
+  $('#b11o-sinpkce').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="11-lab-3"]');
+  const $=s=>raiz.querySelector(s);
+  const USU={renata:{n:'Renata',roles:['cliente'],clienteId:1042},soporte:{n:'soporte',roles:['soporte'],ciudad:'Quito'},admin:{n:'admin',roles:['admin']}};
+  const PED={59521:{id:59521,clienteId:1042,ciudad:'Quito',estado:'entregado',monto:173.70},59530:{id:59530,clienteId:2318,ciudad:'Lima',estado:'pagado',monto:48.90}};
+  const PERM={cliente:['ver','cancelar'],soporte:['ver','reembolsar'],admin:['ver','cancelar','reembolsar']};
+  const ACC=['ver','cancelar','reembolsar'];
+  function reglas(){const r={};raiz.querySelectorAll('#b11p-cas input').forEach(c=>r[c.dataset.r]=c.checked);return r;}
+  function rbac(u,a){
+    for(const rol of u.roles)if(PERM[rol].includes(a))return {ok:true,pasos:[['si','el rol «'+rol+'» incluye «'+a+'»']]};
+    return {ok:false,pasos:[['no','ningún rol de '+u.n+' incluye «'+a+'»']]};
+  }
+  function abac(u,p,a,R,lim){
+    const pasos=[];const f=(ok,t)=>{pasos.push([ok?'si':'no',t]);return ok;};
+    const r=u.roles;
+    if(r.includes('admin'))return {ok:true,pasos:[['si','administración puede todo']]};
+    if(r.includes('cliente')&&(a==='ver'||a==='cancelar')){
+      let ok=true;
+      if(R.duenio)ok=f(p.clienteId===u.clienteId,'pedido.clienteId ('+p.clienteId+') = usuario.clienteId ('+u.clienteId+')')&&ok;
+      else pasos.push(['na','(sin la condición de dueño)']);
+      if(a==='cancelar'){if(R.estado)ok=f(['creado','pagado'].includes(p.estado),'pedido.estado ∈ {creado, pagado} (es «'+p.estado+'»)')&&ok;else pasos.push(['na','(sin la condición de estado)']);}
+      return {ok,pasos};
+    }
+    if(r.includes('soporte')&&(a==='ver'||a==='reembolsar')){
+      let ok=true;
+      if(R.ciudad)ok=f(p.ciudad===u.ciudad,'pedido.ciudad ('+p.ciudad+') = agente.ciudad ('+u.ciudad+')')&&ok;
+      else pasos.push(['na','(sin la condición de ciudad)']);
+      if(a==='reembolsar'){
+        if(R.monto){ok=f(p.estado==='entregado','pedido.estado = entregado (es «'+p.estado+'»)')&&ok;ok=f(p.monto<=lim,'pedido.total ('+p.monto.toFixed(2)+') ≤ límite ('+lim+')')&&ok;}
+        else pasos.push(['na','(sin la condición de monto)']);
+      }
+      return {ok,pasos};
+    }
+    return {ok:false,pasos:[['no','ninguna regla permite «'+a+'» a '+r.join(', ')]]};
+  }
+  function bloque(res){return '<span class="b11p-dec '+(res.ok?'si':'no')+'">'+(res.ok?'permitido':'denegado (403)')+'</span><ul class="b11p-reg">'+res.pasos.map(p=>'<li class="'+p[0]+'">'+p[1]+'</li>').join('')+'</ul>';}
+  function pintar(){
+    const u=USU[$('#b11p-u').value],p=PED[$('#b11p-p').value],a=$('#b11p-a').value,lim=+$('#b11p-lim').value,R=reglas();
+    $('#b11p-lim-o').textContent=lim;
+    const rb=rbac(u,a),ab=abac(u,p,a,R,lim);
+    $('#b11p-rbac').innerHTML=bloque(rb);$('#b11p-abac').innerHTML=bloque(ab);
+    let h='<tr><th>usuario</th>'+ACC.map(x=>'<th>'+x+'<br>RBAC · ABAC</th>').join('')+'</tr>';
+    let difs=0;
+    for(const k in USU){
+      h+='<tr><th>'+USU[k].n+'</th>';
+      for(const x of ACC){const a1=rbac(USU[k],x).ok,a2=abac(USU[k],p,x,R,lim).ok;if(a1!==a2)difs++;
+        h+='<td class="'+(a1!==a2?'dif':'')+'"><span class="'+(a1?'si':'no')+'">'+(a1?'sí':'no')+'</span> · <span class="'+(a2?'si':'no')+'">'+(a2?'sí':'no')+'</span></td>';}
+      h+='</tr>';
+    }
+    $('#b11p-tab').innerHTML=h;
+    raiz.querySelectorAll('#b11p-tab span.si').forEach(s=>s.style.color='var(--good)');
+    raiz.querySelectorAll('#b11p-tab span.no').forEach(s=>s.style.color='var(--warm)');
+    let txt='';
+    if(rb.ok&&!ab.ok)txt='<b>RBAC deja pasar lo que ABAC frena.</b> El rol solo dice «puede '+a+' pedidos», no cuáles. ';
+    else if(!rb.ok&&ab.ok)txt='<b>ABAC permite algo que RBAC no</b> (porque desmarcaste una condición o porque es administración). ';
+    else txt='<b>Las dos coinciden</b> en este caso. ';
+    if(u===USU.renata&&p.id===59530&&a==='ver')txt+='Es el error número uno de las APIs, la autorización rota a nivel de objeto (BOLA, API1 del OWASP API Security Top 10 de 2023): basta cambiar el número en la URL para ver el pedido de otra persona. ';
+    txt+=difs+' de las 9 combinaciones con este pedido dan distinto. La decisión que mira el dueño, la ciudad o el monto solo se puede tomar cerca del recurso, donde se sabe de quién es el pedido.';
+    $('#b11p-out').innerHTML=txt;
+  }
+  ['#b11p-u','#b11p-p','#b11p-a'].forEach(s=>$(s).addEventListener('change',pintar));
+  $('#b11p-lim').addEventListener('input',pintar);
+  $('#b11p-cas').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+</body>
+</html>
