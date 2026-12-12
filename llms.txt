@@ -1,0 +1,51 @@
+# Backend y APIs
+
+> Todo lo que corre del lado del servidor y cómo se hablan los sistemas: HTTP, concurrencia, arquitecturas, frameworks, datos, APIs REST con algunos lineamientos de referencia, mensajería, integración y resiliencia, con un servicio de pedidos y pagos que crece capítulo a capítulo.
+
+Curso visual e interactivo de Alexander A. Ramírez M., con licencia CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/deed.es). Sitio: https://aaramirez.github.io/backend/
+
+Cada página tiene su versión en Markdown (el mismo nombre con .md). El curso entero en un solo archivo: https://aaramirez.github.io/backend/curso-completo.md
+
+## Tabla de contenido
+
+- [Tabla de contenido](https://aaramirez.github.io/backend/temario.md)
+
+## Parte 1 · El servidor
+
+- [01. Qué hace un servidor](https://aaramirez.github.io/backend/01-que-hace-un-servidor.md)
+- [02. HTTP a fondo](https://aaramirez.github.io/backend/02-http-a-fondo.md)
+- [03. Modelos de concurrencia](https://aaramirez.github.io/backend/03-concurrencia.md)
+
+## Parte 2 · Arquitecturas
+
+- [04. Arquitecturas monolíticas](https://aaramirez.github.io/backend/04-monoliticas.md)
+- [05. Arquitecturas del dominio](https://aaramirez.github.io/backend/05-centradas-en-el-dominio.md)
+- [06. Arquitecturas distribuidas](https://aaramirez.github.io/backend/06-distribuidas.md)
+- [07. Patrones del backend](https://aaramirez.github.io/backend/07-patrones-del-backend.md)
+
+## Parte 3 · Lenguajes, frameworks y datos
+
+- [08. Lenguajes y frameworks](https://aaramirez.github.io/backend/08-frameworks.md)
+- [09. Persistencia](https://aaramirez.github.io/backend/09-persistencia.md)
+- [10. Cachés y trabajos](https://aaramirez.github.io/backend/10-caches-y-segundo-plano.md)
+- [11. Autenticación y autorización](https://aaramirez.github.io/backend/11-autenticacion.md)
+
+## Parte 4 · APIs
+
+- [12. Antes de REST](https://aaramirez.github.io/backend/12-antes-de-rest.md)
+- [13. REST de verdad](https://aaramirez.github.io/backend/13-rest-de-verdad.md)
+- [14. Lineamientos de referencia](https://aaramirez.github.io/backend/14-lineamientos.md)
+- [15. Contrato primero](https://aaramirez.github.io/backend/15-openapi.md)
+- [16. Idempotencia y reintentos](https://aaramirez.github.io/backend/16-idempotencia.md)
+- [17. Asíncronas y webhooks](https://aaramirez.github.io/backend/17-asincronas-y-webhooks.md)
+- [18. Seguridad de APIs](https://aaramirez.github.io/backend/18-seguridad-de-apis.md)
+- [19. GraphQL, gRPC y WebSockets](https://aaramirez.github.io/backend/19-otras-formas-de-api.md)
+
+## Parte 5 · Integración y operación
+
+- [20. Mensajería](https://aaramirez.github.io/backend/20-mensajeria.md)
+- [21. Patrones de integración](https://aaramirez.github.io/backend/21-patrones-de-integracion.md)
+- [22. Resiliencia y escala](https://aaramirez.github.io/backend/22-resiliencia.md)
+- [23. Gateway, BFF y versiones](https://aaramirez.github.io/backend/23-gateway-y-evolucion.md)
+- [24. Pruebas del backend](https://aaramirez.github.io/backend/24-pruebas-del-backend.md)
+- [25. Prompts de producción](https://aaramirez.github.io/backend/25-prompts-backend-produccion.md)
